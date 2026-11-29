@@ -22,28 +22,30 @@ Besluttet af styregruppen 27. november 2026: arbejderne kører på en ny UpCloud
 set -a; . /etc/dor/worker.env; set +a
 cd /srv/dor/kodegenerator && . /srv/dor/venv/bin/activate
 python -m execution.first_run check
-python -m execution.first_run setup --api http://localhost:8000 --organization <org>
+python -m execution.first_run setup --api http://localhost:8000 --organization <org>   # DOR_API_TOKEN sat
 eval "$(python -m execution.first_run env)"
 ```
 
-`setup` opretter forbindelser, udrulninger og profiler gennem DOR's API og gemmer nøglerne krypteret; den viser dem aldrig.
+`setup` slår hver post op først: findes den, skal den passe felt for felt, ellers stopper setup og siger hvad der afviger; den overskriver aldrig en eksisterende post. Manglende poster oprettes, og nøgler gemmes krypteret og vises aldrig; en gemt nøgle beholdes, medmindre `--rotate-keys` gives. Setup kan køres igen efter en afbrydelse og ender i samme tilstand.
 
 ## 3. Kravspec til kontrakter (pipelinen)
 
-Start pipelinen på husregel-registeret (`docs/plan/kravspec/husregel-register.yaml`). Arkitekturrådet, kontraktrådet og opgaveproducenten kører med profilerne; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan). Gem pipeline-status som JSON, når kontrakt-gaten er godkendt.
+Start pipelinen på husregel-registeret (`docs/plan/kravspec/husregel-register.yaml`). Arkitekturrådet, kontraktrådet og opgaveproducenten kører med profilerne; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan). Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
 
 ## 4. Milestonen
 
-Målprojektet er sit eget git-repo med en `main`-branch, fx `/srv/dor/projects/husregel-register`.
+Målprojektet er sit eget git-repo med en `main`-branch, fx `/srv/dor/projects/husregel-register`. Hver kommando læser pipelinen direkte fra DOR (`--workflow`) og regner alle fingeraftryk efter: arbejdsplan, kontrakter, kravspec (mod plan og revision) og arkitektur. Passer de ikke, sker der intet.
 
 ```bash
-R=/srv/dor/projects/husregel-register; S=status.json; O=<org>
-python -m execution.first_run start  --repo $R --organization $O --status $S --actor <dig>
-python -m execution.first_run sprint --repo $R --organization $O --status $S --actor <dig> --number 1
+A=http://localhost:8000; O=<org>; W=<workflow-id>; R=/srv/dor/projects/husregel-register
+C="--api $A --organization $O --workflow $W"
+python -m execution.first_run start  $C --repo $R --actor <dig>
+python -m execution.first_run sprint $C --repo $R --actor <dig> --number 1
 python -m execution.milestone --repo $R --milestone M1 review-sprint --sprint 1 --decision approved --reviewer <dig>
-python -m execution.first_run sprint --repo $R --organization $O --status $S --actor <dig> --number 2
+python -m execution.first_run sprint $C --repo $R --actor <dig> --number 2
 python -m execution.milestone --repo $R --milestone M1 review-sprint --sprint 2 --decision approved --reviewer <dig>
-python -m execution.first_run finish --repo $R --organization $O --status $S --actor <dig>
+python -m execution.first_run finish $C --repo $R --actor <dig>
+python -m execution.first_run report $C > M1-gennemloeb.json
 python -m execution.milestone --repo $R --milestone M1 approve --approver <dig>
 ```
 
@@ -54,6 +56,10 @@ python -m execution.milestone --repo $R --milestone M1 mark-merged --main-sha <s
 ```
 
 Det sætter `known-good/M1`, tager en verificeret `git bundle`, kopierer milestone-tilstand og release-bevis og lægger dem i Object Storage med kontrolsum.
+
+## Hvad "bestået" betyder
+
+Rapporten (`report`) siger for hvert led, om det kørte automatisk, blev udført af et menneske eller blev sprunget over, og tæller kontrakt- og kontrolfund, integrationsfejl, testkørsler, rework, genopbygninger og menneskelige indgreb. Et bestået første gennemløb betyder kun det, rapporten viser. Hypotesen, der skal afprøves, er: to uafhængige kodeagenter med de samme godkendte kontrakter producerer ændringer, der integreres og består den samlede kontrol.
 
 ## 5. Hvad der måles
 

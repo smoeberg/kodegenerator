@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from domain.requirements_provenance import requirements_fingerprint
 from execution.milestone import (
     FileMilestoneStore,
     MilestoneError,
@@ -38,7 +39,7 @@ READY = {
     "reasons": [],
     "risks": [],
 }
-REQUIREMENTS = "d" * 64
+REQUIREMENTS = requirements_fingerprint(KRAVSPEC)
 
 FOUNDATION = {
     "contracts/rules.py": "class RulesApi:\n    pass\n",
@@ -146,6 +147,7 @@ def factory(tmp_path):
         owner_answers=None,
         release_answers=None,
         governance=True,
+        suite_runner=None,
     ):
         workspaces = FactoryWorkspaceManager(root)
         adapter = WorkerAdapter(
@@ -198,6 +200,7 @@ def factory(tmp_path):
             ),
             max_parallel=2,
             governance=board,
+            **({"suite_runner": suite_runner} if suite_runner else {}),
         )
         runner.governance_providers = providers
         return runner, control, whole
@@ -699,3 +702,84 @@ def test_release_notes_that_invent_ids_are_not_accepted(factory, plan) -> None:
         and "module-ghost" in release["reason"]
     )
     assert state["status"] == "running"
+
+
+# --------------------------------------------------------------------- #
+# Version binding and the integrated acceptance test
+# --------------------------------------------------------------------- #
+def test_a_sprint_refuses_a_kravspec_the_milestone_is_not_bound_to(
+    factory, plan
+) -> None:
+    _, build = factory
+    runner, _, _ = build(DispatchCoder({"contract-foundation": [FOUNDATION]}))
+    start(runner, plan)
+    runner.start_sprint("M1", 1, actor="pm")
+    changed = {**KRAVSPEC, "project_name": "something else"}
+    with pytest.raises(MilestoneError, match="kravspec is not the version"):
+        runner.run_sprint(
+            "M1",
+            1,
+            plan,
+            contracts(),
+            changed,
+            coder=CODERS,
+            fresh_coder=None,
+            execution_id="wf-1",
+            organization_id="org-1",
+            actor_id="pm",
+        )
+
+
+def test_start_needs_a_real_kravspec_fingerprint(factory, plan) -> None:
+    _, build = factory
+    runner, _, _ = build(DispatchCoder({}))
+    with pytest.raises(MilestoneError, match="SHA-256"):
+        runner.start(plan, requirements_fingerprint="", actor="pm")
+
+
+def test_the_whole_suite_runs_on_the_integrated_milestone_before_a_merge(
+    factory, plan
+) -> None:
+    from execution.milestone import run_full_suite
+
+    failed_once = []
+
+    def suite(path, ignore):
+        # Fails the first time the integrated milestone contains the metrics module.
+        if (path / "src/metrics/record.py").exists() and not failed_once:
+            failed_once.append(str(path))
+            return {"status": "failed", "exit_code": 1, "output": "integration broke"}
+        return run_full_suite(path, ignore)
+
+    _, build = factory
+    coder = DispatchCoder(
+        {
+            "contract-foundation": [FOUNDATION],
+            "module-rules": [RULES],
+            "module-metrics": [METRICS, METRICS],
+        }
+    )
+    runner, _, _ = build(coder, suite_runner=suite)
+    start(runner, plan)
+    foundation_sprint(runner, plan)
+    runner.start_sprint("M1", 2, actor="pm")
+    results = run_sprint(runner, plan, 2)["sprints"][-1]["packages"]
+    metrics = results["module-metrics"]
+    assert metrics["status"] == "merged" and metrics["redelivered"]
+    assert (
+        metrics["earlier"]["reason"]
+        == "the full suite fails on the integrated milestone"
+    )
+    assert metrics["integrated_suite"]["status"] == "passed"
+    # The module's own contract tests run on integration: they are not ignored.
+    assert (
+        "contracts/test_metrics_contract.py"
+        not in metrics["integrated_suite"]["ignored"]
+    )
+
+
+def test_start_refuses_a_plan_compiled_from_another_kravspec(factory, plan) -> None:
+    _, build = factory
+    runner, _, _ = build(DispatchCoder({}))
+    with pytest.raises(MilestoneError, match="another kravspec version"):
+        runner.start(plan, requirements_fingerprint="e" * 64, actor="pm")

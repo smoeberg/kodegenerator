@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from domain.prompt_registry import prompt
+from domain.requirements_provenance import requirements_fingerprint
 from domain.role_process import (
     RoleAssignment,
     RoleCatalog,
@@ -75,6 +76,7 @@ from services.bot_llm_runtime import BoundModel
 from services.factory_workspace import FactoryWorkspaceError, FactoryWorkspaceManager
 
 STATE_VERSION = 1
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 REVIEW_MODES = ("daily", "exceptions")
 SPRINT_DECISIONS = ("approved", "corrected", "discarded")
 _IDENTITY = {
@@ -301,6 +303,14 @@ class MilestoneRunner:
         review_mode: str = "daily",
     ) -> dict[str, Any]:
         """Create the milestone branch on the newest ``main``."""
+        if not _SHA256.fullmatch(str(requirements_fingerprint or "")):
+            raise MilestoneError(
+                "a milestone is bound to a kravspec fingerprint (SHA-256)"
+            )
+        if plan.get("requirements_fingerprint") not in (None, requirements_fingerprint):
+            raise MilestoneError(
+                "the work plan was compiled from another kravspec version"
+            )
         if review_mode not in REVIEW_MODES:
             raise MilestoneError(f"review mode must be one of {REVIEW_MODES}")
         if (plan.get("scaling_plan") or {}).get("status") not in {
@@ -438,13 +448,17 @@ class MilestoneRunner:
         _event(state, "sprint_started", actor, sprint=sprint, start_sha=new_top)
         return self._store.put(state)
 
-    def _unbuilt_contract_tests(self, state: Mapping[str, Any], sha: str) -> list[str]:
-        """Contract test files that only test modules which are not merged yet."""
+    def _unbuilt_contract_tests(
+        self, state: Mapping[str, Any], sha: str, *, built: Sequence[str] = ()
+    ) -> list[str]:
+        """Contract test files that only test modules which are not merged yet
+        (``built``: packages that count as merged, e.g. the one being integrated)."""
         pending = {
             criterion.upper()
-            for item in state["packages"].values()
+            for task_id, item in state["packages"].items()
             if item.get("task_type") != "contract_foundation"
             and item["status"] != "merged"
+            and task_id not in built
             for criterion in item.get("criterion_ids") or []
         }
         ignore = []
@@ -506,6 +520,11 @@ class MilestoneRunner:
         if fingerprint(dict(contracts)) != state["contract_fingerprint"]:
             raise MilestoneError(
                 "the contracts are not the ones the milestone was planned on"
+            )
+        if requirements_fingerprint(kravspec) != state["requirements_fingerprint"]:
+            raise MilestoneError(
+                "the kravspec is not the version the milestone is bound to; "
+                "a change goes through change_input and applies at the next sprint start"
             )
         record["status"] = "running"
         state = self._store.put(state)
@@ -687,6 +706,26 @@ class MilestoneRunner:
                 head, result["rechecked"] = rebased, True
             if not self._workspaces.is_ancestor(top, head):
                 raise MilestoneError("a package to merge must sit on the milestone top")
+            # The acceptance test runs on the integrated code, not on the package
+            # alone: the whole suite on the candidate milestone top.
+            task_id = str(package["logical_task_id"])
+            with self._workspaces.checkout(head) as path:
+                ignore = self._unbuilt_contract_tests(state, head, built=[task_id])
+                suite = {**self._suite(path, ignore), "ignored": ignore}
+            result["integrated_suite"] = {
+                k: suite.get(k) for k in ("status", "exit_code", "ignored")
+            }
+            if suite["status"] != "passed":
+                self._workspaces.discard_branch(branch)
+                return {
+                    **result,
+                    "status": "rebuild",
+                    "reason": "the full suite fails on the integrated milestone",
+                    "integrated_suite": {
+                        **result["integrated_suite"],
+                        "output": suite.get("output"),
+                    },
+                }
             try:
                 self._workspaces.update_ref(f"refs/heads/{state['branch']}", head, top)
             except FactoryWorkspaceError as exc:
@@ -793,6 +832,14 @@ class MilestoneRunner:
         system architect, the product owner and the release manager."""
         state = self._store.get(milestone_id)
         self._require_running(state)
+        if requirements_fingerprint(kravspec) != state["requirements_fingerprint"]:
+            raise MilestoneError(
+                "the kravspec is not the version the milestone is bound to"
+            )
+        if fingerprint(dict(contracts)) != state["contract_fingerprint"]:
+            raise MilestoneError(
+                "the contracts are not the ones the milestone was planned on"
+            )
         open_packages = [
             t for t, p in state["packages"].items() if p["status"] != "merged"
         ]

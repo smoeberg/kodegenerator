@@ -4,8 +4,10 @@
 This command line checks that assignment against the role catalog, creates
 the Bot Catalog entries through the DOR API (keys are read from the
 operator's environment and stored encrypted; they are never printed), and
-drives the milestone from an approved pipeline status: start, one sprint at
-a time, finish. Approval and merge stay with the project board
+drives the milestone from the pipeline as DOR reports it at the contracts
+gate, with every fingerprint recomputed: start, one sprint at a time,
+finish, and a report of what ran automatically, what a human did and what
+broke. Approval and merge stay with the project board
 (``python -m execution.milestone approve`` / ``mark-merged``).
 """
 
@@ -174,35 +176,99 @@ class Api:
             return exc.code, json.loads(exc.read() or b"null")
 
 
-def setup(
-    config: Mapping[str, Any], api: Api, environ: Mapping[str, str] = os.environ
-) -> list[str]:
-    """Create connections, credentials, deployments and profiles; returns a log.
+#: Fields compared when an entry already exists (desired key -> response key).
+_COMPARE = {
+    "connection": ("brand", "adapter_type", "endpoint", "region", "data_boundary"),
+    "deployment": (
+        "connection_id",
+        "model_id",
+        "model_family",
+        "max_context_tokens",
+        "max_output_tokens",
+        "structured_output",
+    ),
+    "profile": ("deployment_id", "capabilities", "budget_policy"),
+}
 
-    Existing entries (409) are kept as they are; any other error stops."""
+
+def _differences(
+    kind: str, desired: Mapping[str, Any], existing: Mapping[str, Any]
+) -> list[str]:
+    out = []
+    for key in _COMPARE[kind]:
+        want, have = desired.get(key), existing.get(key)
+        if key == "capabilities":
+            want, have = sorted(want or []), sorted(have or [])
+        if key == "budget_policy":
+            want = {k: v for k, v in (want or {}).items()}
+            have = {k: (have or {}).get(k) for k in want}
+        if want != have:
+            out.append(f"{key}: wants {want!r}, has {have!r}")
+    return out
+
+
+def setup(
+    config: Mapping[str, Any],
+    api: Api,
+    environ: Mapping[str, str] = os.environ,
+    *,
+    rotate_keys: bool = False,
+) -> list[str]:
+    """Reconcile the Bot Catalog with the configuration; returns a log.
+
+    Every entry is looked up first. A missing entry is created; an existing
+    one must match the configuration field by field, or setup stops and says
+    what differs: a different entry is never silently reused, and setup never
+    changes an existing one (that is a governed change). Keys already stored
+    are kept unless ``rotate_keys``. Setup is safe to run again after a
+    partial failure: it converges, it does not roll back.
+    """
     from services.bot_provider_credentials import credential_reference
 
     log: list[str] = []
     gov = "/api/v1/bot-governance"
-
-    def ok(status: int, what: str, body: Any) -> None:
-        if status in (200, 201):
-            log.append(f"created {what}")
-        elif status == 409:
-            log.append(f"exists {what}")
-        else:
-            raise FirstRunError(f"{what}: HTTP {status}: {body}")
-
+    cp = f"/api/v1/control-plane/organizations/{api.organization_id}/bot-provider-credentials"
     budget = config.get("budget") or {}
     for connection in config["connections"]:
-        key = environ.get(connection["key_env"], "").strip()
-        if not key:
+        if not environ.get(connection["key_env"], "").strip():
             raise FirstRunError(f"set {connection['key_env']} before setup")
+
+    def existing(kind: str, key: str, value: str) -> Mapping[str, Any] | None:
+        status, body = api.call("GET", f"{gov}/{kind}s")
+        if status != 200:
+            raise FirstRunError(f"cannot list {kind}s: HTTP {status}")
+        matches = [e for e in body or [] if e.get(key) == value]
+        return (
+            max(matches, key=lambda e: e.get("version") or e.get("revision") or 0)
+            if matches
+            else None
+        )
+
+    def reconcile(kind: str, key: str, desired: dict[str, Any]) -> Mapping[str, Any]:
+        current = existing(kind, key, desired[key])
+        if current is not None:
+            diff = _differences(kind, desired, current)
+            if diff:
+                raise FirstRunError(
+                    f"{kind} {desired[key]} exists with other values ({'; '.join(diff)}); "
+                    "disable it or change the configuration, setup does not overwrite"
+                )
+            log.append(f"unchanged {kind} {desired[key]}")
+            return current
         status, body = api.call(
-            "POST",
-            f"{gov}/connections",
+            "POST", f"{gov}/{kind}s", {"command_id": str(uuid.uuid4()), **desired}
+        )
+        if status not in (200, 201):
+            raise FirstRunError(f"{kind} {desired[key]}: HTTP {status}: {body}")
+        log.append(f"created {kind} {desired[key]}")
+        return body
+
+    versions: dict[str, int] = {}
+    for connection in config["connections"]:
+        created = reconcile(
+            "connection",
+            "connection_id",
             {
-                "command_id": str(uuid.uuid4()),
                 "connection_id": connection["connection_id"],
                 "brand": connection["brand"],
                 "adapter_type": connection["adapter_type"],
@@ -212,26 +278,33 @@ def setup(
                 "data_boundary": connection.get("data_boundary", "global"),
             },
         )
-        ok(status, f"connection {connection['connection_id']}", body)
-        status, body = api.call(
+        if created.get("enabled") is False:
+            raise FirstRunError(f"connection {connection['connection_id']} is disabled")
+        versions[connection["connection_id"]] = int(created.get("version") or 1)
+        status, body = api.call("GET", f"{cp}/{connection['connection_id']}")
+        configured = status == 200 and bool((body or {}).get("credential_configured"))
+        if configured and not rotate_keys:
+            log.append(f"kept credential {connection['connection_id']}")
+            continue
+        status, _ = api.call(
             "PUT",
-            f"/api/v1/control-plane/organizations/{api.organization_id}/bot-provider-credentials/{connection['connection_id']}",
-            {"api_key": key},
+            f"{cp}/{connection['connection_id']}",
+            {"api_key": environ[connection["key_env"]].strip()},
         )
         if status not in (200, 201):
             raise FirstRunError(
                 f"credential {connection['connection_id']}: HTTP {status}"
             )
         log.append(f"stored credential {connection['connection_id']} (key not shown)")
+    revisions: dict[str, int] = {}
     for deployment in config["deployments"]:
-        status, body = api.call(
-            "POST",
-            f"{gov}/deployments",
+        created = reconcile(
+            "deployment",
+            "deployment_id",
             {
-                "command_id": str(uuid.uuid4()),
                 "deployment_id": deployment["deployment_id"],
                 "connection_id": deployment["connection_id"],
-                "connection_version": 1,
+                "connection_version": versions[deployment["connection_id"]],
                 "model_id": deployment["model_id"],
                 "model_family": deployment["model_family"],
                 "max_context_tokens": deployment["max_context_tokens"],
@@ -239,17 +312,20 @@ def setup(
                 "structured_output": True,
             },
         )
-        ok(status, f"deployment {deployment['deployment_id']}", body)
+        if created.get("status", "active") != "active":
+            raise FirstRunError(
+                f"deployment {deployment['deployment_id']} is {created.get('status')}"
+            )
+        revisions[deployment["deployment_id"]] = int(created.get("revision") or 1)
     for profile in config["profiles"]:
-        status, body = api.call(
-            "POST",
-            f"{gov}/profiles",
+        created = reconcile(
+            "profile",
+            "bot_profile_id",
             {
-                "command_id": str(uuid.uuid4()),
                 "bot_profile_id": profile["bot_profile_id"],
                 "display_name": f"{profile['role']} (first run)",
                 "deployment_id": profile["deployment_id"],
-                "deployment_revision": 1,
+                "deployment_revision": revisions[profile["deployment_id"]],
                 "prompt_version": "registry",
                 "capabilities": [profile["role"]],
                 "budget_policy": {
@@ -259,17 +335,19 @@ def setup(
                 "enabled": False,
             },
         )
-        ok(status, f"profile {profile['bot_profile_id']}", body)
+        if created.get("enabled"):
+            log.append(f"active profile {profile['bot_profile_id']}")
+            continue
         status, body = api.call(
             "POST",
             f"{gov}/profiles/{profile['bot_profile_id']}/activate",
             {"command_id": str(uuid.uuid4())},
         )
-        if status not in (200, 201, 409):
+        if status not in (200, 201):
             raise FirstRunError(
                 f"activate {profile['bot_profile_id']}: HTTP {status}: {body}"
             )
-        log.append(f"active profile {profile['bot_profile_id']}")
+        log.append(f"activated profile {profile['bot_profile_id']}")
     return log
 
 
@@ -285,15 +363,96 @@ def environment_lines(config: Mapping[str, Any]) -> list[str]:
 # --------------------------------------------------------------------- #
 # Driving the milestone
 # --------------------------------------------------------------------- #
-def _status(path: str) -> dict[str, Any]:
-    status = json.loads(Path(path).read_text(encoding="utf-8"))
-    context = status.get("context") or status
-    for key in ("work_plan", "contracts", "requirements"):
-        if not context.get(key):
-            raise FirstRunError(
-                f"the pipeline status has no {key}; is the contracts gate approved?"
-            )
-    return context
+#: The pipeline must stand at the contracts gate: approved, not further.
+#: A later state means the template code track ran, which the milestone replaces.
+READY_STATE = "contracts_approved"
+
+
+def verified_pipeline(api: Api, workflow_id: str) -> dict[str, Any]:
+    """The approved pipeline, read from DOR itself and checked for consistency.
+
+    Every fingerprint the milestone binds to is recomputed from the content:
+    the work plan, the contracts (the contract council's agreed proposal),
+    the kravspec and the architecture. A status that does not add up is
+    refused before anything has a side effect.
+    """
+    from domain.requirements_provenance import requirements_fingerprint
+    from execution.role_dialogue import fingerprint
+
+    status, body = api.call("GET", f"/pipeline/{workflow_id}")
+    if status != 200:
+        raise FirstRunError(f"pipeline {workflow_id}: HTTP {status}")
+    if body.get("current_state") != READY_STATE:
+        raise FirstRunError(
+            f"pipeline {workflow_id} is {body.get('current_state')}, not {READY_STATE}"
+        )
+    status, gates = api.call("GET", f"/api/v1/pipeline-gates/{workflow_id}")
+    if status != 200 or not any(
+        "contract" in f"{g.get('id')} {g.get('name')}".lower() and g.get("resolved")
+        for g in gates or []
+    ):
+        raise FirstRunError("the contracts gate is not resolved")
+    context = body.get("context") or {}
+    plan = context.get("work_plan")
+    contracts_block = context.get("contracts") or {}
+    proposal = ((contracts_block.get("council") or {}).get("proposal")) or None
+    kravspec = context.get("requirements")
+    architecture = ((context.get("architecture") or {}).get("council") or {}).get(
+        "proposal"
+    )
+    ref = context.get("requirements_ref") or {}
+    for name, value in (
+        ("work plan", plan),
+        ("contracts", proposal),
+        ("kravspec", kravspec),
+        ("architecture", architecture),
+    ):
+        if not isinstance(value, Mapping):
+            raise FirstRunError(f"the pipeline has no {name} from its council")
+    checks = {
+        "work plan fingerprint": (
+            plan.get("fingerprint"),
+            fingerprint({k: v for k, v in plan.items() if k != "fingerprint"}),
+        ),
+        "contract fingerprint (plan)": (
+            plan.get("contract_fingerprint"),
+            fingerprint(proposal),
+        ),
+        "contract fingerprint (council)": (
+            contracts_block.get("contract_fingerprint"),
+            fingerprint(proposal),
+        ),
+        "kravspec fingerprint (plan)": (
+            plan.get("requirements_fingerprint"),
+            requirements_fingerprint(kravspec),
+        ),
+        "kravspec fingerprint (revision)": (
+            ref.get("fingerprint"),
+            requirements_fingerprint(kravspec),
+        ),
+        "architecture fingerprint": (
+            plan.get("architecture_fingerprint"),
+            fingerprint(architecture),
+        ),
+    }
+    wrong = [name for name, (stated, actual) in checks.items() if stated != actual]
+    if wrong:
+        raise FirstRunError(f"the pipeline status does not add up: {', '.join(wrong)}")
+    return {
+        "workflow_id": workflow_id,
+        "work_plan": plan,
+        "contracts": dict(proposal),
+        "requirements": kravspec,
+        "architecture": architecture,
+        "requirements_revision": ref.get("revision"),
+        "binding": {name: stated for name, (stated, _) in checks.items()},
+        "pipeline": {
+            "tasks": body.get("tasks") or [],
+            "jobs": body.get("jobs") or [],
+            "gates": gates or [],
+            "task_split": plan.get("task_split"),
+        },
+    }
 
 
 def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
@@ -356,6 +515,148 @@ def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
     return runner, coder
 
 
+def run_report(
+    source: Mapping[str, Any], state: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """What ran automatically, what a human did, what was skipped, and what broke.
+
+    Built from the pipeline (as read from DOR) and the milestone state; a
+    "passed first run" means only what this report shows.
+    """
+    pipeline = source["pipeline"]
+    jobs = pipeline["jobs"]
+    roles = {j.get("role") for j in jobs}
+    links = [
+        {
+            "link": "kravspec",
+            "mode": "manual",
+            "detail": f"revision {source.get('requirements_revision')}",
+        },
+        {
+            "link": "architecture council",
+            "mode": "automatic"
+            if {"architect", "architecture_reviewer"} <= roles
+            else "skipped",
+        },
+        {"link": "architecture gate", "mode": "human"},
+        {
+            "link": "contract council",
+            "mode": "automatic"
+            if {"contract_author", "context_controller"} <= roles
+            else "skipped",
+        },
+        {
+            "link": "task producer",
+            "mode": "automatic"
+            if pipeline["task_split"] == "task_producer"
+            else "skipped (compiler default)",
+        },
+        {"link": "contracts gate", "mode": "human"},
+    ]
+    breaches: dict[str, int] = {}
+    integration: list[dict[str, Any]] = []
+    human: list[dict[str, Any]] = []
+    tests: list[dict[str, Any]] = []
+    rework = rebuilds = 0
+    for sprint in (state or {}).get("sprints") or []:
+        links.append(
+            {
+                "link": f"sprint {sprint['sprint']} run {sprint['run']} start",
+                "mode": "automatic",
+                "detail": sprint["status"],
+            }
+        )
+        if sprint.get("suite"):
+            tests.append(
+                {
+                    "at": f"sprint {sprint['sprint']} start",
+                    "status": sprint["suite"].get("status"),
+                    "ignored": sprint["suite"].get("ignored"),
+                }
+            )
+        for task_id, result in (sprint.get("packages") or {}).items():
+            links.append(
+                {
+                    "link": f"package {task_id}",
+                    "mode": "automatic",
+                    "detail": result.get("status"),
+                }
+            )
+            earlier = (result.get("earlier") or {}).get("attempts") or []
+            for attempt in [*earlier, *(result.get("attempts") or [])]:
+                for finding in (attempt.get("control") or {}).get("findings") or []:
+                    code = str(
+                        finding.get("code") or finding.get("source") or "finding"
+                    )
+                    breaches[code] = breaches.get(code, 0) + 1
+                rework += attempt.get("decision") == "rework"
+                rebuilds += attempt.get("decision") == "regenerate"
+            if result.get("redelivered"):
+                integration.append(
+                    {
+                        "package": task_id,
+                        "reason": (result.get("earlier") or {}).get("reason"),
+                    }
+                )
+            if result.get("integrated_suite"):
+                tests.append(
+                    {
+                        "at": f"integrate {task_id}",
+                        "status": result["integrated_suite"].get("status"),
+                    }
+                )
+        if sprint["status"] == "exception":
+            integration.append(
+                {"sprint": sprint["sprint"], "reason": sprint.get("reason")}
+            )
+        if sprint.get("reviewed_by"):
+            human.append(
+                {
+                    "sprint": sprint["sprint"],
+                    "decision": sprint["status"],
+                    "by": sprint["reviewed_by"],
+                    "note": sprint.get("review_note"),
+                }
+            )
+            links.append(
+                {
+                    "link": f"sprint {sprint['sprint']} review",
+                    "mode": "human",
+                    "detail": sprint["status"],
+                }
+            )
+    review = (state or {}).get("milestone_review")
+    if review:
+        links.append(
+            {
+                "link": "milestone review",
+                "mode": "automatic",
+                "detail": review.get("status"),
+            }
+        )
+        if review.get("suite"):
+            tests.append({"at": "milestone", "status": review["suite"].get("status")})
+    if (state or {}).get("approved_by"):
+        human.append({"milestone": "approved", "by": state["approved_by"]})
+        links.append({"link": "milestone approval", "mode": "human"})
+    if (state or {}).get("status") == "merged":
+        links.append({"link": "merge to main", "mode": "human"})
+        links.append({"link": "known-good tag and backup", "mode": "manual command"})
+    return {
+        "workflow_id": source["workflow_id"],
+        "binding": source["binding"],
+        "milestone_status": (state or {}).get("status"),
+        "links": links,
+        "contract_and_control_findings": dict(sorted(breaches.items())),
+        "integration_failures": integration,
+        "test_runs": tests,
+        "rework_rounds": rework,
+        "rebuilds": rebuilds,
+        "human_interventions": human,
+        "statistics": (review or {}).get("statistics"),
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="First end-to-end run (DOR step 8a).")
     parser.add_argument("--config", default=str(CONFIG_PATH))
@@ -365,16 +666,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     s = sub.add_parser("setup")
     s.add_argument("--api", required=True)
     s.add_argument("--organization", required=True)
-    for name in ("start", "sprint", "finish"):
+    s.add_argument("--rotate-keys", action="store_true")
+    for name in ("start", "sprint", "finish", "report"):
         p = sub.add_parser(name)
-        p.add_argument("--repo", required=True)
+        p.add_argument("--api", required=True)
         p.add_argument("--organization", required=True)
         p.add_argument(
-            "--status",
+            "--workflow",
             required=True,
-            help="pipeline status JSON after the contracts gate",
+            help="the pipeline, read from DOR at the contracts gate",
         )
-        p.add_argument("--actor", required=True)
+        if name != "report":
+            p.add_argument("--repo", required=True)
+            p.add_argument("--actor", required=True)
         if name == "start":
             p.add_argument(
                 "--review-mode", choices=("daily", "exceptions"), default="daily"
@@ -396,59 +700,64 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "env":
             print("\n".join(environment_lines(config)))
             return 0
+        token = os.getenv("DOR_API_TOKEN", "").strip()
+        if not token:
+            raise FirstRunError("set DOR_API_TOKEN (POST /auth/token)")
+        api = Api(args.api, token, args.organization)
         if args.command == "setup":
-            token = os.getenv("DOR_API_TOKEN", "").strip()
-            if not token:
-                raise FirstRunError("set DOR_API_TOKEN (POST /auth/token) before setup")
             problems = check_config(config)
             if problems:
                 raise FirstRunError("; ".join(problems))
-            print("\n".join(setup(config, Api(args.api, token, args.organization))))
+            print("\n".join(setup(config, api, rotate_keys=args.rotate_keys)))
             return 0
-        context = _status(args.status)
+        # Read and verify the pipeline from DOR on every command, so a change
+        # upstream is caught before the next side effect.
+        source = verified_pipeline(api, args.workflow)
+        plan = source["work_plan"]
+        milestone = str(plan["milestone_id"])
+        if args.command == "report":
+            from execution.milestone import FileMilestoneStore, MilestoneError
+
+            try:
+                state = FileMilestoneStore.from_environment().get(milestone)
+            except MilestoneError:
+                state = None
+            print(json.dumps(run_report(source, state), indent=2, sort_keys=True))
+            return 0
         runner, coder = build_runner(args.repo, args.organization, config)
-        plan = context["work_plan"]
-        contracts = context["contracts"]
-        kravspec = context["requirements"]
         if args.command == "start":
-            fingerprint = (context.get("requirements_ref") or {}).get(
-                "fingerprint"
-            ) or ""
             state = runner.start(
                 plan,
-                requirements_fingerprint=fingerprint,
+                requirements_fingerprint=source["binding"][
+                    "kravspec fingerprint (plan)"
+                ],
                 actor=args.actor,
                 review_mode=args.review_mode,
             )
         elif args.command == "sprint":
-            milestone = str(plan["milestone_id"])
             state = runner.start_sprint(milestone, args.number, actor=args.actor)
             if state["sprints"][-1]["status"] == "started":
                 state = runner.run_sprint(
                     milestone,
                     args.number,
                     plan,
-                    contracts,
-                    kravspec,
+                    source["contracts"],
+                    source["requirements"],
                     coder=coder,
                     fresh_coder=None,
-                    execution_id=str(context.get("workflow_id") or milestone),
+                    execution_id=args.workflow,
                     organization_id=args.organization,
                     actor_id=args.actor,
-                    architecture=(
-                        (context.get("architecture") or {}).get("council") or {}
-                    ).get("proposal"),
+                    architecture=source["architecture"],
                 )
         else:
             state = runner.finish(
-                str(plan["milestone_id"]),
-                contracts,
-                kravspec,
+                milestone,
+                source["contracts"],
+                source["requirements"],
                 organization_id=args.organization,
                 actor_id=args.actor,
-                architecture=(
-                    (context.get("architecture") or {}).get("council") or {}
-                ).get("proposal"),
+                architecture=source["architecture"],
             )
     except FirstRunError as exc:
         print(str(exc), file=sys.stderr)
