@@ -40,6 +40,7 @@ class BubblewrapProcessAdapter:
         self._bubblewrap_candidate = bubblewrap_path or shutil.which("bwrap")
         self._bubblewrap_path = None
         self._allowed = frozenset(str(Path(v).resolve()) for v in allowed_executables)
+        self._allowed_as_given = frozenset(str(Path(v).absolute()) for v in allowed_executables)
         blocked_roots = tuple(Path(value) for value in ("/app", "/etc", "/home", "/root"))
         resolved_runtime_roots: list[str] = []
         for value in runtime_roots:
@@ -48,7 +49,11 @@ class BubblewrapProcessAdapter:
                 raise ValueError("runtime roots must be existing non-root directories")
             if any(root == blocked or blocked in root.parents for blocked in blocked_roots):
                 raise ValueError("runtime roots cannot expose blocked host paths")
-            if not any(Path(executable) == root or root in Path(executable).parents for executable in self._allowed):
+            # A virtual environment's interpreter is a symlink out of the
+            # environment, so the root may contain the allowlisted path as
+            # given or as resolved.
+            candidates = (*self._allowed, *self._allowed_as_given)
+            if not any(Path(executable) == root or root in Path(executable).parents for executable in candidates):
                 raise ValueError("each runtime root must contain an allowlisted executable")
             resolved_runtime_roots.append(str(root))
         self._runtime_roots = tuple(sorted(set(resolved_runtime_roots)))
