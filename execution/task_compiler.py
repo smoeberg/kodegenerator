@@ -237,6 +237,9 @@ def compile_work_plan(
         "task_split": "task_producer" if split is not None else "compiler_default",
         "task_types_version": TASK_TYPES_VERSION,
         "contract_fingerprint": contract_fingerprint,
+        # The plan names every version it was compiled from (version binding).
+        "requirements_fingerprint": requirements_fingerprint,
+        "architecture_fingerprint": architecture_fingerprint,
         "packages": [
             {"logical_task_id": k, **v}
             for k, v in sorted(
