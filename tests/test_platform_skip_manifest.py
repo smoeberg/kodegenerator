@@ -102,3 +102,17 @@ def test_stray_manifest_missing_id_fails() -> None:
     # The check itself is defensive: validation should surface a KeyError.
     with pytest.raises(KeyError):
         validate_ids(broken)
+
+
+def test_every_skip_expires_unless_its_owner_reverifies_it() -> None:
+    import datetime
+
+    from ci.verify_platform_skips import validate_review_dates
+
+    manifest = {"skips": [{"id": "env-1", "owner": "core", "review_by": "2027-01-10"}]}
+    assert validate_review_dates(manifest, today=datetime.date(2027, 1, 10)) == []
+    expired = validate_review_dates(manifest, today=datetime.date(2027, 1, 11))
+    assert "has passed" in expired[0] and "core" in expired[0]
+    too_far = validate_review_dates(manifest, today=datetime.date(2026, 10, 1))
+    assert "more than 90 days" in too_far[0]
+    assert "must be a date" in validate_review_dates({"skips": [{"id": "env-2"}]})[0]

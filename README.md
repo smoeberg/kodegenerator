@@ -39,7 +39,7 @@ EIRA Control Plane  (package: phase4/)
 ```
 
 **Canonical HTTP entrypoint:** `api/main.py` (health, auth, control_plane, workflows, implementation_agent).  
-Legacy routers such as `api/endpoints/tasks.py` are **not** mounted and must not be exposed without a tenant-scoped redesign — see [SECURITY.md](SECURITY.md).
+Every module in `api/endpoints/` is mounted in `api/main.py`; the legacy `tasks.py` router has been removed. `tests/test_router_inventory.py` fails if a router module exists without being mounted or explicitly listed with a reason — see [SECURITY.md](SECURITY.md).
 
 The fundamental invariants are:
 
