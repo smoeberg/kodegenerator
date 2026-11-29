@@ -175,8 +175,8 @@ class CodePatchSynthesizer:
         default_factory=lambda: ExecutionLimits(
             wall_time_seconds=10.0,
             cpu_time_seconds=5.0,
-            memory_bytes=64 * 1024 * 1024,
-            process_count=1,
+            memory_bytes=256 * 1024 * 1024,
+            process_count=8,
             output_bytes=256 * 1024,
             file_size_bytes=1024 * 1024,
             open_file_count=32,
