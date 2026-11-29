@@ -200,50 +200,27 @@ SuiteRunner = Callable[[Path, Sequence[str]], dict[str, Any]]
 def run_full_suite(
     path: Path, ignore: Sequence[str] = (), *, timeout: int = 3600
 ) -> dict[str, Any]:
-    """Run the whole test suite of a checked-out revision, without credentials.
+    """Run the whole test suite of a checked-out revision in the check sandbox.
 
     ``ignore`` holds contract test files of modules that are not merged yet:
     they fail by design until their module exists.
     """
-    with tempfile.TemporaryDirectory(prefix="dor-suite-home-") as home:
-        env = {
-            k: os.environ[k]
-            for k in ("PATH", "LANG", "LC_ALL", "TZ")
-            if k in os.environ
-        }
-        env.update(HOME=home, PYTHONDONTWRITEBYTECODE="1")
-        command = [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            *(f"--ignore={p}" for p in ignore),
-        ]
-        try:
-            done = subprocess.run(
-                command,
-                cwd=path,
-                env=env,
-                text=True,
-                capture_output=True,
-                timeout=timeout,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return {
-                "status": "failed",
-                "exit_code": None,
-                "output": f"timed out after {timeout} s",
-            }
-    output = (done.stdout or "") + (done.stderr or "")
+    from execution.check_sandbox import run_isolated
+
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        *(f"--ignore={p}" for p in ignore),
+    ]
+    result = run_isolated("full_suite", command, path, timeout)
     # pytest exit code 5: no tests collected; an empty milestone is not "green".
     return {
-        "status": "passed" if done.returncode == 0 else "failed",
-        "exit_code": done.returncode,
-        "command": command,
-        "output": output[-8000:],
+        k: result.get(k)
+        for k in ("status", "exit_code", "command", "output", "sandbox")
     }
 
 

@@ -34,9 +34,7 @@ from __future__ import annotations
 import copy
 import os
 import re
-import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -163,32 +161,10 @@ def _check_environment(home: str) -> dict[str, str]:
 
 
 def _run(name: str, command: list[str], cwd: Path, timeout: int) -> dict[str, Any]:
-    with tempfile.TemporaryDirectory(prefix="dor-check-home-") as home:
-        try:
-            done = subprocess.run(
-                command,
-                cwd=cwd,
-                env=_check_environment(home),
-                text=True,
-                capture_output=True,
-                timeout=timeout,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            return {
-                "name": name,
-                "status": "failed",
-                "command": command,
-                "exit_code": None,
-                "output": _truncate(f"timed out after {timeout} s\n{exc.stdout or ''}"),
-            }
-    return {
-        "name": name,
-        "status": "passed" if done.returncode == 0 else "failed",
-        "command": command,
-        "exit_code": done.returncode,
-        "output": _truncate((done.stdout or "") + (done.stderr or "")),
-    }
+    """Delivered code is untrusted: it runs in the check sandbox (fails closed)."""
+    from execution.check_sandbox import run_isolated
+
+    return run_isolated(name, command, cwd, timeout)
 
 
 def run_python_checks(
@@ -1052,7 +1028,7 @@ def _control_summary(control: Mapping[str, Any] | None) -> dict[str, Any] | None
         "reason": control.get("reason"),
         "findings": list(control.get("findings") or []),
         "checks": [
-            {k: c.get(k) for k in ("name", "status", "exit_code")}
+            {k: c.get(k) for k in ("name", "status", "exit_code", "sandbox")}
             for c in facts.get("checks") or []
         ],
         "fact_check_measurements": dict(facts.get("measurements") or {}),

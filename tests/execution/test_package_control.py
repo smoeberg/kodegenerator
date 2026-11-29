@@ -184,6 +184,7 @@ def test_a_good_delivery_passes_all_three_controls(tmp_path, plan) -> None:
         "name": "tests",
         "status": "passed",
         "exit_code": 0,
+        "sandbox": "none",  # these tests opt out; see tests/execution/conftest.py
     }
     assert [j["role"] for j in outcome["agent_jobs"]] == [
         "coder",
