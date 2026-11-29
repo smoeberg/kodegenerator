@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -20,31 +21,124 @@ _PROVENANCE_VERSION = "p4-authority-grant-v1"
 _ISSUER_ID = "phase4.ai-3"
 
 
-def _load_signing_key() -> bytes:
-    encoded = os.environ.get("DOR_AUTHORITY_SIGNING_KEY")
-    is_prod_env = os.environ.get("DOR_ENV", "development").lower() == "production"
+class AuthorityKeyError(RuntimeError):
+    """The authority signing keys are missing or unsafe."""
 
-    if encoded is None:
-        if not is_prod_env:
-            # Ephemeral fallback for test/dev environments
-            return b"0" * 32
-        raise RuntimeError(
-            "DOR_AUTHORITY_SIGNING_KEY must be configured in production. "
-            "Set a URL-safe base64 key of at least 32 bytes."
-        )
 
+_KEY_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+LEGACY_KEY_ID = "legacy"
+#: A random key for this process only, when no key is configured outside
+#: production. Never a known value: a fixed fallback key would let anyone who
+#: reads the code forge grants on a host that forgot DOR_ENV=production.
+_PROCESS_KEY = secrets.token_bytes(32)
+
+
+def _decode_key(name: str, encoded: str) -> bytes:
     padded = encoded + "=" * (-len(encoded) % 4)
     try:
         key = base64.b64decode(padded, altchars=b"-_", validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise RuntimeError("DOR_AUTHORITY_SIGNING_KEY must be URL-safe base64") from exc
-
+        raise AuthorityKeyError(f"{name} must be URL-safe base64") from exc
     if len(key) < 32:
-        raise RuntimeError(
-            "DOR_AUTHORITY_SIGNING_KEY must decode to at least 32 bytes. "
-            f"Got {len(key)} bytes."
+        raise AuthorityKeyError(
+            f"{name} must decode to at least 32 bytes; got {len(key)} bytes"
         )
     return key
+
+
+@dataclass(frozen=True)
+class AuthorityKeyRing:
+    """Signing keys with one active key, rotation and emergency revocation.
+
+    ``DOR_AUTHORITY_SIGNING_KEYS`` is a JSON object ``{key_id: base64 key}``
+    and ``DOR_AUTHORITY_ACTIVE_KEY_ID`` names the key that signs. The older
+    single ``DOR_AUTHORITY_SIGNING_KEY`` is key id ``legacy`` and keeps its
+    signature format (bare hex); keys from the ring sign as ``<id>.<hex>``.
+    ``DOR_AUTHORITY_REVOKED_KEY_IDS`` (comma separated) makes every signature
+    of those keys invalid at once; the active key cannot be revoked. Without
+    any key, production fails closed and other environments get a random key
+    for this process only (``ephemeral``), which durable provenance refuses.
+    """
+
+    keys: dict[str, bytes]
+    active_id: str
+    revoked: frozenset[str] = frozenset()
+    ephemeral: bool = False
+
+    @classmethod
+    def from_environment(cls) -> AuthorityKeyRing:
+        keys: dict[str, bytes] = {}
+        single = os.environ.get("DOR_AUTHORITY_SIGNING_KEY")
+        if single is not None:
+            keys[LEGACY_KEY_ID] = _decode_key("DOR_AUTHORITY_SIGNING_KEY", single)
+        raw = os.environ.get("DOR_AUTHORITY_SIGNING_KEYS")
+        active = os.environ.get("DOR_AUTHORITY_ACTIVE_KEY_ID", "").strip()
+        if raw is not None:
+            try:
+                ring = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise AuthorityKeyError(
+                    "DOR_AUTHORITY_SIGNING_KEYS must be a JSON object"
+                ) from exc
+            if not isinstance(ring, dict) or not ring:
+                raise AuthorityKeyError(
+                    "DOR_AUTHORITY_SIGNING_KEYS must be a JSON object"
+                )
+            for key_id, encoded in ring.items():
+                if (
+                    not isinstance(key_id, str)
+                    or key_id == LEGACY_KEY_ID
+                    or not _KEY_ID.match(key_id)
+                ):
+                    raise AuthorityKeyError(f"invalid authority key id {key_id!r}")
+                keys[key_id] = _decode_key(f"authority key {key_id}", str(encoded))
+            if not active:
+                raise AuthorityKeyError(
+                    "DOR_AUTHORITY_ACTIVE_KEY_ID must name the signing key in DOR_AUTHORITY_SIGNING_KEYS"
+                )
+        revoked = frozenset(
+            v.strip()
+            for v in os.environ.get("DOR_AUTHORITY_REVOKED_KEY_IDS", "").split(",")
+            if v.strip()
+        )
+        if not keys:
+            if os.environ.get("DOR_ENV", "development").lower() == "production":
+                raise AuthorityKeyError(
+                    "DOR_AUTHORITY_SIGNING_KEY(S) must be configured in production. "
+                    "Set a URL-safe base64 key of at least 32 bytes."
+                )
+            return cls(
+                {LEGACY_KEY_ID: _PROCESS_KEY}, LEGACY_KEY_ID, revoked, ephemeral=True
+            )
+        active = active or LEGACY_KEY_ID
+        if active not in keys:
+            raise AuthorityKeyError(
+                f"active authority key {active!r} is not configured"
+            )
+        if active in revoked:
+            raise AuthorityKeyError(
+                f"the active authority key {active!r} cannot be revoked"
+            )
+        return cls(keys, active, revoked)
+
+    def sign(self, message: bytes) -> str:
+        digest = hmac.new(
+            self.keys[self.active_id], message, hashlib.sha256
+        ).hexdigest()
+        return (
+            digest if self.active_id == LEGACY_KEY_ID else f"{self.active_id}.{digest}"
+        )
+
+    def verify(self, message: bytes, signature: str) -> bool:
+        if not isinstance(signature, str) or not signature:
+            return False
+        key_id, _, digest = signature.rpartition(".")
+        key_id = key_id or LEGACY_KEY_ID
+        key = self.keys.get(key_id)
+        if key is None or key_id in self.revoked:
+            return False
+        expected = hmac.new(key, message, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(digest, expected)
 
 
 def _canonical_bytes(kind: str, payload: dict[str, object]) -> bytes:
@@ -55,33 +149,41 @@ def _canonical_bytes(kind: str, payload: dict[str, object]) -> bytes:
 
 
 def _signature_for(kind: str, payload: dict[str, object]) -> str:
-    key = _load_signing_key()
-    return hmac.new(key, _canonical_bytes(kind, payload), hashlib.sha256).hexdigest()
+    return AuthorityKeyRing.from_environment().sign(_canonical_bytes(kind, payload))
+
+
+def _signature_valid(kind: str, payload: dict[str, object], signature: str) -> bool:
+    try:
+        ring = AuthorityKeyRing.from_environment()
+    except AuthorityKeyError:
+        return False
+    return ring.verify(_canonical_bytes(kind, payload), signature)
 
 
 def sign_configured_provenance(kind: str, payload: dict[str, object]) -> str:
     """Sign detached integrity provenance using the configured authority key.
 
-    Unlike authority-grant construction this helper has no development fallback:
-    durable application receipts must remain unverifiable when key material is
-    unavailable rather than silently acquiring a shared test key.
+    Unlike authority-grant construction this helper never uses the process
+    key: durable application receipts must remain unverifiable when key
+    material is unavailable rather than silently acquiring a throw-away key.
     """
-    if "DOR_AUTHORITY_SIGNING_KEY" not in os.environ:
-        raise RuntimeError("DOR_AUTHORITY_SIGNING_KEY is required for provenance")
-    return _signature_for(kind, payload)
+    ring = AuthorityKeyRing.from_environment()
+    if ring.ephemeral:
+        raise RuntimeError("DOR_AUTHORITY_SIGNING_KEY(S) is required for provenance")
+    return ring.sign(_canonical_bytes(kind, payload))
 
 
 def verify_configured_provenance(
     kind: str, payload: dict[str, object], signature: str
 ) -> bool:
     """Verify detached integrity provenance, failing closed without key material."""
-    if not isinstance(signature, str) or not signature:
-        return False
     try:
-        expected = sign_configured_provenance(kind, payload)
-    except RuntimeError:
+        ring = AuthorityKeyRing.from_environment()
+    except AuthorityKeyError:
         return False
-    return hmac.compare_digest(signature, expected)
+    if ring.ephemeral:
+        return False
+    return ring.verify(_canonical_bytes(kind, payload), signature)
 
 
 def _decision_payload(decision: AuthorityDecision) -> dict[str, object]:
@@ -121,8 +223,7 @@ def _decision_has_valid_provenance(decision: AuthorityDecision) -> bool:
     supplied = getattr(decision, "_provenance_signature", "")
     if not supplied:
         return False
-    expected = _signature_for("authority-decision", _decision_payload(decision))
-    return hmac.compare_digest(supplied, expected)
+    return _signature_valid("authority-decision", _decision_payload(decision), supplied)
 
 
 def _aware_utc(value: datetime | None = None) -> datetime:
@@ -241,8 +342,9 @@ class VerifiedAuthorityGrant:
         instant = _aware_utc(at)
         if instant < issued or instant >= expires:
             return False
-        expected = _signature_for("authority-grant", self._signed_payload())
-        return hmac.compare_digest(self._signature, expected)
+        return _signature_valid(
+            "authority-grant", self._signed_payload(), self._signature
+        )
 
     @property
     def verified(self) -> bool:

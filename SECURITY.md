@@ -49,14 +49,25 @@ compatibility is not a production bypass.
 python -c "import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
 ```
 
-If `DOR_AUTHORITY_SIGNING_KEY` is **absent** in development/test contexts, DOR
-may create a **process-local ephemeral key**. That is safe for single-process
-tests but **fails closed across restarts** and is not a production or
-multi-process configuration.
+If no authority key is configured outside production, DOR uses a **random
+key for this process only** (never a fixed value). It is safe for
+single-process tests, **fails closed across restarts**, and durable
+provenance (`sign_configured_provenance`) refuses it. With `DOR_ENV=production`
+a missing key stops the process.
 
 ### Rotation
 
-- Rotating the authority signing key invalidates outstanding grants (expected).
+- Keys form a ring: `DOR_AUTHORITY_SIGNING_KEYS` is a JSON object
+  `{key_id: base64 key}` and `DOR_AUTHORITY_ACTIVE_KEY_ID` names the key that
+  signs. Signatures from the ring carry their key id (`<id>.<hex>`); the
+  single `DOR_AUTHORITY_SIGNING_KEY` is key id `legacy` and keeps the bare-hex
+  format. To rotate: add the new key, make it active, keep the old one until
+  its signatures are no longer needed, then remove it.
+- Emergency: `DOR_AUTHORITY_REVOKED_KEY_IDS=<id>[,<id>]` makes every signature
+  of a compromised key invalid at once (the active key cannot be revoked —
+  activate a new one first). Removing a key from the ring has the same effect.
+- Rotating the active key does not invalidate outstanding grants signed by a
+  key that is still in the ring; revoking or removing it does.
 - It must **not** wipe the execution replay ledger; replay identity is
   `execution_id`, not the HMAC key.
 - Replace provider-managed secret files atomically and restart/redeploy every

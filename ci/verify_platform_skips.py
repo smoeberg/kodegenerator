@@ -19,6 +19,7 @@ Rules enforced
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import sys
@@ -94,6 +95,36 @@ def validate_environments(manifest: dict[str, Any]) -> list[str]:
     return errors
 
 
+MAX_REVIEW_DAYS = 90
+
+
+def validate_review_dates(
+    manifest: dict[str, Any], today: datetime.date | None = None
+) -> list[str]:
+    """Every skip expires: review_by is at most 90 days ahead and not passed."""
+    today = today or datetime.datetime.now(datetime.timezone.utc).date()
+    errors = []
+    for entry in manifest.get("skips", []):
+        raw = entry.get("review_by")
+        try:
+            review_by = datetime.date.fromisoformat(str(raw))
+        except ValueError:
+            errors.append(
+                f"{entry.get('id')}: review_by must be a date (YYYY-MM-DD), got {raw!r}"
+            )
+            continue
+        if review_by < today:
+            errors.append(
+                f"{entry.get('id')}: review_by {review_by} has passed; owner {entry.get('owner')} "
+                "must re-verify the skip or remove it"
+            )
+        elif (review_by - today).days > MAX_REVIEW_DAYS:
+            errors.append(
+                f"{entry.get('id')}: review_by {review_by} is more than {MAX_REVIEW_DAYS} days ahead"
+            )
+    return errors
+
+
 def render_summary(manifest: dict[str, Any]) -> str:
     lines = [
         "# Phase 7 platform-skip summary",
@@ -102,14 +133,14 @@ def render_summary(manifest: dict[str, Any]) -> str:
         f"- Environments: {', '.join(env['id'] for env in manifest.get('environments', []))}",
         f"- Controlled skips: {len(manifest.get('skips', []))}",
         "",
-        "| id | environment | type | owner | tests |",
-        "|----|-------------|------|-------|-------|",
+        "| id | environment | type | owner | review by | tests |",
+        "|----|-------------|------|-------|-----------|-------|",
     ]
     for entry in manifest.get("skips", []):
         tests = ", ".join(entry["test_ids"])
         lines.append(
             f"| {entry['id']} | {entry['environment']} | {entry['type']} | "
-            f"{entry['owner']} | {tests} |"
+            f"{entry['owner']} | {entry.get('review_by', '')} | {tests} |"
         )
     return "\n".join(lines)
 
@@ -134,6 +165,7 @@ def main(argv: list[str]) -> int:
     errors += validate_ids(manifest)
     errors += validate_test_paths(manifest)
     errors += validate_environments(manifest)
+    errors += validate_review_dates(manifest)
 
     if errors:
         print("::error::platform-skip manifest validation failed")
