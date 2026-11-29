@@ -75,6 +75,11 @@ AdapterFactory = Callable[[Sequence[str], Sequence[str]], Any]
 
 
 def _bubblewrap(executables: Sequence[str], roots: Sequence[str]) -> Any:
+    if os.geteuid() == 0:
+        # RLIMIT_NPROC does not bind root: a fork bomb would not be stopped.
+        raise ValueError(
+            "untrusted checks never run as root; run DOR as an unprivileged user"
+        )
     return BubblewrapProcessAdapter(
         allowed_executables=executables, runtime_roots=roots
     )
@@ -108,7 +113,7 @@ def run_isolated(
                     wall_time_seconds=float(timeout),
                     cpu_time_seconds=float(timeout),
                     memory_bytes=2 * 1024**3,
-                    process_count=256,
+                    process_count=64,
                     output_bytes=1024**2,
                     file_size_bytes=256 * 1024**2,
                     open_file_count=1024,

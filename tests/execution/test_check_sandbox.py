@@ -60,9 +60,7 @@ def test_a_check_runs_in_the_sandbox_with_only_the_worktree_writable(
     assert spec.writable_paths == (worktree,) and spec.working_directory == worktree
     assert spec.network_allowlist == ()
     assert dict(spec.environment)["HOME"] == worktree
-    assert not any(
-        k.endswith("API_KEY") or k.endswith("TOKEN") for k, _ in spec.environment
-    )
+    assert not any(k.endswith(("API_KEY", "TOKEN")) for k, _ in spec.environment)
     failed = run_isolated(
         "tests",
         [sys.executable],
@@ -129,3 +127,67 @@ def test_real_bubblewrap_has_no_network_and_cannot_write_outside_the_worktree(
     )
     assert result["status"] == "passed", result["output"]
     assert (worktree / "ok").exists()
+
+
+ADVERSARIAL = """
+import os, sys
+
+def test_memory_is_bounded():
+    try:
+        block = bytearray(3 * 1024 ** 3)  # 3 GB, above the 2 GB limit
+    except MemoryError:
+        return
+    raise AssertionError("allocated %d bytes beyond the limit" % len(block))
+
+def test_processes_are_bounded():
+    children = []
+    try:
+        for _ in range(200):  # above the limit of 64
+            pid = os.fork()
+            if pid == 0:
+                __import__("time").sleep(5)
+                os._exit(0)
+            children.append(pid)
+    except OSError:
+        pass
+    finally:
+        for pid in children:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+    assert len(children) < 200, "a fork bomb was not stopped"
+"""
+
+
+@pytest.mark.skipif(
+    shutil.which("bwrap") is None, reason="platform-skip env-01: bubblewrap"
+)
+def test_real_bubblewrap_bounds_memory_and_processes(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("DOR_CHECK_SANDBOX", raising=False)
+    worktree = Path(tmp_path) / "wt"
+    worktree.mkdir()
+    (worktree / "test_adversarial.py").write_text(ADVERSARIAL)
+    result = run_isolated(
+        "tests",
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "test_adversarial.py",
+        ],
+        worktree,
+        120,
+    )
+    assert result["status"] == "passed", result["output"]
+
+
+def test_the_real_sandbox_refuses_to_run_as_root(monkeypatch, tmp_path) -> None:
+    """Root ignores the process limit, so untrusted checks never run as root."""
+    import execution.check_sandbox as module
+
+    monkeypatch.delenv("DOR_CHECK_SANDBOX", raising=False)
+    monkeypatch.setattr(module.os, "geteuid", lambda: 0)
+    result = run_isolated("tests", [sys.executable, "-c", "pass"], tmp_path, 60)
+    assert result["sandbox"] == "unavailable" and "root" in result["output"]
