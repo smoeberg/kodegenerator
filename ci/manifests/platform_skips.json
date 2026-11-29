@@ -25,7 +25,8 @@
         "tests/phase6/test_process_sandbox.py",
         "tests/phase6/test_process_sandbox_hardening.py",
         "tests/phase6/test_p6_05_filesystem_network.py",
-        "tests/phase4/test_bubblewrap_tool_runner.py"
+        "tests/phase4/test_bubblewrap_tool_runner.py",
+        "tests/execution/test_check_sandbox.py"
       ],
       "environment": "linux-bwrap",
       "type": "auto-heal",
