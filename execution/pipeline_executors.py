@@ -938,7 +938,12 @@ class RunTestsExecutor:
                 actor_id=str(payload.get("actor_id")),
                 capabilities=("pipeline.run_tests",),
             ),
-            limits=ExecutionLimits(wall_time_seconds=600, cpu_time_seconds=600),
+            limits=ExecutionLimits(
+                wall_time_seconds=600,
+                cpu_time_seconds=600,
+                memory_bytes=2 * 1024**3,
+                process_count=64,
+            ),
             writable_paths=(str(root),),
             working_directory=str(root),
         )

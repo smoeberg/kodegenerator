@@ -46,8 +46,10 @@ class BubblewrapToolRunner:
         limits = ExecutionLimits(
             wall_time_seconds=float(tool.timeout_seconds),
             cpu_time_seconds=min(30.0, float(tool.timeout_seconds)),
-            memory_bytes=256 * 1024 * 1024,
-            process_count=1,
+            # Enforced inside the sandbox since the limits are applied there:
+            # RLIMIT_NPROC counts threads, and linters and test runners use them.
+            memory_bytes=1024 * 1024 * 1024,
+            process_count=64,
             output_bytes=tool.max_output_bytes,
             file_size_bytes=max(tool.max_output_bytes, 16 * 1024 * 1024),
             open_file_count=64,

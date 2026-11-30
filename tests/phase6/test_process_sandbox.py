@@ -81,7 +81,12 @@ def test_bubblewrap_command_unshares_network_and_pid() -> None:
     assert "--ro-bind" in command
     assert ("--ro-bind", "/", "/") not in tuple(zip(command, command[1:], command[2:]))
     assert command[command.index("--tmpfs") + 1] == "/"
-    assert command[command.index("--") + 1] == PYTHON
+    # Memory and process limits are applied inside the sandbox by prlimit.
+    inner = command[command.index("--") + 1 :]
+    assert inner[0].endswith("/prlimit")
+    assert f"--as={64 * 1024 * 1024}:{64 * 1024 * 1024}" in inner
+    assert "--nproc=1:1" in inner
+    assert inner[inner.index("--") + 1] == PYTHON
 
 
 def test_writable_path_must_exist(tmp_path) -> None:

@@ -36,6 +36,6 @@ def test_runner_builds_unshared_execution_spec(monkeypatch, tmp_path):
     spec = captured["spec"]
     assert spec.network_allowlist == ()
     assert spec.writable_paths == (str(tmp_path.resolve()),)
-    assert spec.limits.memory_bytes == 256 * 1024 * 1024
-    assert spec.limits.process_count == 1
+    assert spec.limits.memory_bytes == 1024 * 1024 * 1024
+    assert spec.limits.process_count == 64  # RLIMIT_NPROC counts threads
     assert spec.security.organization_id == "generated-code-sandbox"
