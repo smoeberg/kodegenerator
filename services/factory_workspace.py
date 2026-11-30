@@ -151,7 +151,25 @@ class FactoryWorkspaceManager:
             idempotency_key=f"candidate-push:{workspace.candidate_id}",
             request_data=request,
             operation=lambda: self._push(workspace, remote, request["head_sha"]),
+            reconcile=lambda: self._pushed(workspace, remote, request["head_sha"]),
         )
+
+    def _pushed(
+        self, workspace: CandidateWorkspace, remote: str, head_sha: str
+    ) -> dict | None:
+        """The push already happened if the remote branch is at the same commit."""
+        existing = self._git_at(
+            workspace.path,
+            "ls-remote",
+            "--heads",
+            remote,
+            f"refs/heads/{workspace.branch}",
+        ).strip()
+        if not existing:
+            return None
+        if existing.split()[0] != head_sha:
+            raise FactoryWorkspaceError("candidate branch exists at a different commit")
+        return {"branch": workspace.branch, "head_sha": head_sha}
 
     def cleanup(
         self, workspace: CandidateWorkspace, *, discard_branch: bool = False
@@ -253,7 +271,9 @@ class FactoryWorkspaceManager:
     def resolve(self, ref: str) -> str | None:
         """The commit a ref points at, or ``None``."""
         try:
-            return self._git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip()
+            return self._git(
+                "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"
+            ).strip()
         except FactoryWorkspaceError:
             return None
 

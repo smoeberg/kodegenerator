@@ -43,8 +43,33 @@ alembic upgrade head
 Failed operations record their failure class and may be claimed again. If the
 external operation returns successfully but receipt persistence fails, the
 coordinator deliberately retains the active lease instead of marking the task
-retryable. Operators must reconcile the external target before recovering an
-expired receipt.
+retryable.
+
+### Reconciling an expired lease
+
+An `in_progress` receipt whose lease has expired means a worker died somewhere
+between claiming and recording: maybe before the target was touched, maybe
+after. The next claim marks the takeover `recovered`, and the coordinator then
+asks the target instead of mutating again:
+
+| Action | Reconciler | Looks for |
+|---|---|---|
+| `release.publish` | `ReleaseExecutor._find_existing_release` | A PR (any state) from the release branch into its base, via the same publisher (`find_pull_request`) |
+| `pipeline.deploy` | the backend's `find_deployment(project, environment, target, release)` | The running deployment of that release |
+| `factory.candidate.push` | `FactoryWorkspaceManager._pushed` | The candidate branch on the remote at the candidate's head commit |
+
+- Found: the receipt is completed with what was found plus `reconciled: true`;
+  the target is not mutated again.
+- Not found: the operation runs as normal.
+- No reconciler (a deploy backend without `find_deployment`, a release without a
+  branch) or the push branch exists at a different commit: the claim fails
+  closed with `SideEffectNeedsReconciliation` and keeps the lease, so no worker
+  runs it.
+
+An operator who has checked the target by hand records the verdict with
+`SideEffectCoordinator.resolve(..., result=...)` once the lease has expired:
+a result becomes the receipt (`reconciled_by: operator`); `None` says the
+mutation never happened and frees the key to run again.
 
 Docker image tags are derived from the checked-out commit, Compose `up` targets
 that image, and release branches are deterministic. These external identities
@@ -53,6 +78,6 @@ must remain stable; changing them defeats recovery safety.
 ## Operational queries
 
 - Alert on receipts still `in_progress` after their lease expiry.
-- Compare deployment image/commit or GitHub head branch before lease recovery.
+- Alert on `SideEffectNeedsReconciliation`: it is the only path that needs a person.
 - Never delete a completed receipt while the corresponding pipeline can replay.
 - Treat `SideEffectConflictError` and stale fencing tokens as incidents.

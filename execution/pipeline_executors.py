@@ -581,7 +581,6 @@ class ContractsExecutor:
             result["contracts"]["llm_proposal"] = proposal
         return result
 
-
     _compile_work_plan = staticmethod(lambda *args: _compile_contract_work_plan(*args))
 
     def _execute_council(
@@ -620,7 +619,9 @@ class ContractsExecutor:
                 run_key=str(payload.get("task_id") or payload.get("workflow_id")),
             )
             agent_jobs = [*agent_jobs, *task_council.pop("agent_jobs")]
-            split = task_council["proposal"] if task_council["status"] == "agreed" else None
+            split = (
+                task_council["proposal"] if task_council["status"] == "agreed" else None
+            )
         work_plan = (
             None
             if task_council is not None and split is None
@@ -648,7 +649,9 @@ class ContractsExecutor:
 
 
 def _has_fact_check_findings(outcome: Mapping[str, Any]) -> bool:
-    return any(f.get("source") == "fact_check" for f in outcome.get("open_findings") or [])
+    return any(
+        f.get("source") == "fact_check" for f in outcome.get("open_findings") or []
+    )
 
 
 def default_task_council(payload: Mapping[str, Any]) -> Any:
@@ -674,14 +677,18 @@ def _compile_contract_work_plan(
     if _has_fact_check_findings(outcome):
         return None
     context = payload.get("context") or {}
-    requirements_ref = payload.get("requirements_ref") or context.get("requirements_ref") or {}
+    requirements_ref = (
+        payload.get("requirements_ref") or context.get("requirements_ref") or {}
+    )
     limit = os.getenv("DOR_MAX_PARALLEL_PACKAGES", "").strip()
     return compile_work_plan(
         outcome["proposal"],
         workflow_id=str(payload.get("workflow_id") or ""),
         organization_id=str(payload.get("organization_id") or ""),
         contract_fingerprint=str(outcome["contract_fingerprint"]),
-        architecture_fingerprint=str((architecture.get("council") or {}).get("proposal_fingerprint") or ""),
+        architecture_fingerprint=str(
+            (architecture.get("council") or {}).get("proposal_fingerprint") or ""
+        ),
         requirements_fingerprint=str(requirements_ref.get("fingerprint") or ""),
         max_parallel_packages=int(limit) if limit else None,
         split=split,
@@ -1039,6 +1046,13 @@ class DeployExecutor(TaskExecutor):
                 data.get("release"),
                 data.get("workspace"),
             ),
+            # A backend that can see what is running reconciles a takeover;
+            # without one the takeover fails closed instead of deploying twice.
+            reconcile=(
+                (lambda: finder(project_name, environment, target, data.get("release")))
+                if (finder := getattr(self._backend, "find_deployment", None))
+                else None
+            ),
         )
         return {
             "status": "success",
@@ -1097,23 +1111,80 @@ class ReleaseExecutor:
             idempotency_key=operation_key,
             request_data=request_data,
             operation=lambda: self._execute_once(payload),
+            reconcile=lambda: self._find_existing_release(payload),
         )
         result["release"]["replayed"] = replayed
         return result
+
+    def _find_existing_release(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """After a lost receipt: is the release PR already on GitHub?
+
+        Looks up a pull request from the release branch into its base with the
+        same publisher the release would use, and maps it to the result the
+        release would have returned. ``None`` means no such PR exists.
+        """
+        from services.side_effects import SideEffectNeedsReconciliation
+
+        if self._publisher_factory is not None:
+            owner, repo, token = self._conventional_target(payload)
+            version = str(
+                payload.get("version") or payload.get("release") or "unversioned"
+            )
+            head = payload.get("branch") or f"release/{version}"
+            base = payload.get("base_branch") or "main"
+            publisher = self._publisher_factory(
+                owner=owner,
+                repo=repo,
+                token=token,
+                repo_root=payload.get("repo_root") or payload.get("workspace"),
+                config=payload.get("config") or GitHubConfig(),
+            )
+            extra = {
+                "component": "services/git_pr_publisher",
+                "version": version,
+                "branch": head,
+                "base_branch": base,
+            }
+        else:
+            metadata = payload.get("pr_metadata") or {}
+            head, base = metadata.get("branch"), metadata.get("base_branch") or "main"
+            publisher = self._governed_backend()
+            extra = {"component": "services/release"}
+        finder = getattr(publisher, "find_pull_request", None)
+        if not head or finder is None:
+            raise SideEffectNeedsReconciliation(
+                "release.publish: cannot look up an earlier pull request; reconcile by hand"
+            )
+        found = finder(head, base)
+        if found is None:
+            return None
+        return {
+            "status": "success",
+            "release": {
+                "workflow_id": payload.get("workflow_id"),
+                **extra,
+                "pr_number": found.get("number"),
+                "pr_url": found.get("html_url"),
+                "commit_hash": (found.get("head") or {}).get("sha"),
+            },
+        }
+
+    def _governed_backend(self) -> GitPRPublisher:
+        if self._backend is not None:
+            return self._backend
+        return GitPRPublisher(
+            owner=os.environ["DOR_PIPELINE_GITHUB_OWNER"],
+            repo=os.environ["DOR_PIPELINE_GITHUB_REPO"],
+            token=os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+            repo_root=Path(os.environ["DOR_PIPELINE_GIT_REPO_ROOT"]),
+        )
 
     def _execute_once(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Perform publication after the side-effect claim is held."""
         if self._publisher_factory is not None:
             return self._publish_conventional_release(payload)
 
-        backend = self._backend
-        if backend is None:
-            backend = GitPRPublisher(
-                owner=os.environ["DOR_PIPELINE_GITHUB_OWNER"],
-                repo=os.environ["DOR_PIPELINE_GITHUB_REPO"],
-                token=os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"],
-                repo_root=Path(os.environ["DOR_PIPELINE_GIT_REPO_ROOT"]),
-            )
+        backend = self._governed_backend()
         authority_grant = payload.get("authority_grant")
         if authority_grant is None:
             raise ValueError("release payload requires a verified authority_grant")
@@ -1142,8 +1213,9 @@ class ReleaseExecutor:
             },
         }
 
-    def _publish_conventional_release(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Map the conventional payload onto the same governed publisher API."""
+    @staticmethod
+    def _conventional_target(payload: dict[str, Any]) -> tuple[str, str, str]:
+        """Owner, repository and token of a conventional release payload."""
         owner = payload.get("owner")
         repo = payload.get("repo")
         repository = payload.get("repository") or payload.get("repo_url")
@@ -1165,6 +1237,11 @@ class ReleaseExecutor:
             raise PipelineExecutorConfigurationError(
                 "release requires token, GITHUB_TOKEN, or GH_TOKEN"
             )
+        return owner, repo, token
+
+    def _publish_conventional_release(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Map the conventional payload onto the same governed publisher API."""
+        owner, repo, token = self._conventional_target(payload)
 
         version = str(payload.get("version") or payload.get("release") or "unversioned")
         branch = payload.get("branch") or f"release/{version}"
