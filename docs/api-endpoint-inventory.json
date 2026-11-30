@@ -1,5 +1,5 @@
 {
-  "count": 111,
+  "count": 121,
   "endpoints": [
     {
       "method": "GET",
@@ -672,6 +672,96 @@
       "path": "/api/v1/execution/{workflow_id}/proposals",
       "tags": [
         "execution"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_agent_log",
+      "path": "/api/v1/factory/organizations/{organization_id}/agent-logs/{digest}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.factory_runs",
+      "name": "put_agent_log",
+      "path": "/api/v1/factory/organizations/{organization_id}/agent-logs/{digest}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "append_events",
+      "path": "/api/v1/factory/organizations/{organization_id}/events",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_milestones",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "create_milestone",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_milestone",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.factory_runs",
+      "name": "put_milestone",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_events",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/events",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "worker_token",
+      "path": "/api/v1/factory/organizations/{organization_id}/worker-token",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "register_worker",
+      "path": "/api/v1/factory/organizations/{organization_id}/workers",
+      "tags": [
+        "factory_runs"
       ]
     },
     {

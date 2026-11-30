@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -57,6 +58,7 @@ from domain.role_process import (
     default_catalog,
     validate_assignment,
 )
+from execution.factory_events import NullSink, finding_summary, job_summary, tail
 from execution.package_control import (
     CONTEXT_CONTROLLER_ROLE,
     CRITERION_PATTERN,
@@ -193,6 +195,9 @@ class FileMilestoneStore:
                 raise MilestoneError("milestone state changed concurrently")
             return self._write(path, {**state, "revision": state["revision"] + 1})
 
+    def write_copy(self, milestone_id: str, target: Path) -> None:
+        shutil.copyfile(self.path(milestone_id), target)
+
     @staticmethod
     def _write(path: Path, state: dict[str, Any]) -> dict[str, Any]:
         handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
@@ -258,8 +263,11 @@ class MilestoneRunner:
         catalog: RoleCatalog | None = None,
         main_ref: str = "main",
         max_parallel: int | None = None,
+        events: Any = None,
     ) -> None:
         self._workspaces = workspaces
+        #: The run log (execution/factory_events.py): every step, as it happens.
+        self._events = events or NullSink()
         self._line = line
         self._control = control
         self._store = store
@@ -339,7 +347,15 @@ class MilestoneRunner:
             },
             "sprints": [],
         }
-        _event(state, "milestone_started", actor, main_sha=main)
+        self._record(
+            state,
+            "milestone_started",
+            actor,
+            f"Milestone {milestone_id} startet på main {main[:12]}",
+            main_sha=main,
+            packages=len(state["packages"]),
+            sprints=len(state["sprint_plan"]),
+        )
         return self._store.create(state)
 
     # ----------------------------------------------------------------- #
@@ -364,7 +380,13 @@ class MilestoneRunner:
         if contract_fingerprint:
             pending["contract_fingerprint"] = contract_fingerprint
         state["pending_input"] = pending
-        _event(state, "input_change_recorded", actor, **pending)
+        self._record(
+            state,
+            "input_change_recorded",
+            actor,
+            "Godkendt ændring af kravspec eller kontrakter registreret; gælder fra næste sprintstart",
+            **pending,
+        )
         return self._store.put(state)
 
     # ----------------------------------------------------------------- #
@@ -416,7 +438,15 @@ class MilestoneRunner:
         if problem:
             record.update(status="exception", reason=problem)
             state["sprints"].append(record)
-            _event(state, "sprint_exception", actor, sprint=sprint, reason=problem)
+            self._record(
+                state,
+                "sprint_exception",
+                actor,
+                f"Sprint {sprint} kunne ikke starte: {problem}",
+                sprint=sprint,
+                reason=problem,
+                exceptions=[problem],
+            )
             return self._store.put(state)
         if new_top != top:
             self._workspaces.update_ref(f"refs/heads/{state['branch']}", new_top, top)
@@ -439,7 +469,14 @@ class MilestoneRunner:
         self._workspaces.update_ref(tag, new_top, None)
         record.update(status="started", start_sha=new_top, start_tag=tag)
         state["sprints"].append(record)
-        _event(state, "sprint_started", actor, sprint=sprint, start_sha=new_top)
+        self._record(
+            state,
+            "sprint_started",
+            actor,
+            f"Sprint {sprint} startet på {new_top[:12]}",
+            sprint=sprint,
+            start_sha=new_top,
+        )
         return self._store.put(state)
 
     def _unbuilt_contract_tests(
@@ -552,7 +589,18 @@ class MilestoneRunner:
                 for package in tasks
             }
             for future in as_completed(futures):
-                results[futures[future]] = future.result()
+                task_id = futures[future]
+                try:
+                    results[task_id] = future.result()
+                except Exception as exc:
+                    self._log(milestone_id, sprint=sprint, package=task_id).emit(
+                        "error",
+                        f"Pakken stoppede med en fejl: {type(exc).__name__}: {exc}",
+                        level="error",
+                        error=type(exc).__name__,
+                        traceback=tail(traceback.format_exc()),
+                    )
+                    raise
 
         state = self._store.get(milestone_id)
         record = self._current_sprint(state)
@@ -570,7 +618,15 @@ class MilestoneRunner:
         record.update(
             status="awaiting_review", exceptions=exceptions, finished_at=_now()
         )
-        _event(state, "sprint_finished", actor_id, sprint=sprint, exceptions=exceptions)
+        self._record(
+            state,
+            "sprint_finished",
+            actor_id,
+            f"Sprint {sprint} færdig: {len(results) - len(exceptions)} af {len(results)} pakker flettet"
+            + (f"; undtagelser: {', '.join(exceptions)}" if exceptions else ""),
+            sprint=sprint,
+            exceptions=exceptions,
+        )
         return self._store.put(state)
 
     def _deliver_and_integrate(
@@ -586,6 +642,20 @@ class MilestoneRunner:
         state = self._store.get(milestone_id)
         start = self._top(state)
         binding = {"start_sha": start, **frozen}
+        task_id = str(package["logical_task_id"])
+        log = self._log(
+            milestone_id, sprint=self._current_sprint(state)["sprint"], package=task_id
+        )
+        log.emit(
+            "package_started",
+            f"{'Ny bygning' if redelivered else 'Start'} af {task_id} med "
+            f"{coder.agent}{f' ({coder.model})' if coder.model else ''} på {start[:12]}",
+            agent=coder.agent,
+            model=coder.model,
+            start_sha=start,
+            task_type=package.get("task_type"),
+            redelivered=redelivered,
+        )
         outcome = self._line.deliver(
             package,
             context["contracts"],
@@ -600,6 +670,7 @@ class MilestoneRunner:
             test_designer=self._test_designer(state),
             run_id=f"{milestone_id}-{context['run_id']}"
             + ("-rebuild" if redelivered else ""),
+            events=log,
         )
         summary = {
             "binding": binding,
@@ -611,8 +682,27 @@ class MilestoneRunner:
             "redelivered": redelivered,
         }
         if outcome["status"] != "passed":
+            log.emit(
+                "package_result",
+                f"{task_id} ikke leveret: {outcome['status']} ({outcome.get('reason')})",
+                level="warning",
+                status=outcome["status"],
+                reason=outcome.get("reason"),
+                measurements=outcome.get("measurements"),
+            )
             return {**summary, "status": outcome["status"]}
-        integrated = self._integrate(milestone_id, package, outcome, binding, context)
+        integrated = self._integrate(
+            milestone_id, package, outcome, binding, context, log
+        )
+        log.emit(
+            "package_result",
+            f"{task_id}: {integrated['status']} ({integrated.get('reason')})",
+            level="info" if integrated["status"] == "merged" else "warning",
+            status=integrated["status"],
+            reason=integrated.get("reason"),
+            merged_sha=integrated.get("merged_sha"),
+            measurements=outcome.get("measurements"),
+        )
         if integrated["status"] == "rebuild" and not redelivered:
             again = self._deliver_and_integrate(
                 milestone_id, package, coder, frozen, context, redelivered=True
@@ -634,8 +724,10 @@ class MilestoneRunner:
         outcome: Mapping[str, Any],
         binding: Mapping[str, str],
         context: Mapping[str, Any],
+        log: Any = None,
     ) -> dict[str, Any]:
         """Merge one controlled package; rebase and control again if the top moved."""
+        log = log or NullSink()
         with self._integration:
             state = self._store.get(milestone_id)
             sprint = self._current_sprint(state)
@@ -655,9 +747,25 @@ class MilestoneRunner:
                 }
             top = self._top(state)
             result: dict[str, Any] = {"agent_jobs": [], "rechecked": False}
+            log.emit(
+                "integration_started",
+                f"Integration på milestone-toppen {top[:12]}",
+                top_sha=top,
+                head_sha=head,
+                moved=top != binding["start_sha"],
+            )
             if top != binding["start_sha"]:
                 rebased = self._rebase_package(
                     head, onto=top, upstream=binding["start_sha"]
+                )
+                log.emit(
+                    "rebase",
+                    "Toppen flyttede sig; pakken genbaseret"
+                    if rebased
+                    else "Toppen flyttede sig; pakken kan ikke genbaseres",
+                    level="info" if rebased else "warning",
+                    onto=top,
+                    rebased_sha=rebased,
                 )
                 if rebased is None:
                     self._workspaces.discard_branch(branch)
@@ -686,6 +794,7 @@ class MilestoneRunner:
                     run_key=f"{context['execution_id']}:{package['logical_task_id']}:recheck:{rebased[:12]}",
                     architecture=context["architecture"],
                     test_designer=self._test_designer(state),
+                    events=log,
                 )
                 result["agent_jobs"] = list(recheck.get("agent_jobs") or [])
                 result["recheck"] = {
@@ -704,9 +813,24 @@ class MilestoneRunner:
             # The acceptance test runs on the integrated code, not on the package
             # alone: the whole suite on the candidate milestone top.
             task_id = str(package["logical_task_id"])
+            log.emit(
+                "suite_started",
+                "Hele testsuiten kører på den integrerede milestone",
+                head_sha=head,
+            )
             with self._workspaces.checkout(head) as path:
                 ignore = self._unbuilt_contract_tests(state, head, built=[task_id])
                 suite = {**self._suite(path, ignore), "ignored": ignore}
+            log.emit(
+                "suite_finished",
+                f"Hele testsuiten: {suite['status']} (exit {suite.get('exit_code')})",
+                level="info" if suite["status"] == "passed" else "warning",
+                status=suite["status"],
+                exit_code=suite.get("exit_code"),
+                isolation=suite.get("isolation"),
+                ignored=ignore,
+                output=tail(suite.get("output")),
+            )
             result["integrated_suite"] = {
                 k: suite.get(k) for k in ("status", "exit_code", "ignored")
             }
@@ -809,7 +933,14 @@ class MilestoneRunner:
         record.update(
             status=decision, reviewed_by=reviewer, review_note=note, reviewed_at=_now()
         )
-        _event(state, "sprint_reviewed", reviewer, sprint=sprint, decision=decision)
+        self._record(
+            state,
+            "sprint_reviewed",
+            reviewer,
+            f"Sprint {sprint} gennemset: {decision}" + (f" ({note})" if note else ""),
+            sprint=sprint,
+            decision=decision,
+        )
         return self._store.put(state)
 
     # ----------------------------------------------------------------- #
@@ -847,7 +978,22 @@ class MilestoneRunner:
         ):
             raise MilestoneError("the last sprint has not been reviewed")
         top, main = self._top(state), self._main()
+        log = self._log(state)
+        log.emit(
+            "milestone_finish_started",
+            f"Afslutning: genbasering på main {main[:12]} og hele testsuiten",
+            main_sha=main,
+            top_sha=top,
+        )
         new_top, problem, suite = self._rebased_and_tested(top, main, state)
+        log.emit(
+            "milestone_suite",
+            f"Genbasering og testsuite: {problem or 'bestået'}",
+            level="warning" if problem else "info",
+            problem=problem,
+            suite={k: v for k, v in (suite or {}).items() if k != "output"},
+            output=tail((suite or {}).get("output")),
+        )
         review: dict[str, Any] = {"main_sha": main, "suite": suite, "at": _now()}
         if problem:
             review.update(status="exception", reason=problem)
@@ -873,7 +1019,15 @@ class MilestoneRunner:
         state["status"] = (
             "awaiting_approval" if review["status"] == "passed" else "running"
         )
-        _event(state, "milestone_reviewed", actor_id, status=review["status"])
+        self._record(
+            state,
+            "milestone_reviewed",
+            actor_id,
+            f"Milestonens afsluttende kontrol: {review['status']}"
+            + (f" ({review.get('reason')})" if review.get("reason") else ""),
+            status=review["status"],
+            exceptions=[review.get("reason")] if review["status"] != "passed" else [],
+        )
         return self._store.put(state)
 
     def _milestone_stages(
@@ -985,8 +1139,25 @@ class MilestoneRunner:
                 actor_id,
                 name,
             )
-            jobs.extend(stage.pop("agent_jobs", []))
+            stage_jobs = stage.pop("agent_jobs", [])
+            jobs.extend(stage_jobs)
             stages[name] = stage
+            self._log(state, role=role).emit(
+                "milestone_stage",
+                f"{name} ({role}): {stage['status']}"
+                + (
+                    f", {len(stage.get('open_findings') or [])} åbne fund"
+                    if stage.get("open_findings")
+                    else ""
+                ),
+                level="info" if stage["status"] == "passed" else "warning",
+                stage=name,
+                status=stage["status"],
+                reason=stage.get("reason"),
+                open_findings=finding_summary(stage.get("open_findings")),
+                rejected_findings=len(stage.get("rejected_findings") or []),
+                jobs=[job_summary(j) for j in stage_jobs],
+            )
             if stage["status"] != "passed":
                 return outcome(stage["status"])
 
@@ -1002,6 +1173,19 @@ class MilestoneRunner:
             else "release checklist: "
             + ", ".join(i["item"] for i in checklist if not i["holds"]),
         }
+        self._log(state).emit(
+            "milestone_stage",
+            f"checklist: {stages['checklist']['status']}"
+            + (
+                f" ({stages['checklist']['reason']})"
+                if stages["checklist"]["reason"]
+                else ""
+            ),
+            level="info" if stages["checklist"]["status"] == "passed" else "warning",
+            stage="checklist",
+            status=stages["checklist"]["status"],
+            items=checklist,
+        )
         if stages["checklist"]["status"] != "passed":
             return outcome("failed")
         release = self._release_notes(
@@ -1014,8 +1198,19 @@ class MilestoneRunner:
             organization_id,
             actor_id,
         )
-        jobs.extend(release.pop("agent_jobs", []))
+        release_jobs = release.pop("agent_jobs", [])
+        jobs.extend(release_jobs)
         stages["release"] = release
+        self._log(state, role=RELEASE_MANAGER_ROLE).emit(
+            "milestone_stage",
+            f"release ({RELEASE_MANAGER_ROLE}): {release['status']}",
+            level="info" if release["status"] == "passed" else "warning",
+            stage="release",
+            status=release["status"],
+            reason=release.get("reason"),
+            open_findings=finding_summary(release.get("open_findings")),
+            jobs=[job_summary(j) for j in release_jobs],
+        )
         result = outcome(release["status"])
         # Final numbers include the release manager's own job.
         result["statistics"] = milestone_statistics(
@@ -1269,7 +1464,13 @@ class MilestoneRunner:
                 "main moved after the review; finish the milestone again"
             )
         state.update(status="approved", approved_by=approver, approved_head_sha=head)
-        _event(state, "milestone_approved", approver, head_sha=head)
+        self._record(
+            state,
+            "milestone_approved",
+            approver,
+            f"Milestonen godkendt af {approver} på {head[:12]}",
+            head_sha=head,
+        )
         return self._store.put(state)
 
     def mark_merged(
@@ -1302,7 +1503,7 @@ class MilestoneRunner:
         )
         state_copy = target / f"{milestone_id}-state.json"
         target.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(self._store.path(milestone_id), state_copy)
+        self._store.write_copy(milestone_id, state_copy)
         extra = [str(p) for p in (backup_state(target) if backup_state else ())]
         evidence = {
             "milestone_id": milestone_id,
@@ -1339,10 +1540,39 @@ class MilestoneRunner:
             merged_main_sha=main_sha,
             backup=evidence,
         )
-        _event(state, "milestone_merged", actor, main_sha=main_sha, tag=tag)
+        self._record(
+            state,
+            "milestone_merged",
+            actor,
+            f"Flettet til main {main_sha[:12]}; tag {tag}; backup taget",
+            main_sha=main_sha,
+            tag=tag,
+        )
         return self._store.put(state)
 
     # ----------------------------------------------------------------- #
+    def _log(self, state_or_id: Any, **context: Any):
+        milestone_id = (
+            state_or_id["milestone_id"]
+            if isinstance(state_or_id, Mapping)
+            else str(state_or_id)
+        )
+        return self._events.bind(milestone_id=milestone_id, **context)
+
+    def _record(
+        self, state: dict[str, Any], kind: str, actor: str, message: str, **details: Any
+    ) -> None:
+        """A milestone event: in the state's history and in the run log."""
+        _event(state, kind, actor, **details)
+        sprint = details.get("sprint")
+        self._log(state, sprint=sprint).emit(
+            kind,
+            message,
+            level="warning" if details.get("exceptions") else "info",
+            actor=actor,
+            **{k: v for k, v in details.items() if k != "sprint"},
+        )
+
     def _require_organization(self, organization_id: str) -> None:
         if organization_id != self._store.organization_id:
             raise MilestoneError(
@@ -1410,8 +1640,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     workspaces = FactoryWorkspaceManager(args.repo)
-    store = FileMilestoneStore.from_environment(args.organization)
-    runner = MilestoneRunner(workspaces, None, None, store)  # type: ignore[arg-type]
+    from execution.factory_backend import factory_backend
+
+    backend = factory_backend(args.organization)
+    store = backend.milestones
+    runner = MilestoneRunner(  # type: ignore[arg-type]
+        workspaces, None, None, store, events=backend.events
+    )
     try:
         if args.command == "show":
             state = store.get(args.milestone)

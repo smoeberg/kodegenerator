@@ -30,6 +30,24 @@ eval "$(python -m execution.first_run env)"
 
 `setup` slår hver post op først: findes den, skal den passe felt for felt, ellers stopper setup og siger hvad der afviger; den overskriver aldrig en eksisterende post. Manglende poster oprettes, og nøgler gemmes krypteret og vises aldrig; en gemt nøgle beholdes, medmindre `--rotate-keys` gives. Setup kan køres igen efter en afbrydelse og ender i samme tilstand.
 
+### Registrér arbejderen og følg kørslen
+
+```bash
+python -m execution.first_run register-worker --api http://localhost:8000 --organization <org>   # DOR_API_TOKEN sat, som admin
+set -a; . /etc/dor/worker.env; set +a
+```
+
+`register-worker` laver arbejderens egen identitet i DOR (kun et salted hash gemmes i DOR), og skriver `DOR_API_URL`, `DOR_FACTORY_WORKER_ID` og `DOR_FACTORY_WORKER_CREDENTIAL` i `/etc/dor/worker.env`; nøglen vises aldrig. Herefter holder arbejderen milestonens tilstand og agentlogs i DOR og sender hvert skridt til hændelsesloggen, så GUI'en kan vise kørslen. Arbejderen logger selv ind med sin identitet og fornyer sit token, så en sprint, der varer længere end et admin-token, stadig rapporterer.
+
+Hændelsesloggen skrives altid også lokalt, også hvis forbindelsen til DOR falder ud:
+
+```bash
+tail -f /srv/dor/var/run-logs/<org>/M1.log      # læsbar, én linje pr. skridt
+jq -c 'select(.level != "info")' /srv/dor/var/run-logs/<org>/M1.jsonl   # kun advarsler og fejl
+```
+
+Hvert skridt har tid, sprint, pakke og rolle: milestone og sprint startet, pakke startet med koder og model, koderens forsøg (varighed, filer, agentlog-reference), hvert kontrolled (faktakontrol med testkørslen, niveau 1, sikkerhed, niveau 2) med fund, beslutningen (bestået, rework, ny bygning, eskaleret), integration og genbasering, hele testsuiten med de sidste linjer af output, milestonens afsluttende kontroller og fejl med årsag og traceback. Detaljer i [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md).
+
 ## 3. Kravspec til kontrakter (pipelinen)
 
 Start pipelinen på husregel-registeret (`docs/plan/kravspec/husregel-register.yaml`). Arkitekturrådet, kontraktrådet og opgaveproducenten kører med profilerne; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan). Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.

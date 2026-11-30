@@ -54,6 +54,8 @@ write_files:
       DOR_AGENT_LOG_DIR=/srv/dor/var/agent-logs
       DOR_MILESTONE_DIR=/srv/dor/var/milestones
       DOR_BACKUP_DIR=/srv/dor/var/backup
+      # The run log (JSON lines and a readable .log per milestone) for `tail -f`
+      DOR_RUN_LOG_DIR=/srv/dor/var/run-logs
       DOR_MAX_PARALLEL_PACKAGES=2
       # Delivered code runs in Bubblewrap; never set this to off on the worker.
       DOR_CHECK_SANDBOX=required
@@ -64,7 +66,7 @@ runcmd:
   - ufw allow OpenSSH
   - ufw --force enable
   - npm install -g @anthropic-ai/claude-code @openai/codex
-  - mkdir -p /srv/dor/var /srv/dor/projects
+  - mkdir -p /srv/dor/var/run-logs /srv/dor/projects
   - git clone https://github.com/smoeberg/kodegenerator.git /srv/dor/kodegenerator
   - python3 -m venv /srv/dor/venv
   - /srv/dor/venv/bin/pip install -r /srv/dor/kodegenerator/requirements.txt

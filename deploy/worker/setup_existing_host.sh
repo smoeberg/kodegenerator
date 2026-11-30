@@ -60,7 +60,7 @@ done
 say "Directories"
 install -d -o "$AGENT_USER" -g "$AGENT_USER" -m 0750 \
   "$ROOT" "$ROOT/var" "$ROOT/var/agent-logs" "$ROOT/var/milestones" \
-  "$ROOT/var/backup" "$ROOT/projects"
+  "$ROOT/var/backup" "$ROOT/var/run-logs" "$ROOT/projects"
 install -d -o root -g "$AGENT_USER" -m 0750 /etc/dor
 
 say "Repository in $ROOT/kodegenerator"

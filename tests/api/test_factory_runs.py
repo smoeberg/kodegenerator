@@ -1,0 +1,315 @@
+"""Factory runs: the worker writes the run, organization members read it.
+
+Runs against a real (SQLite) DOR database migrated to head, so migration 037
+is exercised too, and drives the worker side through ``FactoryApi`` against
+the mounted router.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from api.auth import User
+from api.dependencies import get_dor, get_factory_run_store, get_worker_identity_store
+from api.endpoints import factory_runs
+from domain.actor import Actor, ActorType
+from domain.organization import Organization
+from execution.factory_events import ApiSink, record
+from execution.milestone import MilestoneError
+from infrastructure.persistence.factory_run_store import FactoryRunStore
+from infrastructure.persistence.models import OrganizationMembershipModel
+from infrastructure.runtime.db import build_session_factory
+from runtime.core import DORRuntime
+from services.agent_log_store import AgentLogError
+from services.factory_api_client import (
+    ApiAgentLogStore,
+    ApiMilestoneStore,
+    FactoryApi,
+    FactoryApiError,
+)
+from services.worker_identity import WorkerIdentityStore
+
+CREDENTIAL = "w" * 48
+USERS = {
+    "token-alice": User(username="alice", organization_id="org-a", full_name="alice"),
+    "token-bob": User(username="bob", organization_id="org-b", full_name="bob"),
+    "token-carol": User(username="carol", organization_id="org-a", full_name="carol"),
+}
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOR_JWT_SECRET_KEY", "factory-runs-test-secret-0123456789")
+    url = f"sqlite:///{tmp_path / 'dor.db'}"
+    runtime = DORRuntime(url)
+    runtime.boot()
+    now = datetime.now(timezone.utc)
+    runtime.create_organization(Organization(id="org-a", name="org-a"))
+    runtime.create_organization(Organization(id="org-b", name="org-b"))
+    for org, user, admin in (
+        ("org-a", "alice", True),
+        ("org-b", "bob", True),
+        ("org-a", "carol", False),
+    ):
+        runtime.register_actor(
+            Actor(id=user, type=ActorType.HUMAN, identity=user), organization_id=org
+        )
+        with runtime.database.session() as session:
+            session.add(
+                OrganizationMembershipModel(
+                    username=user,
+                    organization_id=org,
+                    is_admin=admin,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.commit()
+
+    def fake_user(token: str) -> User:
+        if token not in USERS:
+            raise HTTPException(
+                status_code=401, detail="Could not validate credentials"
+            )
+        return USERS[token]
+
+    monkeypatch.setattr(factory_runs, "authenticate_access_token", fake_user)
+    sessions = build_session_factory(url)
+    app = FastAPI()
+    app.include_router(factory_runs.router)
+    app.dependency_overrides[get_dor] = lambda: runtime
+    app.dependency_overrides[get_factory_run_store] = lambda: FactoryRunStore(sessions)
+    app.dependency_overrides[get_worker_identity_store] = lambda: WorkerIdentityStore(
+        sessions
+    )
+    return TestClient(app), sessions
+
+
+def base(org: str = "org-a") -> str:
+    return f"/api/v1/factory/organizations/{org}"
+
+
+def register(client, org="org-a", token="token-alice", service="factory-athos"):
+    return client.post(
+        f"{base(org)}/workers",
+        json={"service_id": service, "credential": CREDENTIAL},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+def worker(client, org="org-a", service="factory-athos") -> FactoryApi:
+    return FactoryApi(
+        "http://testserver",
+        org,
+        service_id=service,
+        credential=CREDENTIAL,
+        instance_id="athos",
+        session=client,
+    )
+
+
+def test_an_admin_registers_the_worker_and_only_an_admin_may(setup) -> None:
+    client, _ = setup
+    assert register(client, token="token-carol").status_code == 403  # not admin
+    assert register(client, token="token-bob").status_code == 403  # other org
+    assert register(client).status_code == 201
+    # Same identity, another credential: refused, never replaced.
+    again = client.post(
+        f"{base()}/workers",
+        json={"service_id": "factory-athos", "credential": "x" * 48},
+        headers={"Authorization": "Bearer token-alice"},
+    )
+    assert again.status_code == 409
+
+
+def test_the_worker_signs_in_and_records_the_run_members_read_it(setup) -> None:
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    store = ApiMilestoneStore(api)
+    created = store.create({"milestone_id": "M1", "status": "running", "packages": {}})
+    assert (created["revision"], created["organization_id"]) == (1, "org-a")
+    updated = store.put({**created, "status": "awaiting_approval"})
+    assert updated["revision"] == 2
+    with pytest.raises(MilestoneError, match="concurrently"):
+        store.put(created)  # stale revision
+    with pytest.raises(MilestoneError, match="already exists"):
+        store.create({"milestone_id": "M1", "status": "running"})
+    with pytest.raises(MilestoneError, match="no milestone"):
+        store.get("M2")
+
+    api.send_events(
+        [
+            record("sprint_started", "Sprint 1", milestone_id="M1", sprint=1),
+            record(
+                "coder_finished",
+                "done",
+                level="warning",
+                milestone_id="M1",
+                sprint=1,
+                package="module-a",
+                role="coder",
+                seconds=3.2,
+            ),
+        ]
+    )
+    reader = {"Authorization": "Bearer token-carol"}
+    listing = client.get(f"{base()}/milestones", headers=reader).json()
+    assert [m["milestone_id"] for m in listing["milestones"]] == ["M1"]
+    state = client.get(f"{base()}/milestones/M1", headers=reader).json()
+    assert state["status"] == "awaiting_approval"
+    events = client.get(f"{base()}/milestones/M1/events", headers=reader).json()
+    assert [e["kind"] for e in events["events"]] == ["sprint_started", "coder_finished"]
+    assert events["events"][1]["data"] == {"seconds": 3.2}
+    assert events["events"][1]["source"] == "factory-athos@athos"
+    later = client.get(
+        f"{base()}/milestones/M1/events",
+        params={"after_id": events["events"][0]["event_id"], "level": "warning"},
+        headers=reader,
+    ).json()
+    assert [e["package"] for e in later["events"]] == ["module-a"]
+
+    logs = ApiAgentLogStore(api)
+    reference = logs.put({"prompt": "build it", "stream": ["a"]})
+    assert logs.get(reference) == {"prompt": "build it", "stream": ["a"]}
+    shown = client.get(
+        f"{base()}/agent-logs/{reference.split(':')[1]}", headers=reader
+    ).json()
+    assert shown["prompt"] == "build it"
+    with pytest.raises(AgentLogError):
+        logs.get("sha256:" + "0" * 64)
+
+
+def test_members_cannot_write_and_strangers_cannot_read(setup) -> None:
+    client, _ = setup
+    register(client)
+    ApiMilestoneStore(worker(client)).create(
+        {"milestone_id": "M1", "status": "running"}
+    )
+    member = {"Authorization": "Bearer token-alice"}
+    assert (
+        client.post(
+            f"{base()}/milestones", json={"milestone_id": "M9"}, headers=member
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"{base()}/events",
+            json={"events": [{"milestone_id": "M1", "kind": "x", "message": "m"}]},
+            headers=member,
+        ).status_code
+        == 403
+    )
+    stranger = {"Authorization": "Bearer token-bob"}
+    assert client.get(f"{base()}/milestones/M1", headers=stranger).status_code == 403
+    assert client.get(f"{base()}/milestones").status_code == 401
+
+
+def test_a_worker_token_is_bound_to_its_organization(setup) -> None:
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    api.call("GET", "/milestones")
+    token = api._token
+    # The same token against another organization is refused.
+    response = client.get(
+        f"{base('org-b')}/milestones", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == 403
+    # A wrong credential gets no token.
+    with pytest.raises(FactoryApiError, match="sign-in failed"):
+        FactoryApi(
+            "http://testserver",
+            "org-a",
+            service_id="factory-athos",
+            credential="z" * 48,
+            session=client,
+        ).call("GET", "/milestones")
+
+
+def test_a_disabled_worker_loses_access_with_its_next_request(setup) -> None:
+    client, sessions = setup
+    register(client)
+    api = worker(client)
+    api.call("GET", "/milestones")
+    from infrastructure.persistence.database import apply_tenant_context
+    from infrastructure.persistence.worker_identity_models import (
+        WorkerServiceIdentityModel,
+    )
+
+    with sessions() as session, session.begin():
+        apply_tenant_context(session, "org-a")
+        session.get(
+            WorkerServiceIdentityModel, ("org-a", "factory-athos")
+        ).disabled = True
+    with pytest.raises(FactoryApiError):
+        api.call("GET", "/milestones")
+
+
+def test_unsent_events_are_kept_and_sent_with_the_next(setup) -> None:
+    sent: list[list[dict]] = []
+    failing = {"on": True}
+
+    def send(batch):
+        if failing["on"]:
+            raise FactoryApiError("down", 503)
+        sent.append(list(batch))
+
+    sink = ApiSink(send)
+    with pytest.raises(FactoryApiError):
+        sink.write(record("a", "first", milestone_id="M1"))
+    failing["on"] = False
+    sink.write(record("b", "second", milestone_id="M1"))
+    assert [e["kind"] for e in sent[0]] == ["a", "b"]
+
+
+def test_store_refuses_bad_digests_and_cross_organization_reads(setup) -> None:
+    _, sessions = setup
+    store = FactoryRunStore(sessions)
+    from infrastructure.persistence.factory_run_store import (
+        FactoryRunError,
+        FactoryRunNotFound,
+    )
+
+    with pytest.raises(FactoryRunError, match="does not match"):
+        store.put_agent_log("org-a", "0" * 64, '{"x":1}')
+    store.create_milestone("org-a", {"milestone_id": "M1", "status": "running"})
+    with pytest.raises(FactoryRunNotFound):
+        store.get_milestone("org-b", "M1")
+    with pytest.raises(FactoryRunError, match="cannot change organization"):
+        store.create_milestone(
+            "org-b", {"milestone_id": "M2", "organization_id": "org-a"}
+        )
+
+
+def test_the_backend_is_dor_when_registered_and_files_otherwise(
+    tmp_path, monkeypatch
+) -> None:
+    from execution.factory_backend import factory_backend
+
+    for name in (
+        "DOR_API_URL",
+        "DOR_FACTORY_WORKER_ID",
+        "DOR_FACTORY_WORKER_CREDENTIAL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DOR_MILESTONE_DIR", str(tmp_path / "m"))
+    monkeypatch.setenv("DOR_AGENT_LOG_DIR", str(tmp_path / "l"))
+    monkeypatch.setenv("DOR_RUN_LOG_DIR", str(tmp_path / "r"))
+    files = factory_backend("org-a", echo=False)
+    assert files.kind == "files"
+    files.events.emit("x", "hello", milestone_id="M1")
+    assert (tmp_path / "r" / "org-a" / "M1.jsonl").is_file()
+    with pytest.raises(RuntimeError, match="not registered"):
+        factory_backend("org-a", require_dor=True)
+
+    monkeypatch.setenv("DOR_API_URL", "http://localhost:8000")
+    monkeypatch.setenv("DOR_FACTORY_WORKER_ID", "factory-athos")
+    monkeypatch.setenv("DOR_FACTORY_WORKER_CREDENTIAL", CREDENTIAL)
+    dor = factory_backend("org-a", echo=False)
+    assert dor.kind == "dor" and isinstance(dor.milestones, ApiMilestoneStore)

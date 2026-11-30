@@ -69,6 +69,7 @@ from api.endpoints import (  # noqa: E402
     execution,
     execution_overview,
     execution_realtime,
+    factory_runs,
     implementation_agent,
     integrations,
     onboarding,
@@ -194,3 +195,6 @@ if HAS_AUTH:
     # Realtime endpoints enforce the same JWT plus project access internally,
     # before accepting a WebSocket or opening an SSE response.
     app.include_router(swarm_websocket.router)
+    # The factory worker writes the run, organization members read it; the
+    # router authenticates both kinds of caller itself.
+    app.include_router(factory_runs.router)

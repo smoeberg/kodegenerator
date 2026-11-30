@@ -457,19 +457,21 @@ def verified_pipeline(api: Api, workflow_id: str) -> dict[str, Any]:
 
 def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
     from api.dependencies import resolve_bot_model_for
-    from execution.milestone import FileMilestoneStore, MilestoneRunner
+    from execution.factory_backend import factory_backend
+    from execution.milestone import MilestoneRunner
     from execution.package_control import (
         AgentChoice,
         PackageLine,
         default_package_control,
     )
     from execution.worker_adapter import WorkerAdapter
-    from services.agent_log_store import FileAgentLogStore
     from services.factory_workspace import FactoryWorkspaceManager
 
     problems = check_config(config)
     if problems:
         raise FirstRunError("; ".join(problems))
+    backend = factory_backend(organization_id)
+    print(f"run log: {backend.describe()}", file=sys.stderr)
     workspaces = FactoryWorkspaceManager(repo)
     control = default_package_control(organization_id, workspaces)
     if control is None:
@@ -486,14 +488,13 @@ def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
     runner = MilestoneRunner(
         workspaces,
         PackageLine(
-            WorkerAdapter(
-                workspaces, FileAgentLogStore.from_environment(organization_id)
-            ),
+            WorkerAdapter(workspaces, backend.agent_logs),
             control,
             workspaces,
         ),
         control,
-        FileMilestoneStore.from_environment(organization_id),
+        backend.milestones,
+        events=backend.events,
         whole_controller=profile("DOR_CONTEXT_CONTROLLER_BOT_PROFILE"),
         governance={
             "system_architect": profile("DOR_SYSTEM_ARCHITECT_BOT_PROFILE"),
@@ -659,6 +660,64 @@ def run_report(
     }
 
 
+WORKER_SETTINGS = (
+    "DOR_API_URL",
+    "DOR_FACTORY_WORKER_ID",
+    "DOR_FACTORY_WORKER_CREDENTIAL",
+)
+
+
+def register_worker(
+    api: Api, *, api_url: str, env_file: Path, service_id: str | None = None
+) -> str:
+    """Register this host's worker identity and store it in the settings file.
+
+    The credential is generated here, sent to DOR once (DOR keeps a salted
+    hash) and written only to ``env_file``; it is never printed.
+    """
+    import secrets
+    import socket
+
+    service = service_id or f"factory-{socket.gethostname().split('.')[0] or 'worker'}"
+    lines = (
+        env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []
+    )
+    existing = {
+        line.split("=", 1)[0]: line.split("=", 1)[1]
+        for line in lines
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    if existing.get("DOR_FACTORY_WORKER_CREDENTIAL"):
+        raise FirstRunError(
+            f"{env_file} already holds a worker credential; this host is registered"
+        )
+    if not os.access(env_file if env_file.exists() else env_file.parent, os.W_OK):
+        raise FirstRunError(f"cannot write {env_file}; run as the worker user")
+    credential = secrets.token_urlsafe(48)
+    status, body = api.call(
+        "POST",
+        f"/api/v1/factory/organizations/{api.organization_id}/workers",
+        {"service_id": service, "credential": credential},
+    )
+    if status != 201:
+        raise FirstRunError(f"DOR refused the worker registration: {status} {body}")
+    values = {
+        "DOR_API_URL": api_url.rstrip("/"),
+        "DOR_FACTORY_WORKER_ID": service,
+        "DOR_FACTORY_WORKER_CREDENTIAL": credential,
+    }
+    kept = [line for line in lines if line.split("=", 1)[0].strip() not in values]
+    kept += ["# Factory worker identity (first_run register-worker)"]
+    kept += [f"{k}={v}" for k, v in values.items()]
+    # Written in place: the worker owns the file, not the directory it is in.
+    env_file.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    os.chmod(env_file, 0o600)
+    return (
+        f"registered worker {service} for {api.organization_id}; "
+        f"credential stored in {env_file} (not shown)"
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="First end-to-end run (DOR step 8a).")
     parser.add_argument("--config", default=str(CONFIG_PATH))
@@ -669,6 +728,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--api", required=True)
     s.add_argument("--organization", required=True)
     s.add_argument("--rotate-keys", action="store_true")
+    r = sub.add_parser(
+        "register-worker",
+        help="register this host as the factory worker and store its credential",
+    )
+    r.add_argument("--api", required=True)
+    r.add_argument("--organization", required=True)
+    r.add_argument("--service-id", default=None)
+    r.add_argument("--env-file", default="/etc/dor/worker.env")
     for name in ("start", "sprint", "finish", "report"):
         p = sub.add_parser(name)
         p.add_argument("--api", required=True)
@@ -706,6 +773,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not token:
             raise FirstRunError("set DOR_API_TOKEN (POST /auth/token)")
         api = Api(args.api, token, args.organization)
+        if args.command == "register-worker":
+            print(
+                register_worker(
+                    api,
+                    api_url=args.api,
+                    env_file=Path(args.env_file),
+                    service_id=args.service_id,
+                )
+            )
+            return 0
         if args.command == "setup":
             problems = check_config(config)
             if problems:
@@ -718,10 +795,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         plan = source["work_plan"]
         milestone = str(plan["milestone_id"])
         if args.command == "report":
-            from execution.milestone import FileMilestoneStore, MilestoneError
+            from execution.factory_backend import factory_backend
+            from execution.milestone import MilestoneError
 
             try:
-                state = FileMilestoneStore.from_environment(args.organization).get(
+                state = factory_backend(args.organization, echo=False).milestones.get(
                     milestone
                 )
             except MilestoneError:

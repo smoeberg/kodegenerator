@@ -117,6 +117,26 @@ class WorkerIdentityStore:
             credential_version=row.credential_version,
         )
 
+    def require_active(
+        self,
+        *,
+        organization_id: str,
+        service_id: str,
+        credential_version: object,
+        capability: str,
+    ) -> None:
+        """A token issued to this identity is still good: not disabled, not
+        rotated since (same credential version) and still holding ``capability``."""
+        row = self._get(organization_id, service_id)
+        if (
+            row is None
+            or row.disabled
+            or type(credential_version) is not int
+            or row.credential_version != credential_version
+            or capability not in (row.capabilities or [])
+        ):
+            raise WorkerIdentityError("worker identity is not active")
+
     def _get(
         self, organization_id: str, service_id: str
     ) -> WorkerServiceIdentityModel | None:
