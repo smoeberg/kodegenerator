@@ -82,7 +82,7 @@ def test_operator_center_builds_shared_case_workbench():
 def test_operator_center_has_case_first_navigation_and_gated_administration():
     source = APP.read_text(encoding="utf-8")
     access = ADMIN_ACCESS.read_text(encoding="utf-8")
-    assert 'WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg")' in source
+    assert 'WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg", "Fabrik")' in source
     assert 'ADMIN_NAV = ("Ingen", "Administration")' in source
     assert "fetch_organization_admin_status(client, organization_id)" in source
     assert "if admin_status is True:" in source

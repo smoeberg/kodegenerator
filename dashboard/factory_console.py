@@ -414,6 +414,37 @@ def render_factory_console(client: Any, organization_id: str | None) -> None:
         _render_configuration(st, client, organization_id, pipelines)
 
 
+def render_factory_page(client: Any, organization_id: str) -> None:
+    """Fabrik in the operator GUI: the run, pipelines, the gate inbox, a new pipeline."""
+    import streamlit as st
+
+    from dashboard.factory_run_view import render_factory_run
+
+    st.markdown("## Fabrik")
+    st.caption(
+        "Hvad fabrikken gør og har gjort. Siden viser backendens tilstand og sender "
+        "kommandoer; den beslutter intet."
+    )
+    run_tab, overview_tab, inbox_tab, config_tab = st.tabs(
+        ["▶️ Kørsel", "📋 Pipelines", "📥 Godkendelsesindbakke", "⚙️ Start pipeline"]
+    )
+    with run_tab:
+        render_factory_run(client, organization_id)
+    try:
+        pipelines = list_pipelines(client, organization_id)
+    except FactoryConsoleError as exc:
+        for tab in (overview_tab, inbox_tab, config_tab):
+            with tab:
+                st.error(str(exc))
+        return
+    with overview_tab:
+        _render_overview(st, client, organization_id, pipelines)
+    with inbox_tab:
+        _render_inbox(st, client, organization_id, pipelines)
+    with config_tab:
+        _render_configuration(st, client, organization_id, pipelines)
+
+
 def _select_pipeline(st, pipelines: list[PipelineRow], key: str) -> PipelineRow | None:
     if not pipelines:
         st.info("Ingen pipelines endnu. Start en under Projektkonfiguration.")

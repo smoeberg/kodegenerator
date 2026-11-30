@@ -14,6 +14,18 @@ Når en arbejder kører en milestone, skriver den hvert skridt til en hændelses
 
 Uden registrering bliver tilstand og agentlogs i filer på arbejderen (`DOR_MILESTONE_DIR`, `DOR_AGENT_LOG_DIR`). Alt er delt pr. organisation.
 
+## I GUI'en
+
+**Fabrik → Kørsel** i operatørcentret viser den valgte milestone:
+- status, pakker flettet, nuværende sprint, antal advarsler og fejl, og den seneste hændelse;
+- **Kørselslog**: alle hændelser, filtrerbare på niveau, pakke, hændelse og tekst; en hændelses data, og knapper til de agentlogs, den peger på (prompt, agentens forløb, diff, stderr, kontekstpakke);
+- **Sprints og pakker**: sprintenes status, gennemsyn og undtagelser; hver pakkes status, hvem der leverede, antal forsøg og årsag;
+- **Kontroller**: ét forsøg pr. række med faktakontrol, niveau 1, sikkerhed og niveau 2;
+- **Fund**: alle fund fra kontrollerne og milestonens afsluttende led;
+- **Afslutning**: milestonens afsluttende led og statistikken.
+
+"Følg live" opdaterer hvert 5. sekund. Fabrik har også pipelines, godkendelsesindbakken og start af en pipeline.
+
 ## Hændelser
 
 | Hændelse | Hvad den fortæller |
