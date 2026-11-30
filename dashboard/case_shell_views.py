@@ -61,6 +61,23 @@ def _go_to(nav: str) -> None:
     st.rerun()
 
 
+def _render_factory_link(client: DORAPIClient) -> None:
+    """Until the factory is set up, Overblik says so and leads to Fabrik."""
+    from dashboard.factory_setup_view import is_set_up
+
+    organization_id = str(st.session_state.get("organization_id") or "").strip()
+    if not organization_id or is_set_up(client, organization_id) is not False:
+        return
+    with st.container(border=True):
+        st.markdown("**Softwarefabrikken er ikke sat op endnu**")
+        st.caption(
+            "Indtast nøglerne til Anthropic, OpenAI og Mistral og anvend rollefordelingen. "
+            "Det tager et par minutter og sker kun én gang."
+        )
+        if st.button("Sæt fabrikken op", key="overview-factory-setup"):
+            _go_to("Fabrik")
+
+
 def _owner_label(item: CaseWorkbenchItem) -> str:
     return {
         "human": "Dig",
@@ -213,6 +230,7 @@ def overview(
     )
 
     _render_quick_starts()
+    _render_factory_link(client)
     st.write("")
 
     if focus:

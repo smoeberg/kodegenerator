@@ -213,6 +213,7 @@ def setup(
     environ: Mapping[str, str] = os.environ,
     *,
     rotate_keys: bool = False,
+    keys: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Reconcile the Bot Catalog with the configuration; returns a log.
 
@@ -222,6 +223,12 @@ def setup(
     changes an existing one (that is a governed change). Keys already stored
     are kept unless ``rotate_keys``. Setup is safe to run again after a
     partial failure: it converges, it does not roll back.
+
+    ``keys`` maps a connection id to a key typed in the web app; such a key is
+    always stored (entering it is the decision to replace). Otherwise the key
+    comes from the connection's ``key_env``. A connection needs a key only
+    when DOR does not already hold one, and that is checked before anything
+    is created.
     """
     from services.bot_provider_credentials import credential_reference
 
@@ -229,9 +236,31 @@ def setup(
     gov = "/api/v1/bot-governance"
     cp = f"/api/v1/control-plane/organizations/{api.organization_id}/bot-provider-credentials"
     budget = config.get("budget") or {}
-    for connection in config["connections"]:
-        if not environ.get(connection["key_env"], "").strip():
-            raise FirstRunError(f"set {connection['key_env']} before setup")
+    typed = {k: v.strip() for k, v in (keys or {}).items() if str(v or "").strip()}
+
+    def given(connection: Mapping[str, Any]) -> str:
+        return (
+            typed.get(connection["connection_id"])
+            or environ.get(str(connection.get("key_env") or ""), "").strip()
+        )
+
+    def stored(connection_id: str) -> bool:
+        status, body = api.call("GET", f"{cp}/{connection_id}")
+        return status == 200 and bool((body or {}).get("credential_configured"))
+
+    missing = [
+        c
+        for c in config["connections"]
+        if not given(c) and not stored(c["connection_id"])
+    ]
+    if missing:
+        raise FirstRunError(
+            "no key for "
+            + ", ".join(
+                f"{c['connection_id']} (enter it, or set {c.get('key_env')})"
+                for c in missing
+            )
+        )
 
     def existing(kind: str, key: str, value: str) -> Mapping[str, Any] | None:
         status, body = api.call("GET", f"{gov}/{kind}s")
@@ -281,15 +310,14 @@ def setup(
         if created.get("enabled") is False:
             raise FirstRunError(f"connection {connection['connection_id']} is disabled")
         versions[connection["connection_id"]] = int(created.get("version") or 1)
-        status, body = api.call("GET", f"{cp}/{connection['connection_id']}")
-        configured = status == 200 and bool((body or {}).get("credential_configured"))
-        if configured and not rotate_keys:
+        replace = connection["connection_id"] in typed or rotate_keys
+        if stored(connection["connection_id"]) and not (replace and given(connection)):
             log.append(f"kept credential {connection['connection_id']}")
             continue
         status, _ = api.call(
             "PUT",
             f"{cp}/{connection['connection_id']}",
-            {"api_key": environ[connection["key_env"]].strip()},
+            {"api_key": given(connection)},
         )
         if status not in (200, 201):
             raise FirstRunError(
@@ -479,10 +507,15 @@ def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
             "the package controls are not configured; run `env` and export the profiles"
         )
 
-    def profile(env: str):
-        value = os.getenv(env, "").strip()
+    from execution.factory_setup import FactorySetupError, agent_key, profile_for
+
+    def profile(role: str, env: str):
+        value = profile_for(organization_id, role, env)
         if not value:
-            raise FirstRunError(f"{env} is not set")
+            raise FirstRunError(
+                f"no profile holds {role}: apply the factory setup under "
+                "Administration → Fabriksopsætning"
+            )
         return resolve_bot_model_for(organization_id, value)
 
     runner = MilestoneRunner(
@@ -495,25 +528,31 @@ def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
         control,
         backend.milestones,
         events=backend.events,
-        whole_controller=profile("DOR_CONTEXT_CONTROLLER_BOT_PROFILE"),
+        whole_controller=profile(
+            "context_controller", "DOR_CONTEXT_CONTROLLER_BOT_PROFILE"
+        ),
         governance={
-            "system_architect": profile("DOR_SYSTEM_ARCHITECT_BOT_PROFILE"),
-            "product_owner": profile("DOR_PRODUCT_OWNER_BOT_PROFILE"),
-            "release_manager": profile("DOR_RELEASE_MANAGER_BOT_PROFILE"),
+            "system_architect": profile(
+                "system_architect", "DOR_SYSTEM_ARCHITECT_BOT_PROFILE"
+            ),
+            "product_owner": profile("product_owner", "DOR_PRODUCT_OWNER_BOT_PROFILE"),
+            "release_manager": profile(
+                "release_manager", "DOR_RELEASE_MANAGER_BOT_PROFILE"
+            ),
         },
     )
-    agents = config["agents"]
 
     def coder(package: Mapping[str, Any]) -> AgentChoice:
-        agent = agents[
+        slot = (
             "test_designer"
             if package.get("task_type") == "contract_foundation"
             else "coder"
-        ]
-        key = os.getenv(agent["key_env"], "").strip()
-        if not key:
-            raise FirstRunError(f"set {agent['key_env']} for {agent['agent']}")
-        return AgentChoice(agent["agent"], key)
+        )
+        try:
+            agent, _brand, key = agent_key(organization_id, slot)
+        except FactorySetupError as exc:
+            raise FirstRunError(str(exc)) from exc
+        return AgentChoice(agent, key)
 
     return runner, coder
 

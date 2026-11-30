@@ -1,5 +1,5 @@
 {
-  "count": 127,
+  "count": 129,
   "endpoints": [
     {
       "method": "GET",
@@ -796,6 +796,24 @@
       "module": "api.endpoints.factory_runs",
       "name": "pipeline_for_worker",
       "path": "/api/v1/factory/organizations/{organization_id}/pipelines/{workflow_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_setup",
+      "path": "/api/v1/factory/organizations/{organization_id}/setup",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.factory_runs",
+      "name": "apply_setup",
+      "path": "/api/v1/factory/organizations/{organization_id}/setup",
       "tags": [
         "factory_runs"
       ]

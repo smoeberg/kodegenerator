@@ -113,7 +113,11 @@ class FakeApi:
         return 404, None
 
 
-KEYS = {"ANTHROPIC_API_KEY": "sk-ant-secret-1", "MISTRAL_API_KEY": "mistral-secret-2"}
+KEYS = {
+    "ANTHROPIC_API_KEY": "sk-ant-secret-1",
+    "MISTRAL_API_KEY": "mistral-secret-2",
+    "OPENAI_API_KEY": "sk-openai-secret-3",
+}
 
 
 def test_setup_creates_the_catalog_and_never_shows_a_key() -> None:
@@ -123,6 +127,7 @@ def test_setup_creates_the_catalog_and_never_shows_a_key() -> None:
     assert api.keys == {
         "anthropic-api": "sk-ant-secret-1",
         "mistral-api": "mistral-secret-2",
+        "openai-api": "sk-openai-secret-3",
     }
     assert "secret" not in json.dumps(log)
     assert {
@@ -135,7 +140,7 @@ def test_setup_runs_again_without_changing_anything() -> None:
     setup(load_config(), api, KEYS)
     writes = sum(1 for m, _, _ in api.calls if m in {"POST", "PUT"})
     log = setup(
-        load_config(), api, {"ANTHROPIC_API_KEY": "other", "MISTRAL_API_KEY": "other"}
+        load_config(), api, {k: "other" for k in KEYS}
     )
     assert sum(1 for m, _, _ in api.calls if m in {"POST", "PUT"}) == writes
     assert all(
@@ -146,7 +151,7 @@ def test_setup_runs_again_without_changing_anything() -> None:
     setup(
         load_config(),
         api,
-        {"ANTHROPIC_API_KEY": "rotated", "MISTRAL_API_KEY": "rotated"},
+        {k: "rotated" for k in KEYS},
         rotate_keys=True,
     )
     assert api.keys["anthropic-api"] == "rotated"
@@ -168,9 +173,30 @@ def test_an_existing_entry_with_other_values_stops_setup() -> None:
 
 def test_setup_needs_every_key_first() -> None:
     api = FakeApi()
-    with pytest.raises(FirstRunError, match="MISTRAL_API_KEY"):
-        setup(load_config(), api, {"ANTHROPIC_API_KEY": "k"})
-    assert api.calls == []  # nothing is created before every key is there
+    with pytest.raises(FirstRunError, match="mistral-api.*MISTRAL_API_KEY"):
+        setup(load_config(), api, {"ANTHROPIC_API_KEY": "k", "OPENAI_API_KEY": "k"})
+    # Nothing is created before every key is there (only looked up).
+    assert {m for m, _, _ in api.calls} == {"GET"}
+
+
+def test_keys_typed_in_the_web_app_are_stored_and_stored_keys_kept() -> None:
+    api = FakeApi()
+    setup(
+        load_config(),
+        api,
+        {},
+        keys={"anthropic-api": "typed-a", "mistral-api": "typed-m", "openai-api": "typed-o"},
+    )
+    assert api.keys["openai-api"] == "typed-o"
+    # Again with only one new key: that one replaced, the others kept.
+    log = setup(load_config(), api, {}, keys={"mistral-api": "typed-m2"})
+    assert api.keys == {
+        "anthropic-api": "typed-a",
+        "mistral-api": "typed-m2",
+        "openai-api": "typed-o",
+    }
+    assert "kept credential anthropic-api" in log
+    assert "typed" not in " ".join(log)
 
 
 # --------------------------------------------------------------------- #

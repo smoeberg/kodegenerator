@@ -11,9 +11,9 @@
 #
 # This file is data. `python -m execution.first_run check` validates it
 # against the role catalog before anything is created. API keys are never in
-# this file: each connection names the environment variable the operator
-# sets on the worker host, and `setup` stores the key encrypted through the
-# DOR API.
+# this file: an organization admin enters them under Administration →
+# Fabriksopsætning, and DOR stores them encrypted. (`key_env` names the
+# variable used only by the command-line setup in development.)
 
 first_run_version: 1
 project: husregel-register
@@ -24,6 +24,12 @@ connections:
     adapter_type: anthropic
     endpoint: https://api.anthropic.com/v1
     key_env: ANTHROPIC_API_KEY
+    data_boundary: global
+  - connection_id: openai-api
+    brand: openai
+    adapter_type: openai
+    endpoint: https://api.openai.com/v1
+    key_env: OPENAI_API_KEY
     data_boundary: global
   - connection_id: mistral-api
     brand: mistral
@@ -60,10 +66,12 @@ profiles:
   - {role: product_owner, bot_profile_id: fr-product-owner, deployment_id: mistral-large, env: DOR_PRODUCT_OWNER_BOT_PROFILE}
   - {role: release_manager, bot_profile_id: fr-release-manager, deployment_id: mistral-large, env: DOR_RELEASE_MANAGER_BOT_PROFILE}
 
-# Ready-made coding agents run by the worker adapter on the worker host.
+# Ready-made coding agents run by the worker adapter on the worker. Their key
+# is the stored credential of the named connection, fetched per job; key_env
+# is only the development fallback when the factory is not set up in DOR.
 agents:
-  test_designer: {agent: claude-code, brand: anthropic, key_env: ANTHROPIC_API_KEY}
-  coder: {agent: codex, brand: openai, key_env: OPENAI_API_KEY}
+  test_designer: {agent: claude-code, brand: anthropic, connection_id: anthropic-api, key_env: ANTHROPIC_API_KEY}
+  coder: {agent: codex, brand: openai, connection_id: openai-api, key_env: OPENAI_API_KEY}
 
 budget:
   max_input_tokens: 120000

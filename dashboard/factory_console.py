@@ -425,9 +425,24 @@ def render_factory_page(client: Any, organization_id: str) -> None:
         "Hvad fabrikken gør og har gjort. Siden viser backendens tilstand og sender "
         "kommandoer; den beslutter intet."
     )
-    run_tab, overview_tab, inbox_tab, config_tab = st.tabs(
-        ["▶️ Kørsel", "📋 Pipelines", "📥 Godkendelsesindbakke", "⚙️ Start pipeline"]
+    from dashboard.factory_setup_view import is_set_up, render_factory_setup
+
+    if is_set_up(client, organization_id) is False:
+        # Nothing else works before this: show it first, not in a tab.
+        st.warning("Fabrikken er ikke sat op endnu. Det gøres her, én gang.")
+        render_factory_setup(client, organization_id)
+        return
+    run_tab, overview_tab, inbox_tab, config_tab, setup_tab = st.tabs(
+        [
+            "▶️ Kørsel",
+            "📋 Pipelines",
+            "📥 Godkendelsesindbakke",
+            "🚀 Start pipeline",
+            "⚙️ Opsætning",
+        ]
     )
+    with setup_tab:
+        render_factory_setup(client, organization_id)
     with run_tab:
         render_factory_run(client, organization_id)
     try:

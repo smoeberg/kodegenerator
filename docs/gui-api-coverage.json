@@ -21,8 +21,8 @@
     }
   },
   "summary": {
-    "total": 127,
-    "covered": 81,
+    "total": 129,
+    "covered": 83,
     "planned": 16,
     "internal": 30
   },
@@ -915,6 +915,20 @@
       "surface": "internal",
       "status": "internal",
       "capability": "Fabrik: arbejderen læser den godkendte pipeline"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/setup",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "Fabriksopsætning: nøglestatus, rollefordeling, kryptering"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/factory/organizations/{organization_id}/setup",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "Fabriksopsætning: anvend opsætningen"
     }
   ]
 }

@@ -401,17 +401,21 @@ def test_the_worker_reads_the_pipeline_through_its_own_identity(setup) -> None:
         worker(client).call("GET", "/pipelines/wf-unknown")
 
 
-def test_the_worker_sees_the_pipeline_as_a_member_does(setup) -> None:
+def test_the_worker_sees_the_pipeline_as_a_member_does(
+    setup, tmp_path, monkeypatch
+) -> None:
     from pathlib import Path
 
     from runtime.pipeline_registry import get_pipeline_registry
 
+    kravspec = Path("docs/plan/kravspec/husregel-register.yaml").resolve()
+    monkeypatch.chdir(tmp_path)  # the orchestrator keeps a state file in the cwd
     client, _ = setup
     register(client)
     runtime = client.app.dependency_overrides[get_dor]()
     orchestrator = get_pipeline_registry(runtime, organization_id="org-a").orchestrator
     workflow_id = orchestrator.start_pipeline(
-        requirements_yaml=Path("docs/plan/kravspec/husregel-register.yaml").read_text(),
+        requirements_yaml=kravspec.read_text(),
         organization_id="org-a",
         created_by="alice",
     )
@@ -431,3 +435,94 @@ def test_the_worker_sees_the_pipeline_as_a_member_does(setup) -> None:
             credential=CREDENTIAL,
             session=client,
         ).call("GET", f"/pipelines/{workflow_id}")
+
+
+# --------------------------------------------------------------------- #
+# Factory setup in the web app
+# --------------------------------------------------------------------- #
+@pytest.fixture
+def stored_keys(setup, tmp_path, monkeypatch):
+    """The DOR database of the fixture, with an encryption root and two keys."""
+    from services.bot_provider_credentials import BotProviderCredentialStore
+
+    client, _ = setup
+    runtime = client.app.dependency_overrides[get_dor]()
+    monkeypatch.setenv("DOR_ENCRYPTION_KEY", "test-root-" + "k" * 40)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'dor.db'}")
+    store = BotProviderCredentialStore(runtime.database)
+    store.put("org-a", "anthropic-api", api_key="sk-ant-real", updated_by="alice")
+    store.put("org-a", "openai-api", api_key="sk-openai-real", updated_by="alice")
+    return client
+
+
+def test_the_setup_page_shows_what_is_stored_never_a_key(stored_keys) -> None:
+    client = stored_keys
+    shown = client.get(
+        f"{base()}/setup", headers={"Authorization": "Bearer token-carol"}
+    )
+    body = shown.json()
+    assert body["encryption_ready"] is True and body["applied"] is None
+    configured = {
+        c["connection_id"]: c["credential_configured"] for c in body["connections"]
+    }
+    assert configured == {
+        "anthropic-api": True,
+        "openai-api": True,
+        "mistral-api": False,
+    }
+    assert "sk-ant-real" not in shown.text and "key_env" not in shown.text
+    roles = {r["role"]: r["brand"] for r in body["roles"]}
+    assert roles["code_auditor"] == "mistral" and roles["architect"] == "anthropic"
+
+
+def test_a_setup_that_cannot_run_is_refused(stored_keys, monkeypatch) -> None:
+    import api.dependencies as deps
+    from services.bot_llm_runtime import BotModelResolutionError
+
+    def unresolvable(organization_id, profile_id):
+        if "mistral" in profile_id or profile_id in {
+            "fr-architecture-reviewer",
+            "fr-code-auditor",
+        }:
+            raise BotModelResolutionError("connection mistral-api has no credential")
+        return object()
+
+    monkeypatch.setattr(deps, "resolve_bot_model_for", unresolvable)
+    refused = stored_keys.put(
+        f"{base()}/setup", json={}, headers={"Authorization": "Bearer token-alice"}
+    )
+    assert refused.status_code == 409
+    assert (
+        "code_auditor: connection mistral-api has no credential"
+        in refused.json()["detail"]
+    )
+    member = stored_keys.put(
+        f"{base()}/setup", json={}, headers={"Authorization": "Bearer token-carol"}
+    )
+    assert member.status_code == 403
+
+
+def test_an_applied_setup_is_what_the_factory_reads(stored_keys, monkeypatch) -> None:
+    import api.dependencies as deps
+    from execution.factory_setup import agent_key, profile_for
+
+    monkeypatch.setattr(deps, "resolve_bot_model_for", lambda org, profile: object())
+    applied = stored_keys.put(
+        f"{base()}/setup",
+        json={"catalog_log": ["created connection anthropic-api"]},
+        headers={"Authorization": "Bearer token-alice"},
+    )
+    assert applied.status_code == 200
+    assert applied.json()["applied_by"] == "alice"
+    # The roles come from DOR, not the environment.
+    monkeypatch.setenv("DOR_CODE_AUDITOR_BOT_PROFILE", "from-env")
+    assert profile_for("org-a", "code_auditor", "DOR_CODE_AUDITOR_BOT_PROFILE") == (
+        "fr-code-auditor"
+    )
+    # Another organization without a setup falls back to the environment.
+    assert profile_for("org-b", "code_auditor", "DOR_CODE_AUDITOR_BOT_PROFILE") == (
+        "from-env"
+    )
+    # The coding agents' keys are decrypted from DOR per job.
+    assert agent_key("org-a", "coder") == ("codex", "openai", "sk-openai-real")
+    assert agent_key("org-a", "test_designer")[2] == "sk-ant-real"

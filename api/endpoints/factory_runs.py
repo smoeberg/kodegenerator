@@ -517,7 +517,9 @@ def pipeline_for_worker(
 
     orchestrator = _create_pipeline_orchestrator(dor, organization_id)
     try:
-        workflow = _workflow_for_organization(orchestrator, workflow_id, organization_id)
+        workflow = _workflow_for_organization(
+            orchestrator, workflow_id, organization_id
+        )
     except (AttributeError, LookupError) as exc:
         # An id the pipeline registry does not hold falls through to a lookup
         # without context; it is simply not a pipeline of this organization.
@@ -544,3 +546,111 @@ def pipeline_for_worker(
         for gate in workflow.gates
     ]
     return {"pipeline": pipeline, "gates": gates}
+
+
+# --------------------------------------------------------------------- #
+# Factory setup (Administration → Fabriksopsætning)
+# --------------------------------------------------------------------- #
+class ApplySetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    catalog_log: list[str] = Field(default_factory=list, max_length=200)
+
+
+def _encryption_ready() -> bool:
+    from services.runtime_settings import SettingsEncryptionUnavailable, _fernet
+
+    try:
+        _fernet()
+    except SettingsEncryptionUnavailable:
+        return False
+    return True
+
+
+@router.get("/setup")
+def get_setup(
+    organization_id: str,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """The factory's setup: what is applied, which keys are stored, what is planned."""
+    from execution.factory_setup import SETTING_KEY, load_config
+    from services.bot_provider_credentials import BotProviderCredentialStore
+    from services.runtime_settings import RuntimeSettingsStore
+
+    config = load_config()
+    row = RuntimeSettingsStore(dor.database).get(organization_id, SETTING_KEY)
+    credentials = BotProviderCredentialStore(dor.database)
+    return {
+        "encryption_ready": _encryption_ready(),
+        "applied": (row or {}).get("value"),
+        "connections": [
+            {
+                "connection_id": c["connection_id"],
+                "brand": c["brand"],
+                "endpoint": c["endpoint"],
+                "credential_configured": credentials.status(
+                    organization_id, c["connection_id"]
+                )["credential_configured"],
+            }
+            for c in config["connections"]
+        ],
+        "roles": [
+            {
+                "role": p["role"],
+                "bot_profile_id": p["bot_profile_id"],
+                "deployment_id": p["deployment_id"],
+                "brand": next(
+                    c["brand"]
+                    for d in config["deployments"]
+                    if d["deployment_id"] == p["deployment_id"]
+                    for c in config["connections"]
+                    if c["connection_id"] == d["connection_id"]
+                ),
+            }
+            for p in config["profiles"]
+        ],
+        "agents": {
+            slot: {k: v for k, v in agent.items() if k != "key_env"}
+            for slot, agent in config["agents"].items()
+        },
+    }
+
+
+@router.put("/setup")
+def apply_setup(
+    organization_id: str,
+    request: ApplySetupRequest,
+    board: Caller = Depends(_admin_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """Record the factory setup once the Bot Catalog entries exist.
+
+    Every role's profile is resolved first, exactly as a run will resolve it
+    (active, with a stored key); one that does not resolve refuses the setup,
+    so a stored setup is one the factory can run.
+    """
+    from api.dependencies import resolve_bot_model_for
+    from execution.factory_setup import SETTING_KEY, load_config, setup_record
+    from services.bot_llm_runtime import BotModelResolutionError
+    from services.runtime_settings import RuntimeSettingsStore
+
+    if not _encryption_ready():
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "DOR has no encryption root for stored keys"
+        )
+    config = load_config()
+    problems = []
+    for profile in config["profiles"]:
+        try:
+            resolve_bot_model_for(organization_id, profile["bot_profile_id"])
+        except BotModelResolutionError as exc:
+            problems.append(f"{profile['role']}: {exc}")
+    if problems:
+        raise HTTPException(status.HTTP_409_CONFLICT, "; ".join(problems))
+    record = setup_record(
+        config, applied_by=board.name, catalog_log=request.catalog_log
+    )
+    RuntimeSettingsStore(dor.database).put(
+        organization_id, SETTING_KEY, record, updated_by=board.name
+    )
+    return record

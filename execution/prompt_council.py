@@ -263,10 +263,15 @@ class PromptCouncil:
 def default_prompt_council(organization_id: str) -> PromptCouncil | None:
     """``DOR_PROMPT_PRODUCER_BOT_PROFILE`` and ``DOR_PROMPT_REVIEWER_BOT_PROFILE``:
     both or neither (fail closed on one)."""
-    import os
 
-    producer = os.getenv("DOR_PROMPT_PRODUCER_BOT_PROFILE", "").strip()
-    reviewer = os.getenv("DOR_PROMPT_REVIEWER_BOT_PROFILE", "").strip()
+    from execution.factory_setup import profile_for
+
+    producer = profile_for(
+        organization_id, "prompt_producer", "DOR_PROMPT_PRODUCER_BOT_PROFILE"
+    )
+    reviewer = profile_for(
+        organization_id, "prompt_reviewer", "DOR_PROMPT_REVIEWER_BOT_PROFILE"
+    )
     if not producer and not reviewer:
         return None
     if not producer or not reviewer:
