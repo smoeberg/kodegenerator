@@ -2,7 +2,17 @@
 
 **Version:** 1.4.0
 
-**Senest opdateret:** 30. august 2026
+**Senest opdateret:** 30. november 2026
+
+---
+
+## 📍 Status (30. november 2026)
+
+Den gældende plan og status er [docs/plan/FAERDIGGOERELSESPLAN.md](docs/plan/FAERDIGGOERELSESPLAN.md). [docs/ROADMAP.md](docs/ROADMAP.md) er fra september 2026 og er erstattet af planen; dens "Not started"-markeringer er forældede.
+
+- **Bygget:** rollekatalog med styregruppe og styringsroller, prompts som versionerede data, arkitektur- og kontraktråd, opgavekompiler og opgaveproducent, testdesigner, arbejder-adapter (Claude Code og Codex), pakkekontrol i fire led (faktakontrol, kodeauditør, sikkerhed, kontekstkontrollant), milestone-branches med styringsrollernes kontrol, statistik, backup uden for GitHub, Bubblewrap-sandkasse med ressourcegrænser, afstemning af eksterne sideeffekter og en evalueringssuite med 34 opgaver ([docs/plan/EVALUERING.md](docs/plan/EVALUERING.md)).
+- **Ikke bevist endnu:** at kæden udvikler software med de faktiske modeller. Første gennemløb ([docs/plan/FOERSTE_GENNEMLOEB.md](docs/plan/FOERSTE_GENNEMLOEB.md)) er ikke kørt, og DOR er endnu ikke tilsluttet evalueringssuiten som kandidat. Det er næste milepæl.
+- **Ikke bygget:** projektleder-agenten, opdragskontrol og ændringsløb (trin 9–10), agentvalg ud fra statistik (trin 11) og den samlede GUI.
 
 ---
 
@@ -107,7 +117,7 @@ DOR følger en lagdelt arkitektur med klare adskillelser mellem domain, applicat
 | `runtime/` | Organization context, command/project runtimes |
 | `tests/` | Phase-strukturerede tests (inkl. P4-00D adversarial) |
 
-Yderligere: [docs/PHASE4_ARCHITECTURE.md](docs/PHASE4_ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md).
+Yderligere: [docs/PHASE4_ARCHITECTURE.md](docs/PHASE4_ARCHITECTURE.md), [docs/plan/FAERDIGGOERELSESPLAN.md](docs/plan/FAERDIGGOERELSESPLAN.md) (gældende plan; [docs/ROADMAP.md](docs/ROADMAP.md) er historisk).
 
 Fase 7 + Fase 8 (leveret 2026-08-30):
 - [docs/RUNBOOKS.md](docs/RUNBOOKS.md) — drift-runbooks R-01–R-12 (on-/off-boarding, sikkerhed, restore, leverandørskift, staging, rollback, reconciliation).

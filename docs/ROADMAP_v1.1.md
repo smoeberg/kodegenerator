@@ -1,5 +1,7 @@
 # Kodegenerator / DOR — Master Architecture & Completion Roadmap
 
+> **Historisk dokument (september 2026).** Erstattet af [docs/plan/FAERDIGGOERELSESPLAN.md](plan/FAERDIGGOERELSESPLAN.md), som er den gældende plan og status. Statusmarkeringerne nedenfor (fx "PM Agent: Not started", 691 tests) er ikke opdateret og må ikke bruges som beskrivelse af den nuværende tilstand.
+
 | Metadata | Value |
 | --- | --- |
 | Document version | 1.1.0 |
