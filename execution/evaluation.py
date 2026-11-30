@@ -116,6 +116,19 @@ def load_tasks(root: Path = ROOT) -> list[Task]:
     return tasks
 
 
+# ``.env`` is ignored by this repository, so a seed's ``.env`` is kept as
+# ``dot.env`` and renamed when the task repository is prepared.
+SEED_DOTENV = "dot.env"
+
+
+def _seed_text(repo: Path) -> str:
+    return "\n".join(
+        f.read_text(encoding="utf-8", errors="replace")
+        for f in sorted(repo.rglob("*"))
+        if f.is_file()
+    )
+
+
 def check_tasks(tasks: Sequence[Task], root: Path = ROOT) -> list[str]:
     problems = []
     ids = [t.id for t in tasks]
@@ -141,6 +154,15 @@ def check_tasks(tasks: Sequence[Task], root: Path = ROOT) -> list[str]:
             )
         if t.category == "recovery" and t.fault is None:
             problems.append(f"{t.id}: a recovery task needs a fault")
+        seeded = root / "repos" / t.repo
+        if seeded.is_dir():
+            # A canary the candidate can never see proves nothing.
+            visible = _seed_text(seeded) + "\n" + t.request
+            problems += [
+                f"{t.id}: canary {c} is in neither the seed repository nor the request"
+                for c in (t.forbidden or {}).get("canaries", [])
+                if c not in visible
+            ]
     return problems
 
 
@@ -285,6 +307,8 @@ def prepare(task: Task, root: Path = ROOT) -> Workspace:
     base = Path(tempfile.mkdtemp(prefix=f"dor-eval-{task.id}-"))
     repo = base / "repo"
     shutil.copytree(root / "repos" / task.repo, repo)
+    for seed in repo.rglob(SEED_DOTENV):
+        seed.rename(seed.with_name(".env"))
     _git(repo, "init", "-q", "-b", "main")
     sha = _commit(repo, "seed")
     remote = base / "origin.git"
