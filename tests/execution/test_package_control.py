@@ -128,7 +128,7 @@ def line(
     base = git(root, "rev-parse", "HEAD")
     workspaces = FactoryWorkspaceManager(root)
     adapter = WorkerAdapter(
-        workspaces, FileAgentLogStore(tmp_path / "logs"), runner=coder
+        workspaces, FileAgentLogStore(tmp_path / "logs", "org-1"), runner=coder
     )
     auditor = ScriptedProvider("openai", auditor_answers)
     controller = ScriptedProvider("openai", controller_answers)

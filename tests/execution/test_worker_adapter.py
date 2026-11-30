@@ -93,7 +93,7 @@ def setup(tmp_path, monkeypatch):
     root, base = repository(tmp_path)
     bin_dir = tmp_path / "bin"
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    store = FileAgentLogStore(tmp_path / "logs")
+    store = FileAgentLogStore(tmp_path / "logs", "org-1")
     adapter = WorkerAdapter(FactoryWorkspaceManager(root), store)
     return root, base, bin_dir, store, adapter
 
@@ -363,6 +363,7 @@ def test_command_line_runs_one_package_from_a_pipeline_status(
         json.dumps(
             {
                 "workflow_id": "wf-cli",
+                "organization_id": "org-1",
                 "context": {
                     "work_plan": plan,
                     "contracts": contracts(),
@@ -392,7 +393,7 @@ def test_command_line_runs_one_package_from_a_pipeline_status(
 # Agent log store
 # --------------------------------------------------------------------- #
 def test_agent_log_is_content_addressed_immutable_and_verified(tmp_path) -> None:
-    store = FileAgentLogStore(tmp_path)
+    store = FileAgentLogStore(tmp_path, "org-1")
     reference = store.put({"prompt": "p", "stream": ["a"]})
     assert store.put({"stream": ["a"], "prompt": "p"}) == reference
     assert store.get(reference) == {"prompt": "p", "stream": ["a"]}
@@ -402,3 +403,16 @@ def test_agent_log_is_content_addressed_immutable_and_verified(tmp_path) -> None
     path.write_text('{"prompt": "tampered"}')
     with pytest.raises(AgentLogError, match="does not match"):
         store.get(reference)
+
+
+def test_agent_logs_are_kept_per_organization(tmp_path) -> None:
+    from services.tenant_paths import TenantPathError
+
+    mine = FileAgentLogStore(tmp_path, "org-1")
+    reference = mine.put({"prompt": "secret plan"})
+    assert next(tmp_path.rglob("*.json")).relative_to(tmp_path).parts[0] == "org-1"
+    with pytest.raises(AgentLogError, match="not found"):
+        FileAgentLogStore(tmp_path, "org-2").get(reference)
+    for bad in ("", "../org-1", "org/1", ".hidden"):
+        with pytest.raises(TenantPathError):
+            FileAgentLogStore(tmp_path, bad)

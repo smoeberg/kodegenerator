@@ -151,7 +151,7 @@ def factory(tmp_path):
     ):
         workspaces = FactoryWorkspaceManager(root)
         adapter = WorkerAdapter(
-            workspaces, FileAgentLogStore(tmp_path / "logs"), runner=coder
+            workspaces, FileAgentLogStore(tmp_path / "logs", "org-1"), runner=coder
         )
         control = PackageControl(
             workspaces,
@@ -194,7 +194,7 @@ def factory(tmp_path):
             workspaces,
             PackageLine(adapter, control, workspaces),
             control,
-            FileMilestoneStore(tmp_path / "milestones"),
+            FileMilestoneStore(tmp_path / "milestones", "org-1"),
             whole_controller=bound_model(
                 whole, brand=whole_brand, bot_profile_id="whole"
             ),
@@ -344,9 +344,9 @@ def test_a_milestone_from_main_to_known_good(factory, plan, tmp_path) -> None:
     # Decision 38: bundle, state and release evidence also outside GitHub.
     assert sorted(bucket.objects) == sorted(
         [
-            "dor/M1/M1-release-evidence.json",
-            "dor/M1/M1-state.json",
-            f"dor/M1/M1-{merged[:12]}.bundle",
+            "dor/org-1/M1/M1-release-evidence.json",
+            "dor/org-1/M1/M1-state.json",
+            f"dor/org-1/M1/M1-{merged[:12]}.bundle",
         ]
     )
     assert len(state["backup"]["offsite"]) == 3
@@ -363,7 +363,7 @@ def test_a_milestone_from_main_to_known_good(factory, plan, tmp_path) -> None:
         capture_output=True,
     )
     evidence = json.loads(
-        (tmp_path / "backup" / "M1" / "M1-release-evidence.json").read_text()
+        (tmp_path / "backup" / "org-1" / "M1" / "M1-release-evidence.json").read_text()
     )
     assert (evidence["approved_head_sha"], evidence["main_sha"]) == (head, merged)
     assert restore_known_good(runner._workspaces, "M1", branch="rollback/m1") == merged
@@ -783,3 +783,29 @@ def test_start_refuses_a_plan_compiled_from_another_kravspec(factory, plan) -> N
     runner, _, _ = build(DispatchCoder({}))
     with pytest.raises(MilestoneError, match="another kravspec version"):
         runner.start(plan, requirements_fingerprint="e" * 64, actor="pm")
+
+
+def test_milestone_state_is_kept_per_organization(tmp_path) -> None:
+    mine = FileMilestoneStore(tmp_path, "org-1")
+    mine.create({"milestone_id": "M1", "status": "running"})
+    assert (tmp_path / "org-1" / "M1.json").is_file()
+    assert mine.get("M1")["organization_id"] == "org-1"
+
+    theirs = FileMilestoneStore(tmp_path, "org-2")
+    with pytest.raises(MilestoneError, match="no milestone"):
+        theirs.get("M1")
+    # A document copied into another organization's directory is still refused.
+    (tmp_path / "org-2" / "M1.json").write_text(
+        (tmp_path / "org-1" / "M1.json").read_text()
+    )
+    with pytest.raises(MilestoneError, match="another organization"):
+        theirs.get("M1")
+    with pytest.raises(MilestoneError, match="cannot change organization"):
+        mine.put({**mine.get("M1"), "organization_id": "org-2"})
+
+
+def test_the_runner_refuses_another_organization(tmp_path) -> None:
+    store = FileMilestoneStore(tmp_path, "org-1")
+    runner = MilestoneRunner(None, None, None, store)  # type: ignore[arg-type]
+    with pytest.raises(MilestoneError, match="not the one this milestone store"):
+        runner.finish("M1", {}, {}, organization_id="org-2", actor_id="pm")
