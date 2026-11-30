@@ -171,6 +171,17 @@ class GitHubAPIClientMixin:
             {"sha": sha, "force": force},
         )
 
+    def find_pull_request(self, head: str, base: str) -> dict[str, Any] | None:
+        """An existing pull request (any state) from ``head`` into ``base``."""
+        owner = self.repo_full_name.split("/", 1)[0]
+        found = self._api_request(
+            "GET",
+            f"/repos/{self.repo_full_name}/pulls",
+            params={"head": f"{owner}:{head}", "base": base, "state": "all"},
+        )
+        pulls = found if isinstance(found, list) else []
+        return pulls[0] if pulls else None
+
     def create_pull_request(
         self,
         title: str,

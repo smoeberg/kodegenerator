@@ -84,6 +84,9 @@ class SQLAlchemySideEffectStore:
                 expiry = expiry.replace(tzinfo=timezone.utc)
             if row.status == "in_progress" and expiry > now:
                 raise SideEffectInProgressError("side effect is already in progress")
+            # An expired in-progress lease means the earlier worker died (or
+            # could not record its receipt) somewhere in the operation.
+            recovered = row.status == "in_progress"
             old_token = row.fencing_token
             statement = (
                 update(TerminalSideEffectModel)
@@ -105,7 +108,7 @@ class SQLAlchemySideEffectStore:
                 raise SideEffectInProgressError(
                     "side-effect lease changed during recovery"
                 )
-            return SideEffectClaim(token)
+            return SideEffectClaim(token, recovered=recovered)
 
     def complete(
         self,
