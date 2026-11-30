@@ -14,7 +14,9 @@ Besluttet af styregruppen 27. november 2026: arbejderne kører på en ny UpCloud
 
 1. Opret en UpCloud-server med Ubuntu 24.04 LTS (2 CPU, 4 GB RAM er nok til første gennemløb) og indsæt `deploy/worker/cloud-init.yaml` som user data; skift SSH-nøglen ud med din egen først.
 2. Opret en bucket i UpCloud Object Storage og et adgangsnøglepar, der kun må skrive til den bucket.
-3. Log ind som `dor`, kopiér `/etc/dor/worker.env.example` til `/etc/dor/worker.env`, `chmod 600`, og udfyld nøglerne. Ingen nøgler i repoet, i chat eller i logs.
+3. Log ind som `admin`, skift til `dor` med `sudo -iu dor`, kopiér `/etc/dor/worker.env.example` til `/etc/dor/worker.env`, `chmod 600`, og udfyld nøglerne. Ingen nøgler i repoet, i chat eller i logs. `admin` administrerer maskinen; agenterne og kontrollerne kører som `dor`, der ikke har sudo.
+
+**På en eksisterende server** i stedet for en ny: `sudo bash deploy/worker/setup_existing_host.sh` fra en opdateret klon gør det samme som cloud-init uden at røre kørende containere, firewall eller andre brugere. Den opretter `dor` uden sudo og uden for docker-gruppen (begge ville give en agent hele maskinen), installerer Bubblewrap, Claude Code og Codex, lægger repo og venv i `/srv/dor`, opretter en tom `/etc/dor/worker.env` og prøver sandkassen som `dor`. Den kan køres igen. På en delt server sættes `DOR_MAX_PARALLEL_PACKAGES=1`, fordi hver kontrol må bruge 2 GiB.
 
 ## 2. DOR og Bot Catalog
 

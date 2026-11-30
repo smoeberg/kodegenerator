@@ -4,13 +4,18 @@
 # Replace the SSH key below with your own public key before creating it.
 # No secrets in this file: API keys go into /etc/dor/worker.env afterwards.
 
+# Two users: `admin` logs in and administers; the coding agents and checks run
+# as `dor`, which has no sudo, so an agent cannot become root.
 users:
-  - name: dor
+  - name: admin
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     lock_passwd: true
     ssh_authorized_keys:
       - ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY
+  - name: dor
+    shell: /bin/bash
+    lock_passwd: true
 
 ssh_pwauth: false
 disable_root: true
@@ -64,3 +69,4 @@ runcmd:
   - python3 -m venv /srv/dor/venv
   - /srv/dor/venv/bin/pip install -r /srv/dor/kodegenerator/requirements.txt
   - chown -R dor:dor /srv/dor /etc/dor
+  - chmod 0750 /etc/dor
