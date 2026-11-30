@@ -34,6 +34,10 @@ CANONICAL_REALTIME_MODULES = (
     "api.endpoints.execution_realtime",
 )
 
+# Authenticates its own callers: the factory worker (worker identity) writes,
+# organization members read.
+CANONICAL_FACTORY_WORKER_MODULES = ("api.endpoints.factory_runs",)
+
 # These modules were removed because their ID-only lookups did not derive
 # tenant scope from the authenticated principal. The denylist is intentionally
 # retained so CI detects accidental restoration under the old import paths.

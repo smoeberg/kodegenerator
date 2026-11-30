@@ -49,6 +49,7 @@ from domain.role_process import (
     default_catalog,
     validate_assignment,
 )
+from execution.factory_events import NullSink, finding_summary, job_summary, tail
 from execution.role_dialogue import REVIEW_SCHEMA, call_role, fingerprint
 from execution.task_compiler import CONTRACT_ROOT
 from execution.worker_adapter import (
@@ -514,9 +515,11 @@ class PackageControl:
         run_key: str,
         architecture: Mapping[str, Any] | None = None,
         test_designer: Mapping[str, Any] | None = None,
+        events: Any = None,
     ) -> dict[str, Any]:
         if delivery.status != "delivered" or not delivery.head_sha:
             raise PackageControlError("only a delivered package can be controlled")
+        events = events or NullSink()
         package_id = str(package["logical_task_id"])
         coder_job = delivery.agent_job
         waiting = self.independence_problem(
@@ -553,6 +556,17 @@ class PackageControl:
             runner=self._runner,
         )
         result["fact_check"] = facts
+        events.emit(
+            "control_stage",
+            f"Faktakontrol: {'bestået' if not facts['findings'] else str(len(facts['findings'])) + ' fund'}",
+            level="info" if not facts["findings"] else "warning",
+            stage="fact_check",
+            status="passed" if not facts["findings"] else "failed",
+            findings=finding_summary(facts["findings"]),
+            checks=_checks_summary(facts.get("checks")),
+            criteria_tested=facts.get("criteria_tested"),
+            secret_scan=facts.get("secret_scan"),
+        )
         if facts["findings"]:
             return {
                 **result,
@@ -619,6 +633,9 @@ class PackageControl:
             actor_id=actor_id,
             run_key=run_key,
         )
+        _emit_review(
+            events, "level1", CODE_AUDITOR_ROLE, level1, result["agent_jobs"][-1:]
+        )
         if level1["open_findings"]:
             return {
                 **result,
@@ -654,6 +671,13 @@ class PackageControl:
             organization_id=organization_id,
             actor_id=actor_id,
             run_key=run_key,
+        )
+        _emit_review(
+            events,
+            "security",
+            SECURITY_REVIEWER_ROLE,
+            security,
+            result["agent_jobs"][-1:],
         )
         if security["open_findings"]:
             return {
@@ -699,6 +723,9 @@ class PackageControl:
             organization_id=organization_id,
             actor_id=actor_id,
             run_key=run_key,
+        )
+        _emit_review(
+            events, "level2", CONTEXT_CONTROLLER_ROLE, level2, result["agent_jobs"][-1:]
         )
         if level2["open_findings"]:
             causes = {f.get("cause") for f in level2["open_findings"]}
@@ -855,9 +882,11 @@ class PackageLine:
         timeout_seconds: int = 3600,
         run_id: str = "",
         test_designer: Mapping[str, Any] | None = None,
+        events: Any = None,
     ) -> dict[str, Any]:
         """``run_id`` names this run of the package (a sprint run, a rebuild): model
         calls are idempotent per run, so a new run must not reuse an old one's keys."""
+        events = events or NullSink()
         task_id = str(package["logical_task_id"])
         attempts: list[dict[str, Any]] = []
         agent_jobs: list[dict[str, Any]] = []
@@ -874,6 +903,12 @@ class PackageLine:
             if conflict:
                 # Checked before any code is written: a coder from the test
                 # designer's producer would be judged by its own producer's tests.
+                events.emit(
+                    "waiting",
+                    f"Venter: koderen {choice.agent} er ikke uafhængig af testdesigneren",
+                    level="warning",
+                    reason=conflict,
+                )
                 return {
                     "status": "waiting",
                     "work_package": task_id,
@@ -888,6 +923,18 @@ class PackageLine:
                 }
             kind = (
                 "initial" if attempt == 1 else ("rework" if start_sha else "regenerate")
+            )
+            events.emit(
+                "coder_started",
+                f"Forsøg {attempt} ({kind}): {choice.agent}"
+                + (f" ({choice.model})" if choice.model else "")
+                + (f" retter {len(findings)} fund" if findings else ""),
+                attempt=attempt,
+                generation=generation,
+                attempt_kind=kind,
+                agent=choice.agent,
+                model=choice.model,
+                rework_findings=finding_summary(findings),
             )
             result = self._adapter.run(
                 package,
@@ -904,6 +951,27 @@ class PackageLine:
                 rework_findings=findings,
             )
             agent_jobs.append(result.agent_job)
+            job = job_summary(result.agent_job)
+            events.emit(
+                "coder_finished",
+                f"Forsøg {attempt}: {result.status}"
+                + (f" ({result.reason})" if result.reason else "")
+                + (f", {job['seconds']} s" if job.get("seconds") is not None else "")
+                + (
+                    f", {len(result.affected_paths)} filer"
+                    if result.affected_paths
+                    else ""
+                ),
+                level="info" if result.status == "delivered" else "warning",
+                attempt=attempt,
+                status=result.status,
+                reason=result.reason,
+                branch=result.branch,
+                head_sha=result.head_sha,
+                affected_paths=list(result.affected_paths),
+                log_reference=result.log_reference,
+                job=job,
+            )
             control = None
             if result.status == "delivered":
                 control = self._control.check(
@@ -917,6 +985,7 @@ class PackageLine:
                     run_key=f"{execution_id}:{run_id or base_sha[:12]}:{task_id}:a{attempt}:control",
                     architecture=architecture,
                     test_designer=test_designer,
+                    events=events,
                 )
                 agent_jobs.extend(control.get("agent_jobs") or [])
             decision = triage(
@@ -943,6 +1012,15 @@ class PackageLine:
                     "decision": decision,
                     "reason": _reason(result, control, decision),
                 }
+            )
+            events.emit(
+                "decision",
+                f"Forsøg {attempt}: {decision} — {attempts[-1]['reason']}",
+                level="info" if decision == "passed" else "warning",
+                attempt=attempt,
+                decision=decision,
+                reason=attempts[-1]["reason"],
+                control=_control_summary(control),
             )
             if decision == "rework":
                 rework_rounds += 1
@@ -1144,4 +1222,42 @@ def default_package_control(
         resolve_bot_model_for(organization_id, auditor),
         resolve_bot_model_for(organization_id, controller),
         security=resolve_bot_model_for(organization_id, security),
+    )
+
+
+def _checks_summary(checks: Any) -> Any:
+    """The factory's own test run in a control: status, exit code, output tail."""
+    if not isinstance(checks, Mapping):
+        return checks
+    return {
+        k: (tail(v) if k in {"output", "stdout", "stderr"} else v)
+        for k, v in checks.items()
+    }
+
+
+def _emit_review(
+    events: Any,
+    stage: str,
+    role: str,
+    review: Mapping[str, Any],
+    jobs: list[Mapping[str, Any]],
+) -> None:
+    open_findings = review.get("open_findings") or []
+    events.bind(role=role).emit(
+        "control_stage",
+        f"{stage}: "
+        + (f"{len(open_findings)} åbne fund" if open_findings else "bestået")
+        + (
+            f", {len(review.get('rejected_findings') or [])} fund afvist (ikke efterprøvet)"
+            if review.get("rejected_findings")
+            else ""
+        ),
+        level="warning" if open_findings else "info",
+        stage=stage,
+        status="failed" if open_findings else "passed",
+        findings=finding_summary(open_findings),
+        rejected_findings=finding_summary(review.get("rejected_findings")),
+        verdict=review.get("verdict"),
+        unsupported_verdict=review.get("unsupported_verdict"),
+        jobs=[job_summary(j) for j in jobs],
     )

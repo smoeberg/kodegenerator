@@ -21,10 +21,10 @@
     }
   },
   "summary": {
-    "total": 111,
+    "total": 121,
     "covered": 75,
-    "planned": 15,
-    "internal": 21
+    "planned": 20,
+    "internal": 26
   },
   "endpoints": [
     {
@@ -803,6 +803,76 @@
       "surface": "fabrik",
       "status": "planned",
       "capability": "Fabrik: ændring af kravspec (ændringsløb, trin 9)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/agent-logs/{digest}",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: agentlog (prompt, forløb, diff)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/factory/organizations/{organization_id}/agent-logs/{digest}",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen gemmer en agentlog"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/events",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen skriver kørselsloggen"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: milestones i organisationen"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen opretter milestonens tilstand"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: milestonens tilstand (sprints, pakker, kontroller)"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen opdaterer milestonens tilstand"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/events",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: kørselsloggen"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/worker-token",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderens login (worker identity til token)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/workers",
+      "surface": "administration",
+      "status": "planned",
+      "capability": "Fabrik: registrér arbejderens identitet (i dag first_run register-worker)"
     }
   ]
 }

@@ -393,3 +393,37 @@ def test_offsite_backup_configuration_is_all_or_nothing(monkeypatch) -> None:
     monkeypatch.setenv("DOR_BACKUP_S3_BUCKET", "b")
     with pytest.raises(OffsiteBackupError, match="ENDPOINT"):
         OffsiteBackup.from_environment()
+
+
+def test_register_worker_stores_the_credential_without_showing_it(tmp_path) -> None:
+    from execution.first_run import FirstRunError, register_worker
+
+    sent = []
+
+    class FakeApi:
+        organization_id = "org-1"
+
+        def call(self, method, path, body=None):
+            sent.append((method, path, body))
+            return 201, {"service_id": body["service_id"]}
+
+    env = tmp_path / "worker.env"
+    env.write_text("OPENAI_API_KEY=sk-keep\nDOR_API_URL=http://old\n")
+    env.chmod(0o600)
+    message = register_worker(
+        FakeApi(),
+        api_url="http://localhost:8000/",
+        env_file=env,
+        service_id="factory-athos",
+    )
+    method, path, body = sent[0]
+    assert (method, path) == ("POST", "/api/v1/factory/organizations/org-1/workers")
+    assert len(body["credential"]) >= 32 and body["credential"] not in message
+    lines = env.read_text().splitlines()
+    assert "OPENAI_API_KEY=sk-keep" in lines
+    assert "DOR_API_URL=http://localhost:8000" in lines
+    assert "DOR_API_URL=http://old" not in lines
+    assert f"DOR_FACTORY_WORKER_CREDENTIAL={body['credential']}" in lines
+    assert env.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(FirstRunError, match="already holds a worker credential"):
+        register_worker(FakeApi(), api_url="http://x", env_file=env)

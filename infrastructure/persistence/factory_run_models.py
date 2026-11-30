@@ -1,0 +1,74 @@
+"""Durable rows for a factory run: milestone state, its event log, agent logs.
+
+The worker that runs a milestone writes here through the API, so the board
+sees in the GUI what the factory does while it does it (completion plan,
+step 8 screen). All three tables are scoped to one organization.
+"""
+
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, Index, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .models import Base
+
+
+class FactoryMilestoneModel(Base):
+    """One milestone's state document, replaced with optimistic concurrency."""
+
+    __tablename__ = "factory_milestones"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    milestone_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class FactoryEventModel(Base):
+    """An append-only line in the run log: what happened, when, where."""
+
+    __tablename__ = "factory_events"
+    event_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    level: Mapped[str] = mapped_column(String(16), nullable=False)
+    sprint: Mapped[int | None] = mapped_column(Integer)
+    package_id: Mapped[str | None] = mapped_column(String(128))
+    role: Mapped[str | None] = mapped_column(String(64))
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    __table_args__ = (
+        Index(
+            "ix_factory_events_milestone",
+            "organization_id",
+            "milestone_id",
+            "event_id",
+        ),
+    )
+
+
+class FactoryAgentLogModel(Base):
+    """A content-addressed agent log entry (prompt, stream, diff, test output)."""
+
+    __tablename__ = "factory_agent_logs"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

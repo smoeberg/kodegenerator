@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from domain.requirements_provenance import requirements_fingerprint
+from execution.factory_events import FileSink
 from execution.milestone import (
     FileMilestoneStore,
     MilestoneError,
@@ -200,6 +201,7 @@ def factory(tmp_path):
             ),
             max_parallel=2,
             governance=board,
+            events=FileSink(tmp_path / "run-logs", "org-1"),
             **({"suite_runner": suite_runner} if suite_runner else {}),
         )
         runner.governance_providers = providers
@@ -367,6 +369,45 @@ def test_a_milestone_from_main_to_known_good(factory, plan, tmp_path) -> None:
     )
     assert (evidence["approved_head_sha"], evidence["main_sha"]) == (head, merged)
     assert restore_known_good(runner._workspaces, "M1", branch="rollback/m1") == merged
+
+    # The run log tells the whole story, step by step, in order.
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "run-logs" / "org-1" / "M1.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    kinds = [e["kind"] for e in events]
+    for kind in (
+        "milestone_started",
+        "sprint_started",
+        "package_started",
+        "coder_started",
+        "coder_finished",
+        "control_stage",
+        "decision",
+        "integration_started",
+        "suite_started",
+        "suite_finished",
+        "package_result",
+        "sprint_finished",
+        "sprint_reviewed",
+        "milestone_finish_started",
+        "milestone_suite",
+        "milestone_stage",
+        "milestone_reviewed",
+        "milestone_approved",
+        "milestone_merged",
+    ):
+        assert kind in kinds, kind
+    assert kinds[0] == "milestone_started" and kinds[-1] == "milestone_merged"
+    assert all(e["milestone_id"] == "M1" for e in events)
+    stages = {e["data"]["stage"] for e in events if e["kind"] == "control_stage"}
+    assert stages == {"fact_check", "level1", "security", "level2"}
+    coder_done = next(e for e in events if e["kind"] == "coder_finished")
+    assert coder_done["package"] and coder_done["sprint"] == 1
+    assert coder_done["data"]["log_reference"].startswith("sha256:")
+    assert "suite_finished" in (tmp_path / "run-logs" / "org-1" / "M1.log").read_text()
 
 
 # --------------------------------------------------------------------- #
