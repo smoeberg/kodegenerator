@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from dashboard.factory_setup_view import ClientApi, apply, readiness, role_rows
+from datetime import datetime, timezone
+
+from dashboard.factory_setup_view import (
+    ClientApi,
+    apply,
+    readiness,
+    role_rows,
+    worker_line,
+)
 from tests.execution.test_first_run import FakeApi
 
 SETUP = {
@@ -59,8 +67,10 @@ def test_the_checklist_says_what_is_missing() -> None:
             "roles": {"code_auditor": "fr-code-auditor"},
             "agents": {"coder": {}},
         },
+        "worker": {"status": "ready", "heartbeat_at": "2026-12-01T10:00:00+00:00"},
     }
-    assert all(line["klar"] for line in readiness(done))
+    now = datetime(2026, 12, 1, 10, 1, tzinfo=timezone.utc)
+    assert all(line["klar"] for line in readiness(done, now=now))
     rows = {r["rolle"]: r for r in role_rows(done)}
     assert (
         rows["Kodeauditør"]["producent"] == "Mistral"
@@ -118,3 +128,29 @@ def test_applying_creates_the_catalog_stores_typed_keys_and_records_it() -> None
 def test_the_gui_client_reports_api_errors_as_statuses() -> None:
     client = GuiClient()
     assert ClientApi(client, "org-1").call("GET", "/nowhere")[0] == 404
+
+
+def test_the_worker_line_tells_why_it_cannot_work() -> None:
+    now = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    assert "ikke meldt sig" in worker_line(None, now=now)["hvad"]
+    stale = {"status": "ready", "heartbeat_at": "2026-12-01T09:50:00+00:00"}
+    assert (
+        worker_line(stale, now=now)["hvad"] == "Arbejderen har ikke meldt sig i 10 min."
+    )
+    broken = {
+        "status": "sandbox_failed",
+        "heartbeat_at": "2026-12-01T10:00:00+00:00",
+        "sandbox": {"detail": "bwrap: No permissions to create new namespace"},
+    }
+    line = worker_line(broken, now=now)
+    assert not line["klar"] and "namespace" in line["hvad"]
+    working = {
+        "status": "working",
+        "command": "run_sprint",
+        "heartbeat_at": "2026-12-01T10:00:00+00:00",
+    }
+    assert worker_line(working, now=now) == {
+        "punkt": "Fabrikkens arbejder",
+        "klar": True,
+        "hvad": "arbejder på run_sprint",
+    }

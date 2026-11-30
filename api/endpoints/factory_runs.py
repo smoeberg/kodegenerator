@@ -87,7 +87,9 @@ class EventBatch(BaseModel):
 
 class CommandRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: str = Field(pattern="^(run_sprint|review_sprint|finish|approve)$")
+    kind: str = Field(pattern="^(start|run_sprint|review_sprint|finish|approve|merge)$")
+    workflow_id: str | None = Field(default=None, max_length=128)
+    review_mode: str | None = Field(default=None, pattern="^(daily|exceptions)$")
     sprint: int | None = Field(default=None, ge=1)
     decision: str | None = Field(
         default=None, pattern="^(approved|corrected|discarded)$"
@@ -509,43 +511,12 @@ def pipeline_for_worker(
     """The pipeline status and its gates, as ``/pipeline/{id}`` and
     ``/api/v1/pipeline-gates/{id}`` give them to a user, so the worker can
     verify the pipeline before every command without a user's token."""
-    from api.endpoints.pipeline import (
-        _create_pipeline_orchestrator,
-        _workflow_for_organization,
-    )
-    from api.schemas.pipeline import PipelineStatusResponse
+    from execution.factory_follow import PipelineNotFound, pipeline_snapshot
 
-    orchestrator = _create_pipeline_orchestrator(dor, organization_id)
     try:
-        workflow = _workflow_for_organization(
-            orchestrator, workflow_id, organization_id
-        )
-    except (AttributeError, LookupError) as exc:
-        # An id the pipeline registry does not hold falls through to a lookup
-        # without context; it is simply not a pipeline of this organization.
+        return pipeline_snapshot(dor, organization_id, workflow_id)
+    except PipelineNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Pipeline not found") from exc
-    try:
-        pipeline = PipelineStatusResponse(
-            **orchestrator.get_pipeline_status(workflow_id)
-        ).model_dump(mode="json")
-    except ValueError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pipeline not found") from exc
-    pending = {
-        t.gate_id
-        for t in workflow.transitions
-        if t.from_state == workflow.current_state and t.gate_id
-    }
-    gates = [
-        {
-            "id": gate.id,
-            "name": gate.name,
-            "description": gate.description,
-            "resolved": gate.decision_id is not None,
-            "pending": gate.id in pending and gate.decision_id is None,
-        }
-        for gate in workflow.gates
-    ]
-    return {"pipeline": pipeline, "gates": gates}
 
 
 # --------------------------------------------------------------------- #
@@ -578,11 +549,14 @@ def get_setup(
     from services.runtime_settings import RuntimeSettingsStore
 
     config = load_config()
-    row = RuntimeSettingsStore(dor.database).get(organization_id, SETTING_KEY)
+    settings = RuntimeSettingsStore(dor.database)
+    row = settings.get(organization_id, SETTING_KEY)
+    worker = settings.get(organization_id, "factory.worker")
     credentials = BotProviderCredentialStore(dor.database)
     return {
         "encryption_ready": _encryption_ready(),
         "applied": (row or {}).get("value"),
+        "worker": (worker or {}).get("value"),
         "connections": [
             {
                 "connection_id": c["connection_id"],

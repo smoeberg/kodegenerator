@@ -59,7 +59,7 @@ Niveauerne er `info`, `warning` (noget gik ikke som planlagt, men kørslen hånd
 | POST | `/events` | Arbejderen, op til 500 ad gangen |
 | GET | `/milestones/{id}/events?after_id=&level=&package=` | Læser |
 | PUT, GET | `/agent-logs/{sha256}` | Arbejderen skriver, læsere læser |
-| POST | `/milestones/{id}/commands` | Admin: kør sprint, gennemse sprint, afslut, godkend; én åben ad gangen pr. milestone |
+| POST | `/milestones/{id}/commands` | Admin: start milestonen, kør sprint, gennemse sprint, afslut, godkend, flet til main; én åben ad gangen pr. milestone |
 | GET | `/milestones/{id}/commands` | Læser |
 | POST | `/commands/claim`, `/commands/{id}/finish`, `/commands/abandon` | Arbejderen |
 | GET | `/pipelines/{workflow_id}` | Arbejderen læser den godkendte pipeline med sin egen identitet |

@@ -296,6 +296,7 @@ def test_the_backend_is_dor_when_registered_and_files_otherwise(
         "DOR_API_URL",
         "DOR_FACTORY_WORKER_ID",
         "DOR_FACTORY_WORKER_CREDENTIAL",
+        "DOR_RUNTIME_ROLE",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DOR_MILESTONE_DIR", str(tmp_path / "m"))
@@ -449,6 +450,7 @@ def stored_keys(setup, tmp_path, monkeypatch):
     runtime = client.app.dependency_overrides[get_dor]()
     monkeypatch.setenv("DOR_ENCRYPTION_KEY", "test-root-" + "k" * 40)
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'dor.db'}")
+    monkeypatch.setenv("DOR_RUNTIME_ROLE", "api")
     store = BotProviderCredentialStore(runtime.database)
     store.put("org-a", "anthropic-api", api_key="sk-ant-real", updated_by="alice")
     store.put("org-a", "openai-api", api_key="sk-openai-real", updated_by="alice")

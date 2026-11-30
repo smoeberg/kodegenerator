@@ -327,10 +327,13 @@ class FactoryRunStore:
         payload = self._checked_command(kind, payload)
         with self._sessions() as session, session.begin():
             apply_tenant_context(session, organization_id)
-            if (
+            exists = (
                 session.get(FactoryMilestoneModel, (organization_id, milestone_id))
-                is None
-            ):
+                is not None
+            )
+            if kind == "start" and exists:
+                raise FactoryRunConflict(f"milestone {milestone_id} is already started")
+            if kind != "start" and not exists:
                 raise FactoryRunNotFound(f"no milestone {milestone_id}")
             open_row = session.scalars(
                 select(FactoryCommandModel).where(
@@ -363,6 +366,14 @@ class FactoryRunStore:
         if kind not in COMMAND_KINDS:
             raise FactoryRunError(f"command must be one of {COMMAND_KINDS}")
         clean: dict[str, Any] = {}
+        if kind == "start":
+            workflow_id = str(payload.get("workflow_id") or "").strip()
+            if not workflow_id or len(workflow_id) > 128:
+                raise FactoryRunError("a start names the pipeline (workflow_id)")
+            review_mode = payload.get("review_mode") or "daily"
+            if review_mode not in REVIEW_MODES:
+                raise FactoryRunError(f"review mode must be one of {REVIEW_MODES}")
+            clean.update(workflow_id=workflow_id, review_mode=review_mode)
         if kind in {"run_sprint", "review_sprint"}:
             sprint = payload.get("sprint")
             if type(sprint) is not int or sprint < 1:

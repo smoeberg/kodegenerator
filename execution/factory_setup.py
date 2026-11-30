@@ -37,13 +37,22 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def _store():
-    """The runtime settings of this DOR installation, or None without a database.
+def in_dor_stack() -> bool:
+    """This process is a DOR service (api or worker) with DOR's database.
 
-    A process outside the DOR stack (a developer's shell, a test) has no
-    DATABASE_URL; it must not fall back to a local SQLite file by accident.
+    A process outside the stack (a developer's shell, a host worker, a test)
+    must not read settings from whatever database URL happens to be set, nor
+    fall back to a local SQLite file.
     """
-    if not os.getenv("DATABASE_URL", "").strip():
+    return os.getenv("DOR_RUNTIME_ROLE", "").strip().lower() in {
+        "api",
+        "worker",
+    } and bool(os.getenv("DATABASE_URL", "").strip())
+
+
+def _store():
+    """The runtime settings of this DOR installation, or None outside the stack."""
+    if not in_dor_stack():
         return None
     from api.dependencies import get_dor
     from services.runtime_settings import RuntimeSettingsStore

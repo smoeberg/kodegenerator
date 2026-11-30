@@ -56,7 +56,7 @@ class ClientApi:
         raise ValueError(f"unsupported method {method}")
 
 
-def readiness(setup: Mapping[str, Any]) -> list[dict[str, Any]]:
+def readiness(setup: Mapping[str, Any], *, now: Any = None) -> list[dict[str, Any]]:
     """The checklist the admin sees: each line done or not, and what to do."""
     connections = list(setup.get("connections") or [])
     missing = [c for c in connections if not c.get("credential_configured")]
@@ -82,7 +82,45 @@ def readiness(setup: Mapping[str, Any]) -> list[dict[str, Any]]:
             "klar": bool(applied),
             "hvad": "" if applied else "Tryk «Anvend opsætningen».",
         },
+        worker_line(setup.get("worker"), now=now),
     ]
+
+
+def worker_line(worker: Mapping[str, Any] | None, *, now: Any = None) -> dict[str, Any]:
+    """Is the factory worker there, and can it work? (Its heartbeat is at most 2 min old.)"""
+    from datetime import datetime, timezone
+
+    now = now or datetime.now(timezone.utc)
+    line = {"punkt": "Fabrikkens arbejder", "klar": False, "hvad": ""}
+    if not worker:
+        line["hvad"] = (
+            "Arbejderen har ikke meldt sig. Den starter, når opsætningen er anvendt "
+            "og compose-tjenesten factory-worker kører."
+        )
+        return line
+    try:
+        age = (
+            now - datetime.fromisoformat(str(worker.get("heartbeat_at")))
+        ).total_seconds()
+    except ValueError:
+        age = float("inf")
+    if age > 120:
+        line["hvad"] = f"Arbejderen har ikke meldt sig i {int(age // 60)} min."
+    elif worker.get("status") == "sandbox_failed":
+        line["hvad"] = (
+            "Sandkassen virker ikke i arbejderen, så den tager ingen opgaver: "
+            + str((worker.get("sandbox") or {}).get("detail") or "")
+        )
+    elif worker.get("status") == "not_ready":
+        line["hvad"] = f"Arbejderen kan ikke starte: {worker.get('detail')}"
+    else:
+        line["klar"] = True
+        line["hvad"] = (
+            "arbejder på " + str(worker.get("command"))
+            if worker.get("status") == "working"
+            else "klar"
+        )
+    return line
 
 
 def role_rows(setup: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -200,4 +238,8 @@ def is_set_up(client: Any, organization_id: str) -> bool | None:
         setup = client.get(f"{_base(organization_id)}/setup")
     except DORAPIError:
         return None
-    return all(line["klar"] for line in readiness(setup))
+    return all(
+        line["klar"]
+        for line in readiness(setup)
+        if line["punkt"] != "Fabrikkens arbejder"
+    )

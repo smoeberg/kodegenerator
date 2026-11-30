@@ -10,6 +10,7 @@ from services.factory_api_client import FactoryApiError
 
 SOURCE = {
     "work_plan": {"milestone_id": "M1"},
+    "binding": {"kravspec fingerprint (plan)": "f" * 64},
     "contracts": {"modules": []},
     "requirements": {"requirements": []},
     "architecture": {"style": "modular"},
@@ -27,10 +28,53 @@ class Recorder(NullSink):
         return BoundSink(self, context)
 
 
+class FakeStore:
+    def __init__(self):
+        self.states = {"M1": {"milestone_id": "M1", "workflow_id": "wf-1"}}
+        self.puts = []
+
+    def get(self, milestone_id):
+        return dict(self.states[milestone_id])
+
+    def put(self, state):
+        self.puts.append(state)
+        self.states[state["milestone_id"]] = state
+        return state
+
+
+class FakeWorkspaces:
+    def __init__(self, main="a" * 40):
+        self.refs = {"refs/heads/main": main}
+
+    def resolve(self, ref):
+        return self.refs[ref]
+
+    def is_ancestor(self, older, newer):
+        return True
+
+    def update_ref(self, ref, new, old):
+        assert self.refs[ref] == old
+        self.refs[ref] = new
+
+
 class FakeRunner:
     def __init__(self, fail: str | None = None):
         self.calls = []
         self.fail = fail
+        self._store = FakeStore()
+        self._workspaces = FakeWorkspaces()
+
+    def start(self, plan, *, requirements_fingerprint, actor, review_mode):
+        self.calls.append(("start", plan["milestone_id"], actor, review_mode))
+        self._store.states["M1"] = {
+            "milestone_id": "M1",
+            "sprint_plan": [{"sprint": 1}, {"sprint": 2}],
+        }
+        return self._store.states["M1"]
+
+    def mark_merged(self, milestone, *, main_sha, actor, backup_dir):
+        self.calls.append(("mark_merged", milestone, main_sha, actor))
+        return {"status": "merged"}
 
     def _maybe_fail(self, name):
         if self.fail == name:
@@ -200,3 +244,36 @@ def test_the_worker_reads_the_pipeline_like_first_run_does() -> None:
     assert reader.call("GET", "/pipeline/missing")[0] == 404
     with pytest.raises(FollowError):
         reader.call("POST", "/pipeline/wf-1/advance")
+
+
+def test_the_board_starts_and_merges_the_milestone_from_the_gui() -> None:
+    api = FakeApi(
+        [
+            command("c1", "start", workflow_id="wf-1", review_mode="daily"),
+            command("c2", "merge", by="soren"),
+        ]
+    )
+    runner = FakeRunner()
+    head = "b" * 40
+    verified = []
+
+    def verify(reader, workflow_id):
+        verified.append(workflow_id)
+        return SOURCE
+
+    handled, _ = run(api, runner, verify=verify)
+    assert handled == 2 and verified == ["wf-1", "wf-1"]
+    assert runner.calls[0] == ("start", "M1", "alice", "daily")
+    # The pipeline is remembered with the milestone, for every later command.
+    assert runner._store.puts[0]["workflow_id"] == "wf-1"
+    assert "2 sprints planlagt" in api.finished["c1"]["outcome"]
+    # Merge needs an approved milestone: refused before anything moves.
+    assert api.finished["c2"]["status"] == "failed"
+    assert "only an approved milestone" in api.finished["c2"]["outcome"]
+
+    runner._store.states["M1"].update(status="approved", approved_head_sha=head)
+    api = FakeApi([command("c3", "merge", by="soren")])
+    run(api, runner)
+    assert runner._workspaces.refs["refs/heads/main"] == head  # fast-forward
+    assert runner.calls[-1] == ("mark_merged", "M1", head, "soren")
+    assert api.finished["c3"]["status"] == "done"

@@ -366,6 +366,8 @@ def available_actions(
     actions: list[dict[str, Any]] = []
     if status == "awaiting_approval":
         actions.append({"kind": "approve", "label": "Godkend milestonen"})
+    elif status == "approved":
+        actions.append({"kind": "merge", "label": "Flet til main"})
     elif status == "running":
         if last and last.get("status") in REVIEWABLE:
             actions.append(
@@ -392,6 +394,8 @@ def available_actions(
 
 def command_rows(commands: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     labels = {
+        "start": "Start milestonen",
+        "merge": "Flet til main",
         "run_sprint": "Kør sprint",
         "review_sprint": "Gennemse sprint",
         "finish": "Afslut milestonen",
@@ -428,11 +432,8 @@ def render_factory_run(client: Any, organization_id: str) -> None:
     except DORAPIError as exc:
         st.error(f"Milestones kunne ikke hentes: {exc}")
         return
+    _render_start(st, client, organization_id, milestones)
     if not milestones:
-        st.info(
-            "Ingen milestone er registreret i DOR endnu. Den vises her, når en "
-            "registreret arbejder har kørt `first_run start` (se docs/plan/FOERSTE_GENNEMLOEB.md)."
-        )
         return
     labels = [
         f"{m['milestone_id']} · {m['status']} · {m['updated_at'][:16]}"
@@ -661,3 +662,90 @@ def _render_decisions(st, client, organization_id, state, commands) -> None:
                     st.error("Kun en administrator i organisationen kan beslutte her.")
                 else:
                     st.error(f"Beslutningen blev ikke registreret: {exc}")
+
+
+def startable(
+    pipelines: Sequence[Any],
+    statuses: Mapping[str, Mapping[str, Any]],
+    started: set[str],
+) -> list[dict[str, Any]]:
+    """Pipelines at the contracts gate whose milestone has not been started."""
+    rows = []
+    for pipeline in pipelines:
+        if pipeline.state != "contracts_approved":
+            continue
+        plan = ((statuses.get(pipeline.workflow_id) or {}).get("context") or {}).get(
+            "work_plan"
+        ) or {}
+        milestone_id = plan.get("milestone_id")
+        if milestone_id and milestone_id not in started:
+            rows.append(
+                {
+                    "workflow_id": pipeline.workflow_id,
+                    "project": pipeline.project_name,
+                    "milestone_id": milestone_id,
+                    "sprints": len(
+                        plan.get("sprints") or plan.get("sprint_plan") or []
+                    ),
+                }
+            )
+    return rows
+
+
+def _render_start(st, client, organization_id, milestones) -> None:
+    from dashboard.api_client import DORAPIError
+    from dashboard.factory_console import FactoryConsoleError, list_pipelines
+
+    try:
+        pipelines = list_pipelines(client, organization_id)
+        statuses = {
+            p.workflow_id: client.get(f"/pipeline/{p.workflow_id}")
+            for p in pipelines
+            if p.state == "contracts_approved"
+        }
+    except (DORAPIError, FactoryConsoleError):
+        pipelines, statuses = [], {}
+    ready = startable(pipelines, statuses, {m["milestone_id"] for m in milestones})
+    if not ready and not milestones:
+        st.info(
+            "Ingen milestone endnu. Når en pipeline har godkendte kontrakter, kan "
+            "milestonen startes her."
+        )
+        return
+    for row in ready:
+        with st.container(border=True):
+            st.markdown(
+                f"**{row['project'] or row['workflow_id']}** har godkendte kontrakter: "
+                f"milestone {row['milestone_id']} kan startes."
+            )
+            mode = st.radio(
+                "Gennemsyn",
+                ["daily", "exceptions"],
+                format_func={
+                    "daily": "Hver sprint gennemses",
+                    "exceptions": "Kun sprints med undtagelser gennemses",
+                }.__getitem__,
+                horizontal=True,
+                key=f"mode-{row['workflow_id']}",
+            )
+            if st.button(
+                f"Start milestone {row['milestone_id']}",
+                key=f"start-{row['workflow_id']}",
+                type="primary",
+            ):
+                try:
+                    request_command(
+                        client,
+                        organization_id,
+                        row["milestone_id"],
+                        "start",
+                        workflow_id=row["workflow_id"],
+                        review_mode=mode,
+                    )
+                    st.success("Bestilt; arbejderen starter milestonen.")
+                except DORAPIError as exc:
+                    st.error(
+                        "Kun en administrator kan starte en milestone."
+                        if exc.status_code == 403
+                        else f"Milestonen blev ikke startet: {exc}"
+                    )
