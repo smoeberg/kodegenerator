@@ -1,6 +1,6 @@
 # Første gennemløb (trin 8a) — drejebog
 
-Besluttet af styregruppen 27. november 2026: arbejderne kører på en ny UpCloud-maskine, Mistral er tredje producent, og backuppen ligger i UpCloud Object Storage. Rollefordelingen står i `config/first_run/factory.yaml`.
+Besluttet af styregruppen 27. november 2026: Mistral er tredje producent, og backuppen ligger uden for GitHub. Besluttet 30. november 2026: DOR bruges som webapp; alt efter installationen sker i GUI'en, og fabrikkens arbejder kører som en container i DOR-stakken. Rollefordelingen står i `config/first_run/factory.yaml`.
 
 | Producent | Roller |
 |---|---|
@@ -8,9 +8,48 @@ Besluttet af styregruppen 27. november 2026: arbejderne kører på en ny UpCloud
 | OpenAI | Kodere (Codex) |
 | Mistral | Arkitekturreviewer, kontekstkontrollant, systemarkitekt, kodeauditør, sikkerhedsansvarlig, produktejer, release-ansvarlig |
 
-`python -m execution.first_run check` kontrollerer fordelingen mod rollekataloget. Den giver tre advarsler: systemarkitekt, produktejer og release-ansvarlig er alle Mistral, selv om kataloget lader dem kontrollere hinanden. De kontroller køres ikke i første gennemløb; i milestonen kører de efter hinanden og ser hinandens resultater, men ingen af dem kontrollerer en andens output. Kræver det at blive ægte, skal der en fjerde producent til.
+Fordelingen kontrolleres mod rollekataloget, når opsætningen anvendes (og med `python -m execution.first_run check`). Den giver tre advarsler: systemarkitekt, produktejer og release-ansvarlig er alle Mistral, selv om kataloget lader dem kontrollere hinanden. De kontroller køres ikke i første gennemløb; i milestonen kører de efter hinanden og ser hinandens resultater, men ingen af dem kontrollerer en andens output. Kræver det at blive ægte, skal der en fjerde producent til.
 
-## 1. Maskinen (styregruppen)
+## 1. Installation og opdatering (det eneste i terminalen)
+
+DOR installeres som beskrevet i [`docs/DEMO_INSTALLATION.md`](../DEMO_INSTALLATION.md). En opdatering er:
+
+```bash
+cd <klonen af kodegenerator> && git pull
+DOR_BUILD_REVISION=$(git rev-parse --short HEAD) docker compose -p dor -f compose.yml up -d --build
+```
+
+Stakken har tjenesten `factory-worker`: fabrikkens arbejder med Bubblewrap, Claude Code og Codex. Den beviser ved start, at dens sandkasse virker (intet netværk, værtens filer usynlige, kun arbejdsmappen skrivbar), og tager ingen opgaver uden. For at Bubblewrap kan lave sin sandkasse, kører netop den container uden Dockers seccomp- og AppArmor-profil; den har ingen capabilities, ikke root og ikke Docker-socket. Viser GUI'en "Sandkassen virker ikke i arbejderen", står årsagen der; på Ubuntu 24.04 og nyere er den typiske årsag, at værten begrænser user namespaces (`kernel.apparmor_restrict_unprivileged_userns`).
+
+## 2. Fabriksopsætning (GUI: Fabrik → Opsætning)
+
+Indtil opsætningen er lavet, viser Overblik et link, og Fabrik viser opsætningen først. Den findes også under Administration → Fabriksopsætning.
+
+1. Indtast API-nøglen til Anthropic, OpenAI og Mistral. De gemmes krypteret i DOR og vises aldrig igen; et tomt felt beholder den gemte nøgle.
+2. Tryk **Anvend opsætningen**. DOR opretter forbindelser, modeller og profiler i Bot Catalog, gemmer nøglerne, kontrollerer at hver rolle kan bruges (aktiv profil, gemt nøgle) og gemmer rollefordelingen. En rolle, der ikke kan bruges, stopper opsætningen med navn og årsag.
+3. Tjeklisten skal vise: kryptering ✅, nøgler ✅, rollefordeling ✅, fabrikkens arbejder ✅ klar.
+
+Rådene og kontrollerne kalder deres modeller med nøglerne i DOR; kodeagenterne får deres nøgle fra DOR pr. job og kun i hukommelsen.
+
+## 3. Kravspec til kontrakter (GUI: Fabrik → Start pipeline)
+
+Upload `docs/plan/kravspec/husregel-register.yaml` og start pipelinen. Arkitekturrådet, kontraktrådet og opgaveproducenten kører med rollefordelingen; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan) under **Godkendelsesindbakke**. Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
+
+## 4. Milestonen (GUI: Fabrik → Kørsel)
+
+1. **Start milestone M1** står ved pipelinen med godkendte kontrakter. Vælg gennemsyn (hver sprint, eller kun sprints med undtagelser).
+2. **Kør sprint 1**, følg kørslen (slå "Følg live" til), og **Gennemse sprint 1**: godkend, godkend med rettelse (afvigelser bliver nyt arbejde) eller kassér (rul tilbage til sprintstart).
+3. Gentag for de næste sprints. GUI'en tilbyder kun det næste skridt, der giver mening, og kun én beslutning ad gangen; kun administratorer i organisationen kan beslutte.
+4. **Afslut milestonen**: genbasering på main, hele testsuiten, niveau 2 på helheden, systemarkitekt, produktejer, tjekliste og release.
+5. **Godkend milestonen** og **Flet til main**: projektets `main` spoles frem til den godkendte milestone, `known-good/M1` sættes, og der tages backup (git bundle, tilstand, release-bevis).
+
+Hver beslutning udføres af arbejderen med den, der besluttede, som aktør; udfaldet står under **Beslutninger** og i kørselsloggen. Kørselsloggen viser hvert skridt (se [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md)), og agentlogs (prompt, forløb, diff) åbnes fra hændelsen. Fabrikken holder selv projektets repository (et pr. organisation og projekt i `factory-data`).
+
+## Tillæg: kommandolinjen og arbejder på værten
+
+Til udvikling og fejlsøgning kan de samme skridt køres fra kommandolinjen med en arbejder på værten. Det er ikke vejen i drift.
+
+### Maskinen
 
 1. Opret en UpCloud-server med Ubuntu 24.04 LTS (2 CPU, 4 GB RAM er nok til første gennemløb) og indsæt `deploy/worker/cloud-init.yaml` som user data; skift SSH-nøglen ud med din egen først.
 2. Opret en bucket i UpCloud Object Storage og et adgangsnøglepar, der kun må skrive til den bucket.
@@ -18,7 +57,7 @@ Besluttet af styregruppen 27. november 2026: arbejderne kører på en ny UpCloud
 
 **På en eksisterende server** i stedet for en ny: `sudo bash deploy/worker/setup_existing_host.sh` fra en opdateret klon gør det samme som cloud-init uden at røre kørende containere, firewall eller andre brugere. Den opretter `dor` uden sudo og uden for docker-gruppen (begge ville give en agent hele maskinen), installerer Bubblewrap, Claude Code og Codex, lægger repo og venv i `/srv/dor`, opretter en tom `/etc/dor/worker.env` og prøver sandkassen som `dor`. Den kan køres igen. På en delt server sættes `DOR_MAX_PARALLEL_PACKAGES=1`, fordi hver kontrol må bruge 2 GiB.
 
-## 2. DOR og Bot Catalog
+### DOR og Bot Catalog
 
 ```bash
 set -a; . /etc/dor/worker.env; set +a
@@ -30,7 +69,7 @@ eval "$(python -m execution.first_run env)"
 
 `setup` slår hver post op først: findes den, skal den passe felt for felt, ellers stopper setup og siger hvad der afviger; den overskriver aldrig en eksisterende post. Manglende poster oprettes, og nøgler gemmes krypteret og vises aldrig; en gemt nøgle beholdes, medmindre `--rotate-keys` gives. Setup kan køres igen efter en afbrydelse og ender i samme tilstand.
 
-### Registrér arbejderen og følg kørslen
+#### Registrér arbejderen og følg kørslen
 
 ```bash
 python -m execution.first_run register-worker --api http://localhost:8000 --organization <org>   # DOR_API_TOKEN sat, som admin
@@ -48,18 +87,28 @@ jq -c 'select(.level != "info")' /srv/dor/var/run-logs/<org>/M1.jsonl   # kun ad
 
 Hvert skridt har tid, sprint, pakke og rolle: milestone og sprint startet, pakke startet med koder og model, koderens forsøg (varighed, filer, agentlog-reference), hvert kontrolled (faktakontrol med testkørslen, niveau 1, sikkerhed, niveau 2) med fund, beslutningen (bestået, rework, ny bygning, eskaleret), integration og genbasering, hele testsuiten med de sidste linjer af output, milestonens afsluttende kontroller og fejl med årsag og traceback. Detaljer i [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md).
 
-## 3. Kravspec til kontrakter (pipelinen)
+### Kravspec til kontrakter
 
 Start pipelinen på husregel-registeret (`docs/plan/kravspec/husregel-register.yaml`). Arkitekturrådet, kontraktrådet og opgaveproducenten kører med profilerne; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan). Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
 
-## 4. Milestonen
+### Milestonen
 
 Målprojektet er sit eget git-repo med en `main`-branch, fx `/srv/dor/projects/husregel-register`. Hver kommando læser pipelinen direkte fra DOR (`--workflow`) og regner alle fingeraftryk efter: arbejdsplan, kontrakter, kravspec (mod plan og revision) og arkitektur. Passer de ikke, sker der intet.
+
+**Fra GUI'en (anbefalet).** Start milestonen og lad arbejderen følge styregruppens beslutninger:
 
 ```bash
 A=http://localhost:8000; O=<org>; W=<workflow-id>; R=/srv/dor/projects/husregel-register
 C="--api $A --organization $O --workflow $W"
-python -m execution.first_run start  $C --repo $R --actor <dig>
+python -m execution.first_run start $C --repo $R --actor <dig>
+python -m execution.first_run follow --organization $O --workflow $W --repo $R   # kør i tmux eller screen
+```
+
+Derefter beslutter styregruppen under **Fabrik → Kørsel**: "Kør sprint 1", "Gennemse sprint 1" (godkend, godkend med rettelse eller kassér), "Kør sprint 2", …, "Afslut milestonen" og "Godkend milestonen". GUI'en tilbyder kun det næste skridt, der giver mening, og kun én beslutning ad gangen pr. milestone; kun administratorer i organisationen kan beslutte. Arbejderen tager beslutningen, kontrollerer pipelinen fra DOR igen og udfører den med den, der besluttede, som aktør; udfaldet står under "Beslutninger" og i kørselsloggen (`command_started`, `command_finished`, `command_failed`). Stopper arbejderen midt i en kommando, meldes den som mislykket ved næste start, så milestonen ikke låses.
+
+**Fra kommandolinjen** (samme skridt, uden GUI):
+
+```bash
 python -m execution.first_run sprint $C --repo $R --actor <dig> --number 1
 python -m execution.milestone --repo $R --organization $O --milestone M1 review-sprint --sprint 1 --decision approved --reviewer <dig>
 python -m execution.first_run sprint $C --repo $R --actor <dig> --number 2
@@ -81,7 +130,7 @@ Fabrikkens filer er delt pr. organisation: milestone-tilstand i `$DOR_MILESTONE_
 
 ## Hvad "bestået" betyder
 
-Rapporten (`report`) siger for hvert led, om det kørte automatisk, blev udført af et menneske eller blev sprunget over, og tæller kontrakt- og kontrolfund, integrationsfejl, testkørsler, rework, genopbygninger og menneskelige indgreb. Et bestået første gennemløb betyder kun det, rapporten viser. Hypotesen, der skal afprøves, er: to uafhængige kodeagenter med de samme godkendte kontrakter producerer ændringer, der integreres og består den samlede kontrol.
+Rapporten (statistikken under Fabrik → Kørsel → Afslutning og `first_run report`) siger for hvert led, om det kørte automatisk, blev udført af et menneske eller blev sprunget over, og tæller kontrakt- og kontrolfund, integrationsfejl, testkørsler, rework, genopbygninger og menneskelige indgreb. Et bestået første gennemløb betyder kun det, rapporten viser. Hypotesen, der skal afprøves, er: to uafhængige kodeagenter med de samme godkendte kontrakter producerer ændringer, der integreres og består den samlede kontrol.
 
 ## 5. Hvad der måles
 

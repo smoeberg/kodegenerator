@@ -25,6 +25,9 @@ x-runtime-service: &runtime-service
   build:
     context: .
     dockerfile: docker/Dockerfile.runtime
+    target: runtime
+    args:
+      DOR_BUILD_REVISION: ${DOR_BUILD_REVISION:-unknown}
   image: dor-runtime:local
   restart: unless-stopped
   read_only: true
@@ -196,6 +199,55 @@ services:
           cpus: "1.0"
           memory: 1G
 
+  # The software factory's worker: takes the board's commands from the GUI,
+  # runs the coding agents and the controls. The checks run in Bubblewrap
+  # inside this container, which needs user namespaces: Docker's default
+  # seccomp and AppArmor profiles forbid them, so they are lifted here only.
+  # The container stays without capabilities, without root and without the
+  # Docker socket; it proves its sandbox at start and takes no work without it.
+  factory-worker:
+    <<: *runtime-service
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.runtime
+      target: factory-worker
+      args:
+        DOR_BUILD_REVISION: ${DOR_BUILD_REVISION:-unknown}
+    image: dor-factory-worker:local
+    command: ["python", "-m", "execution.factory_worker"]
+    environment:
+      <<: *runtime-environment
+      DOR_RUNTIME_ROLE: worker
+      HOME: /srv/dor/home
+      DOR_FACTORY_PROJECTS: /srv/dor/projects
+      DOR_RUN_LOG_DIR: /srv/dor/var/run-logs
+      DOR_BACKUP_DIR: /srv/dor/var/backup
+      DOR_CHECK_SANDBOX: required
+      DOR_MAX_PARALLEL_PACKAGES: ${DOR_FACTORY_PARALLEL_PACKAGES:-1}
+    secrets:
+      - postgres_password
+      - minio_root_user
+      - minio_root_password
+      - dor_jwt_signing_keys
+      - dor_authority_signing_key
+      - dor_encryption_key
+      - dor_worker_credential
+    volumes:
+      - factory-data:/srv/dor
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+      - apparmor=unconfined
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: ${DOR_FACTORY_MEMORY:-3G}
+
   dashboard:
     <<: *runtime-service
     command:
@@ -280,3 +332,4 @@ secrets:
 volumes:
   postgres-data:
   object-data:
+  factory-data:

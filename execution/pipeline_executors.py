@@ -486,8 +486,13 @@ def default_architecture_council(payload: Mapping[str, Any]) -> Any:
     set, no council runs. With only one set, configuration is incomplete and
     the step fails closed.
     """
-    architect = os.getenv("DOR_ARCHITECT_BOT_PROFILE", "").strip()
-    reviewer = os.getenv("DOR_ARCHITECTURE_REVIEWER_BOT_PROFILE", "").strip()
+    from execution.factory_setup import profile_for
+
+    org = str(payload.get("organization_id") or "")
+    architect = profile_for(org, "architect", "DOR_ARCHITECT_BOT_PROFILE")
+    reviewer = profile_for(
+        org, "architecture_reviewer", "DOR_ARCHITECTURE_REVIEWER_BOT_PROFILE"
+    )
     if not architect and not reviewer:
         return None
     if not architect or not reviewer:
@@ -702,8 +707,13 @@ def default_contract_council(payload: Mapping[str, Any]) -> Any:
     ``DOR_CONTEXT_CONTROLLER_BOT_PROFILE`` name two catalog profiles from
     different producers. Neither set: no council. Only one set: fail closed.
     """
-    author = os.getenv("DOR_CONTRACT_AUTHOR_BOT_PROFILE", "").strip()
-    controller = os.getenv("DOR_CONTEXT_CONTROLLER_BOT_PROFILE", "").strip()
+    from execution.factory_setup import profile_for
+
+    org = str(payload.get("organization_id") or "")
+    author = profile_for(org, "contract_author", "DOR_CONTRACT_AUTHOR_BOT_PROFILE")
+    controller = profile_for(
+        org, "context_controller", "DOR_CONTEXT_CONTROLLER_BOT_PROFILE"
+    )
     if not author and not controller:
         return None
     if not author or not controller:

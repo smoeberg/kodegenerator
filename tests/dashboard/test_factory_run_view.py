@@ -308,3 +308,89 @@ def test_the_page_renders_a_run(monkeypatch) -> None:
     assert [m.label for m in app.metric][:2] == ["Status", "Pakker flettet"]
     assert app.metric[1].value == "1/2"
     assert any("Seneste hændelse #8" in c.value for c in app.caption)
+
+
+def test_the_board_is_offered_the_next_decision_and_nothing_while_waiting() -> None:
+    from dashboard.factory_run_view import available_actions, command_rows, next_sprint
+
+    # Sprint 2 awaits review: the board reviews it.
+    offered = available_actions(STATE, [])
+    assert offered["actions"] == [
+        {"kind": "review_sprint", "sprint": 2, "label": "Gennemse sprint 2"}
+    ]
+    # After an approved sprint with work left: run the sprint that holds it.
+    reviewed = {
+        **STATE,
+        "sprints": [
+            *STATE["sprints"][:1],
+            {**STATE["sprints"][1], "status": "corrected"},
+        ],
+    }
+    assert next_sprint(reviewed) == 2
+    assert available_actions(reviewed, [])["actions"][0]["kind"] == "run_sprint"
+    # All merged and reviewed: finish; awaiting approval: approve.
+    done = {
+        **reviewed,
+        "packages": {
+            k: {**v, "status": "merged"} for k, v in STATE["packages"].items()
+        },
+    }
+    assert available_actions(done, [])["actions"] == [
+        {"kind": "finish", "label": "Afslut milestonen"}
+    ]
+    assert (
+        available_actions({**done, "status": "awaiting_approval"}, [])["actions"][0][
+            "kind"
+        ]
+        == "approve"
+    )
+    # While a command is open the board waits for the worker.
+    open_command = {
+        "kind": "run_sprint",
+        "status": "running",
+        "requested_by": "alice",
+        "payload": {"sprint": 2},
+    }
+    waiting = available_actions(reviewed, [open_command])
+    assert waiting == {"waiting": open_command, "actions": []}
+    assert command_rows([open_command])[0]["kommando"] == "Kør sprint"
+    # A merged milestone offers nothing.
+    assert available_actions({**done, "status": "merged"}, [])["actions"] == []
+
+
+def test_the_page_offers_the_sprint_review(monkeypatch) -> None:
+    from streamlit.testing.v1 import AppTest
+
+    payload = json.dumps({"state": STATE, "events": events()})
+
+    def page(payload: str) -> None:
+        import json
+
+        from dashboard.factory_run_view import render_factory_run
+
+        data = json.loads(payload)
+
+        class Client:
+            def get(self, path, params=None):
+                if path.endswith("/milestones"):
+                    return {
+                        "milestones": [
+                            {
+                                "milestone_id": "M1",
+                                "status": "running",
+                                "updated_at": "2026-12-01T10:00:00",
+                            }
+                        ]
+                    }
+                if path.endswith("/events"):
+                    return {"events": data["events"], "last_id": 8}
+                if path.endswith("/commands"):
+                    return {"commands": []}
+                return data["state"]
+
+        render_factory_run(Client(), "org-a")
+
+    app = AppTest.from_function(page, args=(payload,)).run(timeout=30)
+    assert not app.exception
+    assert app.radio[0].label == "Gennemse sprint 2"
+    assert any(b.label == "Registrér beslutningen" for b in app.button)

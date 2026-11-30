@@ -1205,9 +1205,17 @@ def default_package_control(
     set: no controls configured (a delivery is then not controlled and cannot
     pass). Only some set: fail closed. Independence from the coder is checked per delivery.
     """
-    auditor = os.getenv("DOR_CODE_AUDITOR_BOT_PROFILE", "").strip()
-    controller = os.getenv("DOR_CONTEXT_CONTROLLER_BOT_PROFILE", "").strip()
-    security = os.getenv("DOR_SECURITY_REVIEWER_BOT_PROFILE", "").strip()
+    from execution.factory_setup import profile_for
+
+    auditor = profile_for(
+        organization_id, "code_auditor", "DOR_CODE_AUDITOR_BOT_PROFILE"
+    )
+    controller = profile_for(
+        organization_id, "context_controller", "DOR_CONTEXT_CONTROLLER_BOT_PROFILE"
+    )
+    security = profile_for(
+        organization_id, "security_reviewer", "DOR_SECURITY_REVIEWER_BOT_PROFILE"
+    )
     if not auditor and not controller and not security:
         return None
     if not auditor or not controller or not security:

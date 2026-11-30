@@ -296,6 +296,7 @@ def test_the_backend_is_dor_when_registered_and_files_otherwise(
         "DOR_API_URL",
         "DOR_FACTORY_WORKER_ID",
         "DOR_FACTORY_WORKER_CREDENTIAL",
+        "DOR_RUNTIME_ROLE",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DOR_MILESTONE_DIR", str(tmp_path / "m"))
@@ -313,3 +314,217 @@ def test_the_backend_is_dor_when_registered_and_files_otherwise(
     monkeypatch.setenv("DOR_FACTORY_WORKER_CREDENTIAL", CREDENTIAL)
     dor = factory_backend("org-a", echo=False)
     assert dor.kind == "dor" and isinstance(dor.milestones, ApiMilestoneStore)
+
+
+# --------------------------------------------------------------------- #
+# Commands: the board decides in the GUI, the worker carries it out
+# --------------------------------------------------------------------- #
+def _command(client, kind="run_sprint", token="token-alice", **payload):
+    return client.post(
+        f"{base()}/milestones/M1/commands",
+        json={"kind": kind, **payload},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+def test_only_the_board_decides_and_one_thing_at_a_time(setup) -> None:
+    client, _ = setup
+    register(client)
+    ApiMilestoneStore(worker(client)).create(
+        {"milestone_id": "M1", "status": "running"}
+    )
+    assert _command(client, token="token-carol", sprint=1).status_code == 403
+    assert _command(client, token="token-bob", sprint=1).status_code == 403
+    assert _command(client, sprint=0).status_code == 422
+    assert _command(client, "review_sprint", sprint=1).status_code == 422  # no decision
+    assert _command(client, "deploy").status_code == 422
+    first = _command(client, sprint=1)
+    assert first.status_code == 201 and first.json()["requested_by"] == "alice"
+    again = _command(client, sprint=1)
+    assert again.status_code == 409 and "still pending" in again.json()["detail"]
+    # Members see the queue.
+    listed = client.get(
+        f"{base()}/milestones/M1/commands",
+        headers={"Authorization": "Bearer token-carol"},
+    ).json()["commands"]
+    assert [c["kind"] for c in listed] == ["run_sprint"]
+    # A command for a milestone that does not exist is refused.
+    assert (
+        client.post(
+            f"{base()}/milestones/M9/commands",
+            json={"kind": "finish"},
+            headers={"Authorization": "Bearer token-alice"},
+        ).status_code
+        == 404
+    )
+
+
+def test_the_worker_claims_finishes_and_abandons(setup) -> None:
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    ApiMilestoneStore(api).create({"milestone_id": "M1", "status": "running"})
+    command_id = _command(client, sprint=1).json()["command_id"]
+    member = {"Authorization": "Bearer token-alice"}
+    assert (
+        client.post(f"{base()}/commands/claim", json={}, headers=member).status_code
+        == 403
+    )
+    claimed = api.call("POST", "/commands/claim", json_body={})["command"]
+    assert (claimed["command_id"], claimed["status"]) == (command_id, "running")
+    assert api.call("POST", "/commands/claim", json_body={})["command"] is None
+    # Another worker cannot finish it.
+    register(client, service="factory-other")
+    other = worker(client, service="factory-other")
+    with pytest.raises(FactoryApiError, match="409"):
+        other.call(
+            "POST",
+            f"/commands/{command_id}/finish",
+            json_body={"status": "done", "outcome": "x"},
+        )
+    done = api.call(
+        "POST",
+        f"/commands/{command_id}/finish",
+        json_body={"status": "done", "outcome": "sprint 1: awaiting_review"},
+    )
+    assert done["status"] == "done"
+    # A command cut off by a restart ends as failed and frees the milestone.
+    second = _command(client, "finish").json()["command_id"]
+    api.call("POST", "/commands/claim", json_body={})
+    assert api.call("POST", "/commands/abandon")["abandoned"] == [second]
+    assert _command(client, "approve").status_code == 201
+
+
+def test_the_worker_reads_the_pipeline_through_its_own_identity(setup) -> None:
+    client, _ = setup
+    register(client)
+    with pytest.raises(FactoryApiError, match="404"):
+        worker(client).call("GET", "/pipelines/wf-unknown")
+
+
+def test_the_worker_sees_the_pipeline_as_a_member_does(
+    setup, tmp_path, monkeypatch
+) -> None:
+    from pathlib import Path
+
+    from runtime.pipeline_registry import get_pipeline_registry
+
+    kravspec = Path("docs/plan/kravspec/husregel-register.yaml").resolve()
+    monkeypatch.chdir(tmp_path)  # the orchestrator keeps a state file in the cwd
+    client, _ = setup
+    register(client)
+    runtime = client.app.dependency_overrides[get_dor]()
+    orchestrator = get_pipeline_registry(runtime, organization_id="org-a").orchestrator
+    workflow_id = orchestrator.start_pipeline(
+        requirements_yaml=kravspec.read_text(),
+        organization_id="org-a",
+        created_by="alice",
+    )
+    seen = worker(client).call("GET", f"/pipelines/{workflow_id}")
+    assert seen["pipeline"]["workflow_id"] == workflow_id
+    assert (
+        seen["pipeline"]["current_state"]
+        == orchestrator.get_pipeline_status(workflow_id)["current_state"]
+    )
+    assert {"id", "name", "resolved", "pending"} <= set(seen["gates"][0])
+    # The worker's identity exists only in org-a.
+    with pytest.raises(FactoryApiError, match="sign-in failed"):
+        FactoryApi(
+            "http://testserver",
+            "org-b",
+            service_id="factory-athos",
+            credential=CREDENTIAL,
+            session=client,
+        ).call("GET", f"/pipelines/{workflow_id}")
+
+
+# --------------------------------------------------------------------- #
+# Factory setup in the web app
+# --------------------------------------------------------------------- #
+@pytest.fixture
+def stored_keys(setup, tmp_path, monkeypatch):
+    """The DOR database of the fixture, with an encryption root and two keys."""
+    from services.bot_provider_credentials import BotProviderCredentialStore
+
+    client, _ = setup
+    runtime = client.app.dependency_overrides[get_dor]()
+    monkeypatch.setenv("DOR_ENCRYPTION_KEY", "test-root-" + "k" * 40)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'dor.db'}")
+    monkeypatch.setenv("DOR_RUNTIME_ROLE", "api")
+    store = BotProviderCredentialStore(runtime.database)
+    store.put("org-a", "anthropic-api", api_key="sk-ant-real", updated_by="alice")
+    store.put("org-a", "openai-api", api_key="sk-openai-real", updated_by="alice")
+    return client
+
+
+def test_the_setup_page_shows_what_is_stored_never_a_key(stored_keys) -> None:
+    client = stored_keys
+    shown = client.get(
+        f"{base()}/setup", headers={"Authorization": "Bearer token-carol"}
+    )
+    body = shown.json()
+    assert body["encryption_ready"] is True and body["applied"] is None
+    configured = {
+        c["connection_id"]: c["credential_configured"] for c in body["connections"]
+    }
+    assert configured == {
+        "anthropic-api": True,
+        "openai-api": True,
+        "mistral-api": False,
+    }
+    assert "sk-ant-real" not in shown.text and "key_env" not in shown.text
+    roles = {r["role"]: r["brand"] for r in body["roles"]}
+    assert roles["code_auditor"] == "mistral" and roles["architect"] == "anthropic"
+
+
+def test_a_setup_that_cannot_run_is_refused(stored_keys, monkeypatch) -> None:
+    import api.dependencies as deps
+    from services.bot_llm_runtime import BotModelResolutionError
+
+    def unresolvable(organization_id, profile_id):
+        if "mistral" in profile_id or profile_id in {
+            "fr-architecture-reviewer",
+            "fr-code-auditor",
+        }:
+            raise BotModelResolutionError("connection mistral-api has no credential")
+        return object()
+
+    monkeypatch.setattr(deps, "resolve_bot_model_for", unresolvable)
+    refused = stored_keys.put(
+        f"{base()}/setup", json={}, headers={"Authorization": "Bearer token-alice"}
+    )
+    assert refused.status_code == 409
+    assert (
+        "code_auditor: connection mistral-api has no credential"
+        in refused.json()["detail"]
+    )
+    member = stored_keys.put(
+        f"{base()}/setup", json={}, headers={"Authorization": "Bearer token-carol"}
+    )
+    assert member.status_code == 403
+
+
+def test_an_applied_setup_is_what_the_factory_reads(stored_keys, monkeypatch) -> None:
+    import api.dependencies as deps
+    from execution.factory_setup import agent_key, profile_for
+
+    monkeypatch.setattr(deps, "resolve_bot_model_for", lambda org, profile: object())
+    applied = stored_keys.put(
+        f"{base()}/setup",
+        json={"catalog_log": ["created connection anthropic-api"]},
+        headers={"Authorization": "Bearer token-alice"},
+    )
+    assert applied.status_code == 200
+    assert applied.json()["applied_by"] == "alice"
+    # The roles come from DOR, not the environment.
+    monkeypatch.setenv("DOR_CODE_AUDITOR_BOT_PROFILE", "from-env")
+    assert profile_for("org-a", "code_auditor", "DOR_CODE_AUDITOR_BOT_PROFILE") == (
+        "fr-code-auditor"
+    )
+    # Another organization without a setup falls back to the environment.
+    assert profile_for("org-b", "code_auditor", "DOR_CODE_AUDITOR_BOT_PROFILE") == (
+        "from-env"
+    )
+    # The coding agents' keys are decrypted from DOR per job.
+    assert agent_key("org-a", "coder") == ("codex", "openai", "sk-openai-real")
+    assert agent_key("org-a", "test_designer")[2] == "sk-ant-real"

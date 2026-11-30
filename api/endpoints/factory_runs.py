@@ -85,6 +85,29 @@ class EventBatch(BaseModel):
     events: list[dict[str, Any]] = Field(min_length=1, max_length=MAX_EVENTS_PER_CALL)
 
 
+class CommandRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(pattern="^(start|run_sprint|review_sprint|finish|approve|merge)$")
+    workflow_id: str | None = Field(default=None, max_length=128)
+    review_mode: str | None = Field(default=None, pattern="^(daily|exceptions)$")
+    sprint: int | None = Field(default=None, ge=1)
+    decision: str | None = Field(
+        default=None, pattern="^(approved|corrected|discarded)$"
+    )
+    note: str = Field(default="", max_length=2000)
+
+
+class ClaimRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    milestone_id: str | None = Field(default=None, max_length=128)
+
+
+class FinishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str = Field(pattern="^(done|failed)$")
+    outcome: str = Field(max_length=4000)
+
+
 class AgentLogContent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=2)
@@ -170,6 +193,22 @@ def _writer(caller: Caller = Depends(_reader)) -> Caller:
             detail="Only the factory worker records the run",
         )
     return caller
+
+
+def _admin_user(
+    organization_id: str,
+    authorization: str | None = Header(default=None),
+    dor: DORRuntime = Depends(get_dor),
+) -> Caller:
+    """An admin of the organization: the board, who may decide."""
+    user = authenticate_access_token(_bearer(authorization))
+    with dor.database.session() as session:
+        membership = session.get(
+            OrganizationMembershipModel, (user.username, organization_id)
+        )
+    if membership is None or not membership.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "organization_admin_required")
+    return Caller(kind="user", name=user.username)
 
 
 def _errors(exc: FactoryRunError) -> HTTPException:
@@ -381,3 +420,211 @@ def get_agent_log(
         return json.loads(store.get_agent_log(organization_id, digest))
     except FactoryRunError as exc:
         raise _errors(exc) from exc
+
+
+# --------------------------------------------------------------------- #
+# Commands: the board decides in the GUI, the worker carries it out
+# --------------------------------------------------------------------- #
+@router.post("/milestones/{milestone_id}/commands", status_code=status.HTTP_201_CREATED)
+def request_command(
+    organization_id: str,
+    milestone_id: str,
+    request: CommandRequest,
+    board: Caller = Depends(_admin_user),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    try:
+        return store.request_command(
+            organization_id,
+            milestone_id,
+            request.kind,
+            request.model_dump(exclude={"kind"}, exclude_none=True),
+            board.name,
+        )
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+@router.get("/milestones/{milestone_id}/commands")
+def list_commands(
+    organization_id: str,
+    milestone_id: str,
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    return {"commands": store.list_commands(organization_id, milestone_id)}
+
+
+@router.post("/commands/claim")
+def claim_command(
+    organization_id: str,
+    request: ClaimRequest,
+    worker: Caller = Depends(_writer),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    return {
+        "command": store.claim_command(
+            organization_id, worker.name, milestone_id=request.milestone_id
+        )
+    }
+
+
+@router.post("/commands/abandon")
+def abandon_commands(
+    organization_id: str,
+    worker: Caller = Depends(_writer),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    return {"abandoned": store.abandon_commands(organization_id, worker.name)}
+
+
+@router.post("/commands/{command_id}/finish")
+def finish_command(
+    organization_id: str,
+    command_id: str,
+    request: FinishRequest,
+    worker: Caller = Depends(_writer),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    try:
+        return store.finish_command(
+            organization_id,
+            command_id,
+            worker.name,
+            status=request.status,
+            outcome=request.outcome,
+        )
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+# --------------------------------------------------------------------- #
+# The approved pipeline, for the worker
+# --------------------------------------------------------------------- #
+@router.get("/pipelines/{workflow_id}")
+def pipeline_for_worker(
+    organization_id: str,
+    workflow_id: str,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """The pipeline status and its gates, as ``/pipeline/{id}`` and
+    ``/api/v1/pipeline-gates/{id}`` give them to a user, so the worker can
+    verify the pipeline before every command without a user's token."""
+    from execution.factory_follow import PipelineNotFound, pipeline_snapshot
+
+    try:
+        return pipeline_snapshot(dor, organization_id, workflow_id)
+    except PipelineNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pipeline not found") from exc
+
+
+# --------------------------------------------------------------------- #
+# Factory setup (Administration → Fabriksopsætning)
+# --------------------------------------------------------------------- #
+class ApplySetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    catalog_log: list[str] = Field(default_factory=list, max_length=200)
+
+
+def _encryption_ready() -> bool:
+    from services.runtime_settings import SettingsEncryptionUnavailable, _fernet
+
+    try:
+        _fernet()
+    except SettingsEncryptionUnavailable:
+        return False
+    return True
+
+
+@router.get("/setup")
+def get_setup(
+    organization_id: str,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """The factory's setup: what is applied, which keys are stored, what is planned."""
+    from execution.factory_setup import SETTING_KEY, load_config
+    from services.bot_provider_credentials import BotProviderCredentialStore
+    from services.runtime_settings import RuntimeSettingsStore
+
+    config = load_config()
+    settings = RuntimeSettingsStore(dor.database)
+    row = settings.get(organization_id, SETTING_KEY)
+    worker = settings.get(organization_id, "factory.worker")
+    credentials = BotProviderCredentialStore(dor.database)
+    return {
+        "encryption_ready": _encryption_ready(),
+        "applied": (row or {}).get("value"),
+        "worker": (worker or {}).get("value"),
+        "connections": [
+            {
+                "connection_id": c["connection_id"],
+                "brand": c["brand"],
+                "endpoint": c["endpoint"],
+                "credential_configured": credentials.status(
+                    organization_id, c["connection_id"]
+                )["credential_configured"],
+            }
+            for c in config["connections"]
+        ],
+        "roles": [
+            {
+                "role": p["role"],
+                "bot_profile_id": p["bot_profile_id"],
+                "deployment_id": p["deployment_id"],
+                "brand": next(
+                    c["brand"]
+                    for d in config["deployments"]
+                    if d["deployment_id"] == p["deployment_id"]
+                    for c in config["connections"]
+                    if c["connection_id"] == d["connection_id"]
+                ),
+            }
+            for p in config["profiles"]
+        ],
+        "agents": {
+            slot: {k: v for k, v in agent.items() if k != "key_env"}
+            for slot, agent in config["agents"].items()
+        },
+    }
+
+
+@router.put("/setup")
+def apply_setup(
+    organization_id: str,
+    request: ApplySetupRequest,
+    board: Caller = Depends(_admin_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """Record the factory setup once the Bot Catalog entries exist.
+
+    Every role's profile is resolved first, exactly as a run will resolve it
+    (active, with a stored key); one that does not resolve refuses the setup,
+    so a stored setup is one the factory can run.
+    """
+    from api.dependencies import resolve_bot_model_for
+    from execution.factory_setup import SETTING_KEY, load_config, setup_record
+    from services.bot_llm_runtime import BotModelResolutionError
+    from services.runtime_settings import RuntimeSettingsStore
+
+    if not _encryption_ready():
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "DOR has no encryption root for stored keys"
+        )
+    config = load_config()
+    problems = []
+    for profile in config["profiles"]:
+        try:
+            resolve_bot_model_for(organization_id, profile["bot_profile_id"])
+        except BotModelResolutionError as exc:
+            problems.append(f"{profile['role']}: {exc}")
+    if problems:
+        raise HTTPException(status.HTTP_409_CONFLICT, "; ".join(problems))
+    record = setup_record(
+        config, applied_by=board.name, catalog_log=request.catalog_log
+    )
+    RuntimeSettingsStore(dor.database).put(
+        organization_id, SETTING_KEY, record, updated_by=board.name
+    )
+    return record

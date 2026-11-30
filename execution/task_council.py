@@ -10,7 +10,6 @@ work plan from this path: the board sees the disagreement.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from typing import Any
 
@@ -141,8 +140,14 @@ class TaskCouncilConfigurationError(RuntimeError):
 def default_task_council(organization_id: str) -> TaskCouncil | None:
     """``DOR_TASK_PRODUCER_BOT_PROFILE`` and ``DOR_SYSTEM_ARCHITECT_BOT_PROFILE``:
     both or neither; only one fails closed."""
-    producer = os.getenv("DOR_TASK_PRODUCER_BOT_PROFILE", "").strip()
-    architect = os.getenv("DOR_SYSTEM_ARCHITECT_BOT_PROFILE", "").strip()
+    from execution.factory_setup import profile_for
+
+    producer = profile_for(
+        organization_id, "task_producer", "DOR_TASK_PRODUCER_BOT_PROFILE"
+    )
+    architect = profile_for(
+        organization_id, "system_architect", "DOR_SYSTEM_ARCHITECT_BOT_PROFILE"
+    )
     if not producer and not architect:
         return None
     if not producer or not architect:

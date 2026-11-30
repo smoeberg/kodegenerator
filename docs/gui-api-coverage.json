@@ -21,10 +21,10 @@
     }
   },
   "summary": {
-    "total": 121,
-    "covered": 79,
+    "total": 129,
+    "covered": 83,
     "planned": 16,
-    "internal": 26
+    "internal": 30
   },
   "endpoints": [
     {
@@ -873,6 +873,62 @@
       "surface": "administration",
       "status": "planned",
       "capability": "Fabrik: registrér arbejderens identitet (i dag first_run register-worker)"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/commands/abandon",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen melder afbrudte kommandoer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/commands/claim",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen tager den næste kommando"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/commands/{command_id}/finish",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen melder en kommandos udfald"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/commands",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: beslutninger og deres udfald"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/commands",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: styregruppens beslutning eller kørselskommando"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/pipelines/{workflow_id}",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen læser den godkendte pipeline"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/setup",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "Fabriksopsætning: nøglestatus, rollefordeling, kryptering"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/factory/organizations/{organization_id}/setup",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "Fabriksopsætning: anvend opsætningen"
     }
   ]
 }

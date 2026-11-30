@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
@@ -14,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from .database import apply_tenant_context
 from .factory_run_models import (
     FactoryAgentLogModel,
+    FactoryCommandModel,
     FactoryEventModel,
     FactoryMilestoneModel,
 )
@@ -22,6 +24,10 @@ from .factory_run_models import (
 MAX_EVENT_BYTES = 64 * 1024
 MAX_AGENT_LOG_BYTES = 32 * 1024 * 1024
 LEVELS = ("debug", "info", "warning", "error")
+#: What the board can ask the worker to do (see execution/factory_follow.py).
+COMMAND_KINDS = ("run_sprint", "review_sprint", "finish", "approve")
+SPRINT_DECISIONS = ("approved", "corrected", "discarded")
+OPEN_COMMAND = ("pending", "running")
 
 
 class FactoryRunError(RuntimeError):
@@ -288,3 +294,180 @@ class FactoryRunStore:
             if hashlib.sha256(row.content.encode("utf-8")).hexdigest() != digest:
                 raise FactoryRunError(f"agent log sha256:{digest} does not match")
             return row.content
+
+    # ---------------------------------------------------------------- #
+    # Commands: the board asks, the worker carries out
+    # ---------------------------------------------------------------- #
+    @staticmethod
+    def _command(row: FactoryCommandModel) -> dict[str, Any]:
+        return {
+            "command_id": row.command_id,
+            "milestone_id": row.milestone_id,
+            "kind": row.kind,
+            "payload": dict(row.payload or {}),
+            "requested_by": row.requested_by,
+            "requested_at": _iso(row.requested_at),
+            "status": row.status,
+            "claimed_by": row.claimed_by,
+            "claimed_at": _iso(row.claimed_at) if row.claimed_at else None,
+            "finished_at": _iso(row.finished_at) if row.finished_at else None,
+            "outcome": row.outcome,
+        }
+
+    def request_command(
+        self,
+        organization_id: str,
+        milestone_id: str,
+        kind: str,
+        payload: Mapping[str, Any],
+        requested_by: str,
+    ) -> dict[str, Any]:
+        """Queue a command. Refused while another command for the milestone is open:
+        the board decides one thing at a time, and a double click is not two."""
+        payload = self._checked_command(kind, payload)
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            exists = (
+                session.get(FactoryMilestoneModel, (organization_id, milestone_id))
+                is not None
+            )
+            if kind == "start" and exists:
+                raise FactoryRunConflict(f"milestone {milestone_id} is already started")
+            if kind != "start" and not exists:
+                raise FactoryRunNotFound(f"no milestone {milestone_id}")
+            open_row = session.scalars(
+                select(FactoryCommandModel).where(
+                    FactoryCommandModel.organization_id == organization_id,
+                    FactoryCommandModel.milestone_id == milestone_id,
+                    FactoryCommandModel.status.in_(OPEN_COMMAND),
+                )
+            ).first()
+            if open_row is not None:
+                raise FactoryRunConflict(
+                    f"{open_row.kind} requested by {open_row.requested_by} is still "
+                    f"{open_row.status}"
+                )
+            row = FactoryCommandModel(
+                organization_id=organization_id,
+                command_id=uuid.uuid4().hex,
+                milestone_id=milestone_id,
+                kind=kind,
+                payload=payload,
+                requested_by=requested_by[:128],
+                requested_at=_now(),
+                status="pending",
+            )
+            session.add(row)
+            session.flush()
+            return self._command(row)
+
+    @staticmethod
+    def _checked_command(kind: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if kind not in COMMAND_KINDS:
+            raise FactoryRunError(f"command must be one of {COMMAND_KINDS}")
+        clean: dict[str, Any] = {}
+        if kind == "start":
+            workflow_id = str(payload.get("workflow_id") or "").strip()
+            if not workflow_id or len(workflow_id) > 128:
+                raise FactoryRunError("a start names the pipeline (workflow_id)")
+            review_mode = payload.get("review_mode") or "daily"
+            if review_mode not in REVIEW_MODES:
+                raise FactoryRunError(f"review mode must be one of {REVIEW_MODES}")
+            clean.update(workflow_id=workflow_id, review_mode=review_mode)
+        if kind in {"run_sprint", "review_sprint"}:
+            sprint = payload.get("sprint")
+            if type(sprint) is not int or sprint < 1:
+                raise FactoryRunError("the command names a sprint (1, 2, ...)")
+            clean["sprint"] = sprint
+        if kind == "review_sprint":
+            if payload.get("decision") not in SPRINT_DECISIONS:
+                raise FactoryRunError(f"decision must be one of {SPRINT_DECISIONS}")
+            clean["decision"] = payload["decision"]
+            clean["note"] = str(payload.get("note") or "")[:2000]
+        return clean
+
+    def list_commands(
+        self, organization_id: str, milestone_id: str, *, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            rows = session.scalars(
+                select(FactoryCommandModel)
+                .where(
+                    FactoryCommandModel.organization_id == organization_id,
+                    FactoryCommandModel.milestone_id == milestone_id,
+                )
+                .order_by(FactoryCommandModel.requested_at.desc())
+                .limit(max(1, min(limit, 200)))
+            ).all()
+            return [self._command(r) for r in rows]
+
+    def claim_command(
+        self, organization_id: str, worker: str, milestone_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """The oldest pending command, now running and owned by ``worker``."""
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            query = (
+                select(FactoryCommandModel)
+                .where(
+                    FactoryCommandModel.organization_id == organization_id,
+                    FactoryCommandModel.status == "pending",
+                )
+                .order_by(FactoryCommandModel.requested_at)
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if milestone_id:
+                query = query.where(FactoryCommandModel.milestone_id == milestone_id)
+            row = session.scalars(query).first()
+            if row is None:
+                return None
+            row.status, row.claimed_by, row.claimed_at = "running", worker[:128], _now()
+            return self._command(row)
+
+    def finish_command(
+        self,
+        organization_id: str,
+        command_id: str,
+        worker: str,
+        *,
+        status: str,
+        outcome: str,
+    ) -> dict[str, Any]:
+        if status not in {"done", "failed"}:
+            raise FactoryRunError("a command ends done or failed")
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            row = session.get(
+                FactoryCommandModel, (organization_id, command_id), with_for_update=True
+            )
+            if row is None:
+                raise FactoryRunNotFound(f"no command {command_id}")
+            if row.status != "running" or row.claimed_by != worker[:128]:
+                raise FactoryRunConflict("the command is not running for this worker")
+            row.status, row.outcome, row.finished_at = status, outcome[:4000], _now()
+            return self._command(row)
+
+    def abandon_commands(self, organization_id: str, worker: str) -> list[str]:
+        """On a worker's start: its commands still marked running were cut off.
+
+        They end as failed, so the milestone is not blocked and the board sees
+        that the command must be asked for again if it is still wanted.
+        """
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            rows = session.scalars(
+                select(FactoryCommandModel).where(
+                    FactoryCommandModel.organization_id == organization_id,
+                    FactoryCommandModel.status == "running",
+                    FactoryCommandModel.claimed_by == worker[:128],
+                )
+            ).all()
+            for row in rows:
+                row.status, row.finished_at = "failed", _now()
+                row.outcome = (
+                    "the worker restarted while the command was running; "
+                    "check the run log and ask again if it is still wanted"
+                )
+            return [r.command_id for r in rows]

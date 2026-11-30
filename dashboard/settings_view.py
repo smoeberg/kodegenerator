@@ -368,7 +368,7 @@ def render_settings(client: DORAPIClient) -> None:
         '<div class="subtitle">Organisation, brugere, projekter, integrationer og systemstatus i den samme Operator GUI.</div>',
         unsafe_allow_html=True,
     )
-    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Formularer", "Redmine", "System", "AI & Governance"])
+    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Formularer", "Redmine", "System", "AI & Governance", "Fabriksopsætning"])
     with tabs[0]:
         _render_organization_settings(client)
     with tabs[1]:
@@ -384,3 +384,7 @@ def render_settings(client: DORAPIClient) -> None:
     with tabs[6]:
         organization_id = str(st.session_state.get("organization_id") or "").strip()
         render_multi_bot_control_plane(client, organization_id)
+    with tabs[7]:
+        from dashboard.factory_setup_view import render_factory_setup
+
+        render_factory_setup(client, str(st.session_state.get("organization_id") or "").strip())
