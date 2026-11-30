@@ -6,6 +6,10 @@ record; the providers' retention is not relied upon. Entries are
 content-addressed (``sha256:<hex>``): the same content always gets the same
 reference, an entry is never overwritten, and reading verifies the content
 against its reference.
+
+The log is per organization: a store is bound to one organization and keeps
+its entries under ``<root>/<organization_id>/``, so a reference from one
+organization does not resolve in another.
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+from services.tenant_paths import checked_organization, tenant_directory
 
 
 class AgentLogError(RuntimeError):
@@ -30,12 +36,13 @@ def _encode(entry: Mapping[str, Any]) -> bytes:
 
 
 class FileAgentLogStore:
-    def __init__(self, root: str | Path) -> None:
-        self._root = Path(root)
+    def __init__(self, root: str | Path, organization_id: str) -> None:
+        self.organization_id = checked_organization(organization_id)
+        self._root = tenant_directory(root, organization_id)
 
     @classmethod
-    def from_environment(cls) -> FileAgentLogStore:
-        return cls(os.getenv("DOR_AGENT_LOG_DIR", "./var/agent-logs"))
+    def from_environment(cls, organization_id: str) -> FileAgentLogStore:
+        return cls(os.getenv("DOR_AGENT_LOG_DIR", "./var/agent-logs"), organization_id)
 
     def _path(self, digest: str) -> Path:
         return self._root / digest[:2] / f"{digest}.json"

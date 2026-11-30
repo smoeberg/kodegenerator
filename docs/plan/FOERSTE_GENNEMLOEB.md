@@ -41,21 +41,23 @@ A=http://localhost:8000; O=<org>; W=<workflow-id>; R=/srv/dor/projects/husregel-
 C="--api $A --organization $O --workflow $W"
 python -m execution.first_run start  $C --repo $R --actor <dig>
 python -m execution.first_run sprint $C --repo $R --actor <dig> --number 1
-python -m execution.milestone --repo $R --milestone M1 review-sprint --sprint 1 --decision approved --reviewer <dig>
+python -m execution.milestone --repo $R --organization $O --milestone M1 review-sprint --sprint 1 --decision approved --reviewer <dig>
 python -m execution.first_run sprint $C --repo $R --actor <dig> --number 2
-python -m execution.milestone --repo $R --milestone M1 review-sprint --sprint 2 --decision approved --reviewer <dig>
+python -m execution.milestone --repo $R --organization $O --milestone M1 review-sprint --sprint 2 --decision approved --reviewer <dig>
 python -m execution.first_run finish $C --repo $R --actor <dig>
 python -m execution.first_run report $C > M1-gennemloeb.json
-python -m execution.milestone --repo $R --milestone M1 approve --approver <dig>
+python -m execution.milestone --repo $R --organization $O --milestone M1 approve --approver <dig>
 ```
 
 Efter godkendelsen skubber du `milestone/M1` og fletter den ene PR til `main` i målprojektet. Derefter:
 
 ```bash
-python -m execution.milestone --repo $R --milestone M1 mark-merged --main-sha <sha> --actor <dig>
+python -m execution.milestone --repo $R --organization $O --milestone M1 mark-merged --main-sha <sha> --actor <dig>
 ```
 
 Det sætter `known-good/M1`, tager en verificeret `git bundle`, kopierer milestone-tilstand og release-bevis og lægger dem i Object Storage med kontrolsum.
+
+Fabrikkens filer er delt pr. organisation: milestone-tilstand i `$DOR_MILESTONE_DIR/<org>/`, agentlogs i `$DOR_AGENT_LOG_DIR/<org>/`, backup i `<backup-dir>/<org>/<milestone>/` og i Object Storage under `dor/<org>/<milestone>/`. En milestone-fil fra en anden organisation afvises, også hvis den lægges i den forkerte mappe.
 
 ## Hvad "bestået" betyder
 

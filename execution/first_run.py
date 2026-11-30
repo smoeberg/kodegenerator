@@ -486,12 +486,14 @@ def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
     runner = MilestoneRunner(
         workspaces,
         PackageLine(
-            WorkerAdapter(workspaces, FileAgentLogStore.from_environment()),
+            WorkerAdapter(
+                workspaces, FileAgentLogStore.from_environment(organization_id)
+            ),
             control,
             workspaces,
         ),
         control,
-        FileMilestoneStore.from_environment(),
+        FileMilestoneStore.from_environment(organization_id),
         whole_controller=profile("DOR_CONTEXT_CONTROLLER_BOT_PROFILE"),
         governance={
             "system_architect": profile("DOR_SYSTEM_ARCHITECT_BOT_PROFILE"),
@@ -719,7 +721,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             from execution.milestone import FileMilestoneStore, MilestoneError
 
             try:
-                state = FileMilestoneStore.from_environment().get(milestone)
+                state = FileMilestoneStore.from_environment(args.organization).get(
+                    milestone
+                )
             except MilestoneError:
                 state = None
             print(json.dumps(run_report(source, state), indent=2, sort_keys=True))

@@ -592,9 +592,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--model")
     parser.add_argument("--timeout", type=int, default=3600)
     parser.add_argument("--attempt", type=int, default=1)
+    parser.add_argument(
+        "--organization",
+        help="organization the agent log belongs to (default: the status's organization_id)",
+    )
     args = parser.parse_args(argv)
 
     status = json.loads(Path(args.status).read_text(encoding="utf-8"))
+    organization = args.organization or status.get("organization_id")
+    if not organization:
+        print("no organization: pass --organization", file=sys.stderr)
+        return 2
     context = status.get("context") or {}
     plan, contracts, kravspec = (
         context.get("work_plan"),
@@ -612,7 +620,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     command = AGENT_COMMANDS[args.agent]
     adapter = WorkerAdapter(
-        FactoryWorkspaceManager(args.repo), FileAgentLogStore.from_environment()
+        FactoryWorkspaceManager(args.repo),
+        FileAgentLogStore.from_environment(organization),
     )
     result = adapter.run(
         package,

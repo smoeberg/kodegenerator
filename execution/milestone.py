@@ -74,6 +74,7 @@ from execution.task_compiler import CONTRACT_ROOT
 from execution.worker_adapter import CODER_ROLE, TEST_DESIGNER_ROLE, WorkerResult
 from services.bot_llm_runtime import BoundModel
 from services.factory_workspace import FactoryWorkspaceError, FactoryWorkspaceManager
+from services.tenant_paths import checked_organization, tenant_directory
 
 STATE_VERSION = 1
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -136,16 +137,22 @@ def _git(path: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
 # State store
 # --------------------------------------------------------------------- #
 class FileMilestoneStore:
-    """One versioned JSON document per milestone, replaced atomically."""
+    """One versioned JSON document per milestone, replaced atomically.
 
-    def __init__(self, root: str | Path) -> None:
-        self._root = Path(root)
+    A store belongs to one organization: its documents live under
+    ``<root>/<organization_id>/`` and carry the organization, and a document
+    of another organization is refused even if it is placed there.
+    """
+
+    def __init__(self, root: str | Path, organization_id: str) -> None:
+        self.organization_id = checked_organization(organization_id)
+        self._root = tenant_directory(root, organization_id)
         self._root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
     @classmethod
-    def from_environment(cls) -> FileMilestoneStore:
-        return cls(os.getenv("DOR_MILESTONE_DIR", "./var/milestones"))
+    def from_environment(cls, organization_id: str) -> FileMilestoneStore:
+        return cls(os.getenv("DOR_MILESTONE_DIR", "./var/milestones"), organization_id)
 
     def path(self, milestone_id: str) -> Path:
         if not milestone_id or "/" in milestone_id or milestone_id.startswith("."):
@@ -156,7 +163,12 @@ class FileMilestoneStore:
         path = self.path(milestone_id)
         if not path.exists():
             raise MilestoneError(f"no milestone {milestone_id}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if state.get("organization_id") != self.organization_id:
+            raise MilestoneError(
+                f"milestone {milestone_id} belongs to another organization"
+            )
+        return state
 
     def create(self, state: Mapping[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -165,13 +177,18 @@ class FileMilestoneStore:
                 raise MilestoneError(
                     f"milestone {state['milestone_id']} already exists"
                 )
-            return self._write(path, {**state, "revision": 1})
+            return self._write(
+                path,
+                {**state, "organization_id": self.organization_id, "revision": 1},
+            )
 
     def put(self, state: Mapping[str, Any]) -> dict[str, Any]:
         """Replace the state if nobody changed it since it was read."""
         with self._lock:
+            current = self.get(str(state["milestone_id"]))
             path = self.path(str(state["milestone_id"]))
-            current = json.loads(path.read_text(encoding="utf-8"))
+            if state.get("organization_id") != self.organization_id:
+                raise MilestoneError("a milestone cannot change organization")
             if current["revision"] != state["revision"]:
                 raise MilestoneError("milestone state changed concurrently")
             return self._write(path, {**state, "revision": state["revision"] + 1})
@@ -486,6 +503,7 @@ class MilestoneRunner:
         architecture: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run the sprint's packages in parallel and integrate them one by one."""
+        self._require_organization(organization_id)
         state = self._store.get(milestone_id)
         record = self._current_sprint(state)
         if not record or record["sprint"] != sprint or record["status"] != "started":
@@ -807,6 +825,7 @@ class MilestoneRunner:
     ) -> dict[str, Any]:
         """Rebase onto the newest ``main``, full suite, level 2 on the whole, the
         system architect, the product owner and the release manager."""
+        self._require_organization(organization_id)
         state = self._store.get(milestone_id)
         self._require_running(state)
         if requirements_fingerprint(kravspec) != state["requirements_fingerprint"]:
@@ -1275,7 +1294,9 @@ class MilestoneRunner:
             raise MilestoneError("main does not contain the approved milestone")
         tag = f"refs/tags/known-good/{milestone_id}"
         self._workspaces.update_ref(tag, main_sha, None)
-        target = Path(backup_dir) / milestone_id
+        target = (
+            tenant_directory(backup_dir, self._store.organization_id) / milestone_id
+        )
         bundle = self._workspaces.bundle(
             target / f"{milestone_id}-{main_sha[:12]}.bundle"
         )
@@ -1305,7 +1326,7 @@ class MilestoneRunner:
         if offsite is not None:
             # Decision 38: a copy outside GitHub, verified on arrival.
             evidence["offsite"] = offsite.upload(
-                milestone_id,
+                f"{self._store.organization_id}/{milestone_id}",
                 [bundle, state_copy, target / f"{milestone_id}-release-evidence.json"],
             )
         branch = f"refs/heads/{state['branch']}"
@@ -1322,6 +1343,12 @@ class MilestoneRunner:
         return self._store.put(state)
 
     # ----------------------------------------------------------------- #
+    def _require_organization(self, organization_id: str) -> None:
+        if organization_id != self._store.organization_id:
+            raise MilestoneError(
+                "the organization is not the one this milestone store belongs to"
+            )
+
     @staticmethod
     def _require_running(state: Mapping[str, Any]) -> None:
         if state["status"] != "running":
@@ -1362,6 +1389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--repo", required=True)
     parser.add_argument("--milestone", required=True)
+    parser.add_argument("--organization", required=True)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("show")
     review = sub.add_parser("review-sprint")
@@ -1382,7 +1410,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     workspaces = FactoryWorkspaceManager(args.repo)
-    store = FileMilestoneStore.from_environment()
+    store = FileMilestoneStore.from_environment(args.organization)
     runner = MilestoneRunner(workspaces, None, None, store)  # type: ignore[arg-type]
     try:
         if args.command == "show":
