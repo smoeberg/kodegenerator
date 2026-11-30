@@ -26,11 +26,12 @@ from dashboard.context_navigation import (
     render_sidebar_organization_switcher,
     sync_organization_context,
 )
+from dashboard.factory_console import render_factory_page
 from dashboard.settings_view import render_settings
 from dashboard.state import authenticated, clear_auth, init_state
 from dashboard.user_feedback import explain_api_error, render_api_error
 
-WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg")
+WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg", "Fabrik")
 ADMIN_NAV = ("Ingen", "Administration")
 
 init_state()
@@ -359,6 +360,11 @@ def main() -> None:
     if nav in WORK_NAV and not organization_id:
         stop_realtime()
         _render_no_organization_state()
+        return
+
+    if nav == "Fabrik":
+        stop_realtime()
+        render_factory_page(client, organization_id)
         return
 
     projects: list[dict[str, Any]] = []

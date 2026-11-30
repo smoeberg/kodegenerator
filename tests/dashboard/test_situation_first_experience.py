@@ -51,7 +51,7 @@ def test_case_actions_still_delegate_to_backend_authority():
 def test_operator_shell_keeps_case_first_navigation_and_integrated_administration():
     source = APP.read_text(encoding="utf-8")
 
-    assert 'WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg")' in source
+    assert 'WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg", "Fabrik")' in source
     assert 'ADMIN_NAV = ("Ingen", "Administration")' in source
     assert "situation-first" in source
     assert "fetch_organization_admin_status" in source

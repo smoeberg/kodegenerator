@@ -22,8 +22,8 @@
   },
   "summary": {
     "total": 121,
-    "covered": 75,
-    "planned": 20,
+    "covered": 79,
+    "planned": 16,
     "internal": 26
   },
   "endpoints": [
@@ -808,7 +808,7 @@
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/agent-logs/{digest}",
       "surface": "fabrik",
-      "status": "planned",
+      "status": "covered",
       "capability": "Fabrik: agentlog (prompt, forløb, diff)"
     },
     {
@@ -829,7 +829,7 @@
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones",
       "surface": "fabrik",
-      "status": "planned",
+      "status": "covered",
       "capability": "Fabrik: milestones i organisationen"
     },
     {
@@ -843,7 +843,7 @@
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
       "surface": "fabrik",
-      "status": "planned",
+      "status": "covered",
       "capability": "Fabrik: milestonens tilstand (sprints, pakker, kontroller)"
     },
     {
@@ -857,7 +857,7 @@
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/events",
       "surface": "fabrik",
-      "status": "planned",
+      "status": "covered",
       "capability": "Fabrik: kørselsloggen"
     },
     {

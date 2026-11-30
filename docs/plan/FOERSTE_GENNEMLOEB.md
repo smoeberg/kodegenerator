@@ -39,7 +39,7 @@ set -a; . /etc/dor/worker.env; set +a
 
 `register-worker` laver arbejderens egen identitet i DOR (kun et salted hash gemmes i DOR), og skriver `DOR_API_URL`, `DOR_FACTORY_WORKER_ID` og `DOR_FACTORY_WORKER_CREDENTIAL` i `/etc/dor/worker.env`; nøglen vises aldrig. Herefter holder arbejderen milestonens tilstand og agentlogs i DOR og sender hvert skridt til hændelsesloggen, så GUI'en kan vise kørslen. Arbejderen logger selv ind med sin identitet og fornyer sit token, så en sprint, der varer længere end et admin-token, stadig rapporterer.
 
-Hændelsesloggen skrives altid også lokalt, også hvis forbindelsen til DOR falder ud:
+I GUI'en følges kørslen under **Fabrik → Kørsel** (slå "Følg live" til). Hændelsesloggen skrives altid også lokalt, også hvis forbindelsen til DOR falder ud:
 
 ```bash
 tail -f /srv/dor/var/run-logs/<org>/M1.log      # læsbar, én linje pr. skridt
