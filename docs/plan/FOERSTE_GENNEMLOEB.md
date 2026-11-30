@@ -56,10 +56,20 @@ Start pipelinen på husregel-registeret (`docs/plan/kravspec/husregel-register.y
 
 Målprojektet er sit eget git-repo med en `main`-branch, fx `/srv/dor/projects/husregel-register`. Hver kommando læser pipelinen direkte fra DOR (`--workflow`) og regner alle fingeraftryk efter: arbejdsplan, kontrakter, kravspec (mod plan og revision) og arkitektur. Passer de ikke, sker der intet.
 
+**Fra GUI'en (anbefalet).** Start milestonen og lad arbejderen følge styregruppens beslutninger:
+
 ```bash
 A=http://localhost:8000; O=<org>; W=<workflow-id>; R=/srv/dor/projects/husregel-register
 C="--api $A --organization $O --workflow $W"
-python -m execution.first_run start  $C --repo $R --actor <dig>
+python -m execution.first_run start $C --repo $R --actor <dig>
+python -m execution.first_run follow --organization $O --workflow $W --repo $R   # kør i tmux eller screen
+```
+
+Derefter beslutter styregruppen under **Fabrik → Kørsel**: "Kør sprint 1", "Gennemse sprint 1" (godkend, godkend med rettelse eller kassér), "Kør sprint 2", …, "Afslut milestonen" og "Godkend milestonen". GUI'en tilbyder kun det næste skridt, der giver mening, og kun én beslutning ad gangen pr. milestone; kun administratorer i organisationen kan beslutte. Arbejderen tager beslutningen, kontrollerer pipelinen fra DOR igen og udfører den med den, der besluttede, som aktør; udfaldet står under "Beslutninger" og i kørselsloggen (`command_started`, `command_finished`, `command_failed`). Stopper arbejderen midt i en kommando, meldes den som mislykket ved næste start, så milestonen ikke låses.
+
+**Fra kommandolinjen** (samme skridt, uden GUI):
+
+```bash
 python -m execution.first_run sprint $C --repo $R --actor <dig> --number 1
 python -m execution.milestone --repo $R --organization $O --milestone M1 review-sprint --sprint 1 --decision approved --reviewer <dig>
 python -m execution.first_run sprint $C --repo $R --actor <dig> --number 2

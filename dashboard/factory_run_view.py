@@ -317,6 +317,105 @@ def milestone_review_rows(state: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------- #
+# The board's decisions
+# --------------------------------------------------------------------- #
+OPEN = ("pending", "running")
+REVIEWABLE = ("awaiting_review", "exception")
+
+
+def list_commands(
+    client: Any, organization_id: str, milestone_id: str
+) -> list[dict[str, Any]]:
+    return list(
+        client.get(f"{_base(organization_id)}/milestones/{milestone_id}/commands").get(
+            "commands"
+        )
+        or []
+    )
+
+
+def request_command(
+    client: Any, organization_id: str, milestone_id: str, kind: str, **payload: Any
+) -> dict[str, Any]:
+    return client.post(
+        f"{_base(organization_id)}/milestones/{milestone_id}/commands",
+        json={"kind": kind, **{k: v for k, v in payload.items() if v is not None}},
+    )
+
+
+def next_sprint(state: Mapping[str, Any]) -> int | None:
+    """The sprint whose packages come next: the earliest with work not merged."""
+    open_sprints = [
+        int(p["sprint"])
+        for p in (state.get("packages") or {}).values()
+        if p.get("status") != "merged" and p.get("sprint") is not None
+    ]
+    return min(open_sprints) if open_sprints else None
+
+
+def available_actions(
+    state: Mapping[str, Any], commands: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """What the board can decide now, and what it is waiting for."""
+    waiting = next((c for c in commands if c.get("status") in OPEN), None)
+    if waiting is not None:
+        return {"waiting": waiting, "actions": []}
+    status = state.get("status")
+    sprints = list(state.get("sprints") or [])
+    last = sprints[-1] if sprints else None
+    actions: list[dict[str, Any]] = []
+    if status == "awaiting_approval":
+        actions.append({"kind": "approve", "label": "Godkend milestonen"})
+    elif status == "running":
+        if last and last.get("status") in REVIEWABLE:
+            actions.append(
+                {
+                    "kind": "review_sprint",
+                    "sprint": last["sprint"],
+                    "label": f"Gennemse sprint {last['sprint']}",
+                }
+            )
+        elif not last or last.get("status") in {"approved", "corrected", "discarded"}:
+            upcoming = next_sprint(state)
+            if upcoming is not None:
+                actions.append(
+                    {
+                        "kind": "run_sprint",
+                        "sprint": upcoming,
+                        "label": f"Kør sprint {upcoming}",
+                    }
+                )
+            else:
+                actions.append({"kind": "finish", "label": "Afslut milestonen"})
+    return {"waiting": None, "actions": actions}
+
+
+def command_rows(commands: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    labels = {
+        "run_sprint": "Kør sprint",
+        "review_sprint": "Gennemse sprint",
+        "finish": "Afslut milestonen",
+        "approve": "Godkend milestonen",
+    }
+    return [
+        {
+            "bestilt": str(c.get("requested_at") or "")[:19],
+            "af": c.get("requested_by"),
+            "kommando": labels.get(c.get("kind"), c.get("kind")),
+            "sprint": (c.get("payload") or {}).get("sprint"),
+            "beslutning": (c.get("payload") or {}).get("decision") or "",
+            "status": _icon(
+                {"done": "passed", "pending": "pending", "running": "running"}.get(
+                    c.get("status"), c.get("status")
+                )
+            ),
+            "udfald": c.get("outcome") or "",
+        }
+        for c in commands
+    ]
+
+
+# --------------------------------------------------------------------- #
 # Drawing
 # --------------------------------------------------------------------- #
 def render_factory_run(client: Any, organization_id: str) -> None:
@@ -353,15 +452,16 @@ def render_factory_run(client: Any, organization_id: str) -> None:
         try:
             state = milestone_state(client, organization_id, milestone_id)
             events = fetch_events(client, organization_id, milestone_id)
+            commands = list_commands(client, organization_id, milestone_id)
         except DORAPIError as exc:
             st.error(f"Kørslen kunne ikke hentes: {exc}")
             return
-        _render_body(st, client, organization_id, state, events)
+        _render_body(st, client, organization_id, state, events, commands)
 
     body()
 
 
-def _render_body(st, client, organization_id, state, events) -> None:
+def _render_body(st, client, organization_id, state, events, commands=()) -> None:
     summary = overview(state)
     cols = st.columns(5)
     cols[0].metric("Status", summary["status"] or "—")
@@ -388,9 +488,27 @@ def _render_body(st, client, organization_id, state, events) -> None:
             f"Seneste hændelse #{last['event_id']} kl. {str(last['at'])[11:19]}: {last['message']}"
         )
 
-    log_tab, packages_tab, control_tab, findings_tab, milestone_tab = st.tabs(
-        ["Kørselslog", "Sprints og pakker", "Kontroller", "Fund", "Afslutning"]
+    _render_decisions(st, client, organization_id, state, list(commands))
+
+    log_tab, packages_tab, control_tab, findings_tab, milestone_tab, commands_tab = (
+        st.tabs(
+            [
+                "Kørselslog",
+                "Sprints og pakker",
+                "Kontroller",
+                "Fund",
+                "Afslutning",
+                "Beslutninger",
+            ]
+        )
     )
+    with commands_tab:
+        if commands:
+            st.dataframe(
+                command_rows(commands), hide_index=True, use_container_width=True
+            )
+        else:
+            st.info("Ingen beslutninger eller kommandoer endnu.")
     with log_tab:
         _render_log(st, client, organization_id, events)
     with packages_tab:
@@ -474,3 +592,72 @@ def _render_agent_log(st, entry: Mapping[str, Any]) -> None:
     if sections["context_packet"]:
         with st.expander("Kontekstpakke"):
             st.json(sections["context_packet"])
+
+
+def _render_decisions(st, client, organization_id, state, commands) -> None:
+    from dashboard.api_client import DORAPIError
+
+    options = available_actions(state, commands)
+    waiting = options["waiting"]
+    with st.container(border=True):
+        st.markdown("**Styregruppens næste skridt**")
+        if waiting:
+            verb = "kører" if waiting["status"] == "running" else "venter på arbejderen"
+            st.info(
+                f"{command_rows([waiting])[0]['kommando']} "
+                f"{(waiting.get('payload') or {}).get('sprint') or ''} "
+                f"(bestilt af {waiting['requested_by']}) {verb}. "
+                "Arbejderen skal køre `first_run follow` på arbejdermaskinen."
+            )
+            return
+        if not options["actions"]:
+            st.caption(f"Intet at beslutte nu (milestonen er {state.get('status')}).")
+            return
+        milestone_id = state["milestone_id"]
+        for action in options["actions"]:
+            key = f"{milestone_id}-{action['kind']}-{action.get('sprint')}"
+            try:
+                if action["kind"] == "review_sprint":
+                    decision = st.radio(
+                        action["label"],
+                        ["approved", "corrected", "discarded"],
+                        format_func={
+                            "approved": "Godkend",
+                            "corrected": "Godkend med rettelse (afvigelser bliver nyt arbejde)",
+                            "discarded": "Kassér sprinten (rul tilbage til sprintstart)",
+                        }.__getitem__,
+                        key=f"decision-{key}",
+                        horizontal=True,
+                    )
+                    note = st.text_input("Note", key=f"note-{key}")
+                    if st.button(
+                        "Registrér beslutningen", key=f"go-{key}", type="primary"
+                    ):
+                        request_command(
+                            client,
+                            organization_id,
+                            milestone_id,
+                            "review_sprint",
+                            sprint=action["sprint"],
+                            decision=decision,
+                            note=note,
+                        )
+                        st.success(
+                            "Beslutningen er registreret; arbejderen udfører den."
+                        )
+                        st.rerun()
+                elif st.button(action["label"], key=f"go-{key}", type="primary"):
+                    request_command(
+                        client,
+                        organization_id,
+                        milestone_id,
+                        action["kind"],
+                        sprint=action.get("sprint"),
+                    )
+                    st.success("Bestilt; arbejderen går i gang.")
+                    st.rerun()
+            except DORAPIError as exc:
+                if exc.status_code == 403:
+                    st.error("Kun en administrator i organisationen kan beslutte her.")
+                else:
+                    st.error(f"Beslutningen blev ikke registreret: {exc}")

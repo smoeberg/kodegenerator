@@ -24,6 +24,8 @@ Uden registrering bliver tilstand og agentlogs i filer på arbejderen (`DOR_MILE
 - **Fund**: alle fund fra kontrollerne og milestonens afsluttende led;
 - **Afslutning**: milestonens afsluttende led og statistikken.
 
+Øverst står **styregruppens næste skridt**: GUI'en tilbyder det, der kan besluttes nu (køre den næste sprint, gennemse en sprint, afslutte eller godkende milestonen). Beslutningen gemmes i DOR (`factory_commands`), og arbejderen (`first_run follow`) udfører den. Fanen **Beslutninger** viser hvem der besluttede hvad, og med hvilket udfald.
+
 "Følg live" opdaterer hvert 5. sekund. Fabrik har også pipelines, godkendelsesindbakken og start af en pipeline.
 
 ## Hændelser
@@ -39,6 +41,7 @@ Uden registrering bliver tilstand og agentlogs i filer på arbejderen (`DOR_MILE
 | `package_result` | Flettet, eller hvorfor ikke |
 | `milestone_finish_started`, `milestone_suite`, `milestone_stage`, `milestone_reviewed` | Afslutningen: genbasering, testsuite, niveau 2 på helheden, systemarkitekt, produktejer, tjekliste, release |
 | `milestone_approved`, `milestone_merged` | Godkendelse, fletning, tag og backup |
+| `command_started`, `command_finished`, `command_failed`, `commands_abandoned` | Styregruppens beslutninger, når arbejderen tager, udfører eller ikke kan udføre dem |
 | `error`, `waiting` | En pakke stoppede med en fejl (med traceback), eller kontrollen venter på en uafhængig producent |
 
 Niveauerne er `info`, `warning` (noget gik ikke som planlagt, men kørslen håndterer det) og `error`.
@@ -56,5 +59,9 @@ Niveauerne er `info`, `warning` (noget gik ikke som planlagt, men kørslen hånd
 | POST | `/events` | Arbejderen, op til 500 ad gangen |
 | GET | `/milestones/{id}/events?after_id=&level=&package=` | Læser |
 | PUT, GET | `/agent-logs/{sha256}` | Arbejderen skriver, læsere læser |
+| POST | `/milestones/{id}/commands` | Admin: kør sprint, gennemse sprint, afslut, godkend; én åben ad gangen pr. milestone |
+| GET | `/milestones/{id}/commands` | Læser |
+| POST | `/commands/claim`, `/commands/{id}/finish`, `/commands/abandon` | Arbejderen |
+| GET | `/pipelines/{workflow_id}` | Arbejderen læser den godkendte pipeline med sin egen identitet |
 
 En deaktiveret eller roteret arbejder-identitet mister adgangen ved næste kald, også med et token, der ikke er udløbet.

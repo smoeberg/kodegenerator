@@ -1,5 +1,5 @@
 {
-  "count": 121,
+  "count": 127,
   "endpoints": [
     {
       "method": "GET",
@@ -695,6 +695,33 @@
     {
       "method": "POST",
       "module": "api.endpoints.factory_runs",
+      "name": "abandon_commands",
+      "path": "/api/v1/factory/organizations/{organization_id}/commands/abandon",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "claim_command",
+      "path": "/api/v1/factory/organizations/{organization_id}/commands/claim",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "finish_command",
+      "path": "/api/v1/factory/organizations/{organization_id}/commands/{command_id}/finish",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
       "name": "append_events",
       "path": "/api/v1/factory/organizations/{organization_id}/events",
       "tags": [
@@ -740,8 +767,35 @@
     {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
+      "name": "list_commands",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/commands",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "request_command",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/commands",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
       "name": "list_events",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/events",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "pipeline_for_worker",
+      "path": "/api/v1/factory/organizations/{organization_id}/pipelines/{workflow_id}",
       "tags": [
         "factory_runs"
       ]

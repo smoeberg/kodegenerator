@@ -660,6 +660,38 @@ def run_report(
     }
 
 
+def _follow(args: argparse.Namespace, config: Mapping[str, Any]) -> int:
+    from execution.factory_follow import follow
+    from services.factory_api_client import FactoryApi
+
+    api = FactoryApi.from_environment(args.organization)
+    if api is None:
+        raise FirstRunError(
+            "this worker is not registered with DOR; run register-worker first"
+        )
+
+    def build():
+        runner, coder = build_runner(args.repo, args.organization, config)
+        return runner, coder, runner._events
+
+    print(
+        f"following the board's commands for {args.organization} "
+        f"(pipeline {args.workflow}); stop with Ctrl-C",
+        file=sys.stderr,
+    )
+    handled = follow(
+        api,
+        organization_id=args.organization,
+        workflow_id=args.workflow,
+        build=build,
+        verify=verified_pipeline,
+        interval=args.interval,
+        once=args.once,
+    )
+    print(f"{handled} command(s) handled", file=sys.stderr)
+    return 0
+
+
 WORKER_SETTINGS = (
     "DOR_API_URL",
     "DOR_FACTORY_WORKER_ID",
@@ -736,6 +768,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.add_argument("--organization", required=True)
     r.add_argument("--service-id", default=None)
     r.add_argument("--env-file", default="/etc/dor/worker.env")
+    f = sub.add_parser(
+        "follow",
+        help="carry out the board's commands from the GUI (run on the worker)",
+    )
+    f.add_argument("--organization", required=True)
+    f.add_argument("--workflow", required=True)
+    f.add_argument("--repo", required=True)
+    f.add_argument("--interval", type=float, default=10.0)
+    f.add_argument("--once", action="store_true", help="stop when no command is left")
     for name in ("start", "sprint", "finish", "report"):
         p = sub.add_parser(name)
         p.add_argument("--api", required=True)
@@ -769,6 +810,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "env":
             print("\n".join(environment_lines(config)))
             return 0
+        if args.command == "follow":
+            return _follow(args, config)
         token = os.getenv("DOR_API_TOKEN", "").strip()
         if not token:
             raise FirstRunError("set DOR_API_TOKEN (POST /auth/token)")

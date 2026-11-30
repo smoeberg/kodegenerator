@@ -72,3 +72,35 @@ class FactoryAgentLogModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+
+class FactoryCommandModel(Base):
+    """A board decision or run command for a milestone, carried out by the worker.
+
+    The board records it in the GUI; the worker on the worker host, where git
+    and the agents are, claims it, carries it out and records the outcome.
+    """
+
+    __tablename__ = "factory_commands"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    command_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    claimed_by: Mapped[str | None] = mapped_column(String(128))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (
+        Index(
+            "ix_factory_commands_queue",
+            "organization_id",
+            "status",
+            "requested_at",
+        ),
+    )
