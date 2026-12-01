@@ -33,7 +33,7 @@ from dashboard.state import authenticated, clear_auth, init_state
 from dashboard.user_feedback import explain_api_error, render_api_error
 
 WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg", "Fabrik")
-ADMIN_NAV = ("Ingen", "Administration", "Monitorering")
+ADMIN_NAV = ("Ingen", "Administration")
 
 init_state()
 
@@ -210,7 +210,7 @@ def _sidebar(client: DORAPIClient) -> tuple[str, bool | None]:
     _sync_radio_state(
         logical_key="operator_admin_nav",
         widget_key="operator_admin_nav_widget",
-        allowed=ADMIN_NAV,
+        allowed=ADMIN_NAV + ("Monitorering",),
         default="Ingen",
     )
 
