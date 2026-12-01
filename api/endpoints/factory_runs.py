@@ -118,6 +118,27 @@ class AgentLogContent(BaseModel):
     content: str = Field(min_length=2)
 
 
+class ExecutionReceiptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: int = Field(ge=1, le=1)
+    receipt_id: str = Field(min_length=1, max_length=64)
+    execution_id: str = Field(min_length=1, max_length=128)
+    milestone_id: str = Field(min_length=1, max_length=128)
+    requested_actor_id: str = Field(min_length=1, max_length=128)
+    stage: str = Field(min_length=1, max_length=64)
+    candidate: dict[str, Any]
+    runner: dict[str, Any]
+    command: list[str] = Field(min_length=1, max_length=64)
+    started_at: str = Field(min_length=1, max_length=64)
+    finished_at: str = Field(min_length=1, max_length=64)
+    timeout_seconds: int = Field(ge=1, le=86400)
+    status: str = Field(pattern="^(passed|failed)$")
+    exit_code: int | None = None
+    output_sha256: str = Field(pattern="^[0-9a-f]{64}$")
+    output_bytes: int = Field(ge=0)
+    ignored: list[str] = Field(default_factory=list, max_length=500)
+
+
 # --------------------------------------------------------------------- #
 # Authentication
 # --------------------------------------------------------------------- #
@@ -393,6 +414,41 @@ def list_events(
         level=level,
     )
     return {"events": events, "last_id": events[-1]["event_id"] if events else after_id}
+
+
+# --------------------------------------------------------------------- #
+# Immutable execution evidence
+# --------------------------------------------------------------------- #
+@router.post("/execution-receipts", status_code=status.HTTP_201_CREATED)
+def append_execution_receipt(
+    organization_id: str,
+    request: ExecutionReceiptRequest,
+    worker: Caller = Depends(_writer),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    try:
+        return store.append_execution_receipt(
+            organization_id,
+            worker.name,
+            request.model_dump(mode="json"),
+        )
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+@router.get("/milestones/{milestone_id}/execution-receipts")
+def list_execution_receipts(
+    organization_id: str,
+    milestone_id: str,
+    limit: int = Query(default=200, ge=1, le=500),
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    return {
+        "receipts": store.list_execution_receipts(
+            organization_id, milestone_id, limit=limit
+        )
+    }
 
 
 # --------------------------------------------------------------------- #
