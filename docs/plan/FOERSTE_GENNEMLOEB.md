@@ -28,7 +28,8 @@ Indtil opsætningen er lavet, viser Overblik et link, og Fabrik viser opsætning
 1. Indtast API-nøglen til Anthropic, OpenAI og Mistral. De gemmes krypteret i DOR og vises aldrig igen; et tomt felt beholder den gemte nøgle.
 2. Tryk **Anvend opsætningen**. DOR opretter forbindelser, modeller og profiler i Bot Catalog, gemmer nøglerne, kontrollerer at hver rolle kan bruges (aktiv profil, gemt nøgle) og gemmer rollefordelingen. En rolle, der ikke kan bruges, stopper opsætningen med navn og årsag.
 3. Under Administration → **Forgejo**: Forgejos adresse, som arbejderen kan nå (fx `http://<værtens adresse>:3000`), ejeren (en Forgejo-bruger eller -organisation) og en adgangsnøgle. Nøglen laves i Forgejo under Indstillinger → Applikationer med rettighederne repository (læs og skriv), organization (læs) og user (læs). Tryk **Test forbindelsen**.
-4. Tjeklisten skal vise: kryptering ✅, nøgler ✅, rollefordeling ✅, fabrikkens arbejder ✅ klar, kodelager (Forgejo) ✅ skubbet. Arbejderen skubber første gang, når den har bygget organisationens fabrik, og derefter efter hver beslutning.
+4. I Redmine (som administrator): opret trackerne **Krav**, **Opgave** og **Kravændring** under Administration → Trackere, og lav en API-nøgle til en administrator. Under Administration → **Redmine** i DOR: adresse, nøglen og et projekt til DOR's fejlsager. DOR opretter selv et Redmine-projekt pr. DOR-projekt.
+5. Tjeklisten skal vise: kryptering ✅, nøgler ✅, rollefordeling ✅, fabrikkens arbejder ✅ klar, kodelager (Forgejo) ✅ skubbet, projektvisning (Redmine) ✅. Arbejderen skubber første gang, når den har bygget organisationens fabrik, og derefter efter hver beslutning.
 
 Rådene og kontrollerne kalder deres modeller med nøglerne i DOR; kodeagenterne får deres nøgle fra DOR pr. job og kun i hukommelsen.
 
@@ -49,7 +50,7 @@ Vælg projektet, upload `docs/plan/kravspec/husregel-register.yaml` og start pip
 4. **Afslut milestonen**: genbasering på main, hele testsuiten, niveau 2 på helheden, systemarkitekt, produktejer, tjekliste og release.
 5. **Godkend milestonen** og **Flet til main**: projektets `main` spoles frem til den godkendte milestone, `known-good/husregel-register-M1` sættes, og der tages backup (git bundle, tilstand, release-bevis).
 
-Hver beslutning udføres af arbejderen med den, der besluttede, som aktør; udfaldet står under **Beslutninger** og i kørselsloggen. Kørselsloggen viser hvert skridt (se [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md)), og agentlogs (prompt, forløb, diff) åbnes fra hændelsen. Fabrikken holder selv projektets repository (et pr. DOR-projekt i `factory-data`) og skubber det til Forgejo efter hver beslutning; der flettes intet i Forgejo (beslutning 44).
+Redmine viser projektets krav, milestone og opgaver og opdateres efter hver beslutning og hvert femte minut; ændringer foretages i DOR, ikke i Redmine. Hver beslutning udføres af arbejderen med den, der besluttede, som aktør; udfaldet står under **Beslutninger** og i kørselsloggen. Kørselsloggen viser hvert skridt (se [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md)), og agentlogs (prompt, forløb, diff) åbnes fra hændelsen. Fabrikken holder selv projektets repository (et pr. DOR-projekt i `factory-data`) og skubber det til Forgejo efter hver beslutning; der flettes intet i Forgejo (beslutning 44).
 
 ## Tillæg: kommandolinjen og arbejder på værten
 

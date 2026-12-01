@@ -277,3 +277,26 @@ def test_the_board_starts_and_merges_the_milestone_from_the_gui() -> None:
     assert runner._workspaces.refs["refs/heads/main"] == head  # fast-forward
     assert runner.calls[-1] == ("mark_merged", "M1", head, "soren")
     assert api.finished["c3"]["status"] == "done"
+
+
+def test_only_the_worker_rereads_the_pipelines(monkeypatch) -> None:
+    """The API persists its own changes; the worker must read them again."""
+    from execution.factory_follow import refresh
+
+    class Orchestrator:
+        _state_store = object()
+        restored = 0
+
+        def _restore(self):
+            self.restored += 1
+
+    orchestrator = Orchestrator()
+    monkeypatch.setenv("DOR_RUNTIME_ROLE", "api")
+    refresh(orchestrator)
+    assert orchestrator.restored == 0
+    monkeypatch.setenv("DOR_RUNTIME_ROLE", "factory-worker")
+    refresh(orchestrator)
+    assert orchestrator.restored == 1
+    orchestrator._state_store = None
+    refresh(orchestrator)
+    assert orchestrator.restored == 1

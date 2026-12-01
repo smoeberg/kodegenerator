@@ -43,6 +43,9 @@ def pipeline_snapshot(
     from api.schemas.pipeline import PipelineStatusResponse
 
     orchestrator = _create_pipeline_orchestrator(dor, organization_id)
+    # The worker is its own process: its orchestrator holds the pipelines as
+    # they were when it was built. Read what the API has decided since.
+    refresh(orchestrator)
     try:
         workflow = _workflow_for_organization(
             orchestrator, workflow_id, organization_id
@@ -73,6 +76,42 @@ def pipeline_snapshot(
         for gate in workflow.gates
     ]
     return {"pipeline": pipeline, "gates": gates}
+
+
+def refresh(orchestrator: Any) -> None:
+    """In the factory worker, reload the pipelines from their shared store.
+
+    The API process changes and persists them itself, so only a separate
+    process (the factory worker) needs to read them again.
+    """
+    if os.getenv("DOR_RUNTIME_ROLE", "").strip().lower() != "factory-worker":
+        return
+    if getattr(orchestrator, "_state_store", None) is not None:
+        orchestrator._restore()
+
+
+def organization_pipelines(dor: Any, organization_id: str) -> list[dict[str, Any]]:
+    """Every pipeline of the organization with its context, freshly read."""
+    from api.endpoints.pipeline import _create_pipeline_orchestrator
+
+    orchestrator = _create_pipeline_orchestrator(dor, organization_id)
+    refresh(orchestrator)
+    result = []
+    for workflow in list(orchestrator._workflows.values()):
+        metadata = dict(workflow.metadata or {})
+        context = dict(workflow.context or {})
+        owner = metadata.get("organization_id") or context.get("organization_id")
+        if owner != organization_id:
+            continue
+        result.append(
+            {
+                "workflow_id": workflow.id,
+                "updated_at": workflow.updated_at.isoformat(),
+                "state": getattr(workflow.current_state, "value", str(workflow.current_state)),
+                "context": context,
+            }
+        )
+    return result
 
 
 class SnapshotPipelineApi:

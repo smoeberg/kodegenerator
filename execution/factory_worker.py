@@ -185,7 +185,9 @@ class OrganizationWorker:
         self.events = backend.events
         self._milestones = backend.milestones
         self._runs: dict[str, tuple[Any, Any, Path]] = {}
+        self._run_store = store
         self.forgejo: dict[str, Any] | None = None
+        self.redmine: dict[str, Any] | None = None
         check_ready(organization_id, setup)
 
     def _project(self, key: str | None) -> tuple[Any, Any, Path]:
@@ -241,6 +243,40 @@ class OrganizationWorker:
             ),
         }
         return self.forgejo
+
+    def show_in_redmine(self) -> dict[str, Any] | None:
+        """Bring the projects' Redmine view up to date, if Redmine is set up."""
+        from services.redmine_projection import project_all
+
+        result = project_all(self._dor, self._run_store, self.organization_id)
+        self.redmine = result
+        if result is None:
+            return None
+        changed = {
+            key: counts
+            for key, counts in result["projects"].items()
+            if counts["created"] or counts["updated"]
+        }
+        if changed:
+            self.events.emit(
+                "redmine_synced",
+                "Redmine opdateret: "
+                + "; ".join(
+                    f"{key} ({c['created']} oprettet, {c['updated']} ændret)"
+                    for key, c in changed.items()
+                ),
+                milestone_id="factory",
+                projects=changed,
+            )
+        if not result["ok"]:
+            self.events.emit(
+                "redmine_sync_failed",
+                f"Redmine kunne ikke opdateres: {result['detail']}",
+                level="error",
+                milestone_id="factory",
+                detail=result["detail"],
+            )
+        return result
 
     def _log_push(self, result: Mapping[str, Any]) -> None:
         if result["ok"]:
@@ -327,6 +363,40 @@ def _mirror_due(org: Any, *, sleep_interval: float) -> bool:
     return time.monotonic() - last >= max(RETRY_MIRROR_SECONDS, sleep_interval)
 
 
+REDMINE_SECONDS = 300.0
+
+
+def _redmine(org: Any) -> None:
+    """Best effort, like the push: Redmine is a view and never stops the work."""
+    show = getattr(org, "show_in_redmine", None)
+    if show is None:
+        return
+    org._redmine_at = time.monotonic()
+    try:
+        show()
+    except Exception as exc:  # noqa: BLE001 - reported to the admin, retried later
+        org.redmine = {"ok": False, "detail": f"{type(exc).__name__}: {exc}", "projects": {}}
+
+
+def _redmine_due(org: Any) -> bool:
+    """The pipelines move in the API too, so the view is refreshed every few minutes."""
+    if getattr(org, "show_in_redmine", None) is None:
+        return False
+    return time.monotonic() - getattr(org, "_redmine_at", 0.0) >= REDMINE_SECONDS
+
+
+def _redmine_status(org: Any) -> dict[str, Any] | None:
+    result = getattr(org, "redmine", None)
+    if not result:
+        return None
+    return {
+        "ok": result.get("ok"),
+        "at": result.get("at"),
+        "projects": sorted((result.get("projects") or {}).keys()),
+        "detail": result.get("detail"),
+    }
+
+
 def _forgejo_status(org: Any) -> dict[str, Any] | None:
     result = getattr(org, "forgejo", None)
     if not result:
@@ -380,8 +450,11 @@ def serve(
             org = built.get(organization_id)
             if org is not None and _mirror_due(org, sleep_interval=interval):
                 _mirror(org)
+            if org is not None and _redmine_due(org):
+                _redmine(org)
             if org is not None:
                 status["forgejo"] = _forgejo_status(org)
+                status["redmine"] = _redmine_status(org)
             report_status(dor, organization_id, status)
             if org is None:
                 continue
@@ -396,7 +469,9 @@ def serve(
                 )
                 handle(command, org.queue, events=org.events, run=org.run)
                 _mirror(org)
+                _redmine(org)
                 status["forgejo"] = _forgejo_status(org)
+                status["redmine"] = _redmine_status(org)
                 report_status(dor, organization_id, status)
         if once and not busy:
             return handled

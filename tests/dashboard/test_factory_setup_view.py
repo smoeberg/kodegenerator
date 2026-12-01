@@ -71,8 +71,10 @@ def test_the_checklist_says_what_is_missing() -> None:
             "status": "ready",
             "heartbeat_at": "2026-12-01T10:00:00+00:00",
             "forgejo": {"ok": True, "repository": "fabrik/husregel-register"},
+            "redmine": {"ok": True, "projects": ["husregel-register"]},
         },
         "forgejo": {"configured": True},
+        "redmine": {"configured": True},
     }
     now = datetime(2026, 12, 1, 10, 1, tzinfo=timezone.utc)
     assert all(line["klar"] for line in readiness(done, now=now))
@@ -175,3 +177,14 @@ def test_the_checklist_says_where_the_code_is_stored() -> None:
     assert not failed["klar"] and "refs/heads/main" in failed["hvad"]
     ok = forgejo_line({"configured": True}, {"forgejo": {"ok": True, "repository": "fabrik/p"}})
     assert ok["klar"] and "fabrik/p" in ok["hvad"]
+
+
+def test_the_checklist_says_whether_redmine_shows_the_projects() -> None:
+    from dashboard.factory_setup_view import redmine_line
+
+    assert "Administration → Redmine" in redmine_line(None, None)["hvad"]
+    assert "endnu ikke" in redmine_line({"configured": True}, {})["hvad"]
+    failed = redmine_line({"configured": True}, {"redmine": {"ok": False, "detail": "mangler «Krav»"}})
+    assert not failed["klar"] and "«Krav»" in failed["hvad"]
+    empty = redmine_line({"configured": True}, {"redmine": {"ok": True, "projects": []}})
+    assert empty["klar"] and "intet projekt" in empty["hvad"]

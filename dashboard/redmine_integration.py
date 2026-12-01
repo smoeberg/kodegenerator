@@ -85,7 +85,12 @@ def render_redmine_integration(client: DORAPIClient) -> None:
         return
     organization_id = str(st.session_state.get("organization_id") or "").strip()
     st.markdown("### Redmine")
-    st.caption("URL, external project ID og credential administreres via backenden. API-nøglen gemmes krypteret og vises aldrig igen.")
+    st.caption(
+        "Redmine viser projekterne; DOR beslutter. Hvert DOR-projekt med en fabrik får sit eget "
+        "Redmine-projekt, oprettet af DOR, med krav, milestones (som versioner) og opgaver. "
+        "Det eneste, DOR læser fra Redmine, er sager i ændringstrackeren. "
+        "API-nøglen skal tilhøre en Redmine-administrator; den gemmes krypteret og vises aldrig igen."
+    )
     if not organization_id:
         st.warning("Status kan ikke fastslås")
         return
@@ -105,12 +110,23 @@ def render_redmine_integration(client: DORAPIClient) -> None:
         st.info("Der findes en ældre serverkonfiguration. Gem formularen nedenfor for at flytte den ind i DORs indstillinger.")
     with st.form(f"redmine-settings-{organization_id}"):
         url = st.text_input("Redmine-adresse", value=str(config.get("url") or ""), placeholder="https://redmine.example.dk")
-        project_id = st.text_input("Projekt-ID", value=str(config.get("project_id") or ""), help="Redmines eksterne projekt-identifikator.")
+        project_id = st.text_input("Projekt til fejlsager", value=str(config.get("project_id") or ""), help="Det Redmine-projekt, DOR's fejlsager oprettes i. Projekternes egne Redmine-projekter opretter DOR selv.")
         key_label = "Ny API-nøgle (lad feltet være tomt for at beholde den gemte)" if config.get("api_key_configured") else "API-nøgle"
         api_key = st.text_input(key_label, type="password")
+        trackers = dict(config.get("trackers") or {})
+        st.markdown("**Trackere i Redmine** (oprettes under Administration → Trackere i Redmine)")
+        tracker_cols = st.columns(3)
+        requirement = tracker_cols[0].text_input("Krav", value=str(trackers.get("requirement") or "Krav"))
+        task = tracker_cols[1].text_input("Opgaver", value=str(trackers.get("task") or "Opgave"))
+        change = tracker_cols[2].text_input("Kravændringer", value=str(trackers.get("change") or "Kravændring"))
         saved = st.form_submit_button("Gem Redmine-indstillinger", type="primary")
     if saved:
-        body: dict[str, Any] = {"organization_id": organization_id, "url": url.strip(), "project_id": project_id.strip()}
+        body: dict[str, Any] = {
+            "organization_id": organization_id,
+            "url": url.strip(),
+            "project_id": project_id.strip(),
+            "trackers": {"requirement": requirement.strip(), "task": task.strip(), "change": change.strip()},
+        }
         if api_key.strip():
             body["api_key"] = api_key.strip()
         try:
