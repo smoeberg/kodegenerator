@@ -1,6 +1,9 @@
 # domain/capability.py
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from domain.organization import Organization
 from datetime import datetime
 from enum import Enum, auto
 

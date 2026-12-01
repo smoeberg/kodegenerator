@@ -32,3 +32,6 @@ var/agent-logs/
 var/milestones/
 var/backup/
 coverage.xml
+
+# Mypy baseline gate cache
+.mypy-gate-cache/

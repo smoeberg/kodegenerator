@@ -7,7 +7,12 @@ Intents are the entry point for all DOR operations.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from domain.actor import Actor
+    from domain.organization import Organization
+    from domain.workflow import Workflow
 from datetime import datetime, timezone
 from enum import Enum, auto
 import uuid

@@ -7,7 +7,10 @@ Roles are assigned to Actors and determine what they can do in DOR.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from domain.organization import Organization
 from datetime import datetime, timezone
 import uuid
 
