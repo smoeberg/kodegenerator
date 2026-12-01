@@ -19,6 +19,7 @@ def test_the_factory_worker_lifts_only_what_bubblewrap_needs() -> None:
         "no-new-privileges:true",
         "seccomp=unconfined",
         "apparmor=unconfined",
+        "systempaths=unconfined",
     }
     assert worker["cap_drop"] == ["ALL"] and "cap_add" not in worker
     assert worker.get("privileged") is not True
