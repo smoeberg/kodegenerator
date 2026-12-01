@@ -22,8 +22,36 @@ def test_summary_counts_only_canonical_execution_rows():
     }
 
 
-def test_summary_handles_empty_and_unknown_states():
+def test_empty_source_is_a_verified_zero():
     assert summarize_executions([]) == {
         "workflows": 0, "active": 0, "attention": 0, "failed": 0, "open_tasks": 0,
     }
-    assert summarize_executions([{"current_state": None}])["active"] == 1
+
+
+def test_unavailable_source_is_unknown_not_zero():
+    assert summarize_executions(None) == {
+        "workflows": None,
+        "active": None,
+        "attention": None,
+        "failed": None,
+        "open_tasks": None,
+    }
+
+
+def test_missing_fields_do_not_become_zero_or_healthy_counts():
+    summary = summarize_executions([{"workflow_id": "w-1", "current_state": None}])
+    assert summary == {
+        "workflows": 1,
+        "active": None,
+        "attention": None,
+        "failed": None,
+        "open_tasks": None,
+    }
+
+
+def test_negative_and_malformed_task_counts_are_unknown():
+    rows = [
+        {"current_state": "running", "action_required": "none", "task_open": -1},
+        {"current_state": "released", "action_required": "none", "task_open": "?"}
+    ]
+    assert summarize_executions(rows)["open_tasks"] is None
