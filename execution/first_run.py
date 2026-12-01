@@ -396,6 +396,34 @@ def environment_lines(config: Mapping[str, Any]) -> list[str]:
 READY_STATE = "contracts_approved"
 
 
+def approved_baseline(context: Mapping[str, Any], fingerprint: str) -> None:
+    """Implementation starts only on an approved baseline (decision 49).
+
+    The board's approval of the requirements gate must name this exact spec,
+    and the spec must still pass the requirements validator. A spec that was
+    approved before the validator existed, or changed after its approval, is
+    refused; so is a ``status: approved`` that only the document claims.
+    """
+    from domain.requirements_readiness import assess
+
+    approvals = [
+        a
+        for a in context.get("gate_approvals") or []
+        if a.get("gate_id") == "gate_requirements_approval"
+    ]
+    if not any(a.get("requirements_fingerprint") == fingerprint for a in approvals):
+        raise FirstRunError(
+            "the requirements are not an approved baseline: the board's approval "
+            "does not name this version of the requirements"
+        )
+    readiness = assess(context.get("requirements") or {})
+    if not readiness["ready"]:
+        raise FirstRunError(
+            "the approved requirements no longer pass the requirements validator: "
+            + "; ".join(f"{f['ref']}: {f['message']}" for f in readiness["blocking"][:3])
+        )
+
+
 def verified_pipeline(api: Api, workflow_id: str) -> dict[str, Any]:
     """The approved pipeline, read from DOR itself and checked for consistency.
 
@@ -466,6 +494,7 @@ def verified_pipeline(api: Api, workflow_id: str) -> dict[str, Any]:
     wrong = [name for name, (stated, actual) in checks.items() if stated != actual]
     if wrong:
         raise FirstRunError(f"the pipeline status does not add up: {', '.join(wrong)}")
+    approved_baseline(context, requirements_fingerprint(kravspec))
     return {
         "workflow_id": workflow_id,
         "work_plan": plan,

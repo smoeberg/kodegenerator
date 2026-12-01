@@ -35,6 +35,7 @@ from generation.test_generator import ContractTestGenerator
 from runtime.pipeline_orchestrator import PipelineOrchestrator
 from services.bot_llm_runtime import bound_model
 from services.llm_adapters import LLMResponse
+from tests.kravspec_fixtures import ready_yaml
 
 REQS = ["REG-01", "REG-02", "REG-03"]
 KRAVSPEC = {
@@ -398,7 +399,7 @@ def test_same_producer_cannot_control_its_own_contracts() -> None:
 # --------------------------------------------------------------------- #
 # Pipeline integration
 # --------------------------------------------------------------------- #
-YAML = "\n".join(
+YAML_RAW = "\n".join(
     [
         "project_name: husregel-register",
         "project_description: Register",
@@ -410,6 +411,7 @@ YAML = "\n".join(
         ],
     ]
 )
+YAML = ready_yaml(YAML_RAW)
 
 
 class _Runtime:

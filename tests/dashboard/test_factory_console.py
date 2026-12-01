@@ -391,3 +391,19 @@ def test_work_plan_is_shown_with_sprints_packages_and_critical_path() -> None:
     at = _app(_client({("GET", f"/pipeline/{WF}"): status}))
     assert not at.exception
     assert any(m.label == "Kodere parallelt" and m.value == "2" for m in at.metric)
+
+
+def test_the_inbox_shows_the_requirements_validator_blocking_first() -> None:
+    from dashboard.factory_console import readiness_lines
+
+    assert readiness_lines(None)[0][0] == "warning"
+    lines = readiness_lines(
+        {
+            "ready": False,
+            "blocking": [{"code": "missing_section", "ref": "scope", "message": "Scope mangler"}],
+            "warnings": [{"code": "vague_wording", "ref": "K-1", "message": "hurtig"}],
+            "notes": [{"code": "no_data_section", "ref": "data", "message": "Ingen data"}],
+        }
+    )
+    assert [level for level, _ in lines] == ["error", "warning", "info"]
+    assert lines[0][1] == "scope: Scope mangler"

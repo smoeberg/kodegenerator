@@ -206,7 +206,10 @@ def approved_pipeline():
     from domain.requirements_provenance import requirements_fingerprint
     from execution.role_dialogue import fingerprint
     from execution.task_compiler import compile_work_plan
-    from tests.execution.test_contract_council import KRAVSPEC, contracts
+    from tests.execution.test_contract_council import KRAVSPEC as RAW, contracts
+    from tests.kravspec_fixtures import ready_spec
+
+    KRAVSPEC = ready_spec(RAW)
 
     architecture = {"modules": [{"module_id": "rules"}, {"module_id": "metrics"}]}
     plan = compile_work_plan(
@@ -244,6 +247,14 @@ def approved_pipeline():
                     "fingerprint": requirements_fingerprint(KRAVSPEC),
                 },
                 "architecture": {"council": {"proposal": architecture}},
+                # Decision 49: the board approved this exact version.
+                "gate_approvals": [
+                    {
+                        "gate_id": "gate_requirements_approval",
+                        "decision": "approved",
+                        "requirements_fingerprint": requirements_fingerprint(KRAVSPEC),
+                    }
+                ],
             },
         }
     )
@@ -453,3 +464,24 @@ def test_register_worker_stores_the_credential_without_showing_it(tmp_path) -> N
     assert env.stat().st_mode & 0o777 == 0o600
     with pytest.raises(FirstRunError, match="already holds a worker credential"):
         register_worker(FakeApi(), api_url="http://x", env_file=env)
+
+
+
+def test_implementation_starts_only_on_an_approved_baseline() -> None:
+    """Decision 49: the board's approval must name this version of the requirements."""
+    import pytest as _pytest
+
+    from execution.first_run import FirstRunError
+
+    for change, reason in (
+        (lambda c: c.pop("gate_approvals"), "not an approved baseline"),
+        (
+            lambda c: c["gate_approvals"][0].update(requirements_fingerprint="0" * 64),
+            "not an approved baseline",
+        ),
+        (lambda c: c["gate_approvals"][0].pop("requirements_fingerprint"), "not an approved baseline"),
+    ):
+        body = approved_pipeline()
+        change(body["context"])
+        with _pytest.raises(FirstRunError, match=reason):
+            verified_pipeline(FakeApi(body, GATES), "wf-1")

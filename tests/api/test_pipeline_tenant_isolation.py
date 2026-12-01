@@ -12,8 +12,9 @@ from domain.organization import Organization
 from infrastructure.persistence.models import PipelineRuntimeStateModel
 from runtime.core import DORRuntime
 from runtime.pipeline_registry import get_pipeline_registry, reset_pipeline_registry
+from tests.kravspec_fixtures import ready_yaml
 
-_REQUIREMENTS = """
+_REQUIREMENTS = ready_yaml("""
 project_name: tenant-isolation
 project_description: prove pipeline tenant isolation
 requirements:
@@ -21,7 +22,7 @@ requirements:
     description: isolate pipeline state
     acceptance_criteria:
       - tenant state never crosses organization boundaries
-"""
+""")
 
 
 def _runtime(tmp_path, monkeypatch) -> DORRuntime:

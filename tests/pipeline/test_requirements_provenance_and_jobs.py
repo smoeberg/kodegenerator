@@ -26,8 +26,9 @@ from domain.task import TaskStatus
 from runtime.pipeline_orchestrator import PipelineOrchestrator
 from runtime.pipeline_registry import PipelineAwareQueue
 from services.swarm_task_queue import SwarmTaskQueue
+from tests.kravspec_fixtures import ready_yaml
 
-YAML_SPEC = """
+YAML_SPEC = ready_yaml("""
 project_name: Demo
 project_description: A demo pipeline
 version: "1.0"
@@ -38,7 +39,7 @@ requirements:
   - id: R2
     description: User can log out
     acceptance_criteria: ["POST /logout returns 204"]
-"""
+""")
 
 CHANGED_SPEC = YAML_SPEC.replace("User can log out", "User can log out everywhere")
 

@@ -35,6 +35,7 @@ from services.bot_llm_runtime import (
     resolve_bot_model,
 )
 from services.llm_adapters import LLMResponse
+from tests.kravspec_fixtures import ready_yaml
 
 KRAVSPEC = {
     "project_name": "husregel-register",
@@ -300,7 +301,7 @@ def test_every_agent_call_is_a_job_with_its_own_session_and_evidence() -> None:
 # --------------------------------------------------------------------- #
 # Pipeline integration
 # --------------------------------------------------------------------- #
-YAML = """
+YAML = ready_yaml("""
 project_name: husregel-register
 project_description: Register
 version: "1.0"
@@ -314,7 +315,7 @@ requirements:
   - id: REG-03
     description: Measurements
     acceptance_criteria: ["c"]
-"""
+""")
 
 
 class _Runtime:

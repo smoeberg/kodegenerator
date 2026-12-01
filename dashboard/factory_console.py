@@ -652,12 +652,56 @@ def _render_inbox(
             )
             if item.description:
                 st.caption(item.description)
+            ready = True
+            if item.gate_id == "gate_requirements_approval":
+                try:
+                    status = pipeline_status(client, organization_id, item.workflow_id)
+                except FactoryConsoleError as exc:
+                    st.error(str(exc))
+                    continue
+                readiness = (status.get("context") or {}).get("requirements_readiness")
+                ready = render_readiness(st, readiness)
             approve_col, reject_col = st.columns(2)
             key = f"{item.workflow_id}_{item.gate_id}"
-            if approve_col.button("✅ Godkend", key=f"factory_approve_{key}"):
+            if approve_col.button(
+                "✅ Godkend", key=f"factory_approve_{key}", disabled=not ready
+            ):
                 _decide(st, client, organization_id, item, approve=True)
             if reject_col.button("❌ Afvis", key=f"factory_reject_{key}"):
                 _decide(st, client, organization_id, item, approve=False)
+
+
+def readiness_lines(readiness: Mapping[str, Any] | None) -> list[tuple[str, str]]:
+    """(level, text) lines of the requirements validator's result, blocking first."""
+    if not readiness:
+        return [("warning", "Kravspec'en er ikke vurderet af kravvalidatoren endnu.")]
+    lines: list[tuple[str, str]] = []
+    for level, key in (("error", "blocking"), ("warning", "warnings"), ("info", "notes")):
+        for finding in readiness.get(key) or []:
+            lines.append((level, f"{finding['ref']}: {finding['message']}"))
+    return lines
+
+
+def render_readiness(st, readiness: Mapping[str, Any] | None) -> bool:
+    """Show the validator's result; True when the spec is ready for approval."""
+    ready = bool((readiness or {}).get("ready"))
+    blocking = len((readiness or {}).get("blocking") or [])
+    if readiness and ready:
+        st.success(
+            f"Klar til godkendelse (kravvalidator v{readiness.get('validator_version')}, "
+            f"version `{str(readiness.get('requirements_fingerprint'))[:12]}`). "
+            "Godkendelsen gælder netop denne version."
+        )
+    elif readiness:
+        st.error(f"Ikke klar til godkendelse: {blocking} blokering(er). Afvis, og ret kravspec'en.")
+    for level, text in readiness_lines(readiness):
+        if level == "error":
+            st.markdown(f"- ⛔ {text}")
+        elif level == "warning":
+            st.markdown(f"- ⚠️ {text}")
+        else:
+            st.caption(f"ℹ️ {text}")
+    return ready
 
 
 def _decide(
@@ -742,6 +786,8 @@ def _render_configuration(
         )
     else:
         st.warning("Pipelinen har ingen bundet kravspec-revision.")
+    st.markdown("**Kravvalidatoren**")
+    render_readiness(st, (status.get("context") or {}).get("requirements_readiness"))
     history = requirements_history(status)
     if history:
         st.markdown("**Tidligere revisioner**")

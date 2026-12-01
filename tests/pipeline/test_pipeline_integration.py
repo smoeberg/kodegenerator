@@ -8,6 +8,7 @@ from execution.pipeline_executors import build_pipeline_executor_registry
 from runtime.pipeline_orchestrator import PipelineOrchestrator
 from runtime.pipeline_state_store import PipelineStateStore
 from services.task_execution_service import DictTaskExecutorFactory
+from tests.kravspec_fixtures import ready_yaml
 
 
 class _FakeRuntime:
@@ -29,14 +30,14 @@ class _FakeRuntime:
         return wf
 
 
-YAML_SPEC = """
+YAML_SPEC = ready_yaml("""
 project_name: Demo
 project_description: A demo pipeline
 requirements:
   - id: R1
     description: User can log in
     acceptance_criteria: ["GET /health returns 200"]
-"""
+""")
 
 
 @pytest.fixture()

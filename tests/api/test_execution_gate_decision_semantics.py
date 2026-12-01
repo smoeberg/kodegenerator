@@ -12,7 +12,20 @@ from domain.pipeline_gates import get_pipeline_gates
 from domain.pipeline_states import PipelineState
 from domain.pipeline_transitions import get_pipeline_transitions
 from domain.workflow import Workflow
+from domain.requirements_provenance import requirements_fingerprint
+from domain.requirements_readiness import VALIDATOR_VERSION, RequirementsNotReady
 from runtime.pipeline_orchestrator import PipelineOrchestrator
+from tests.kravspec_fixtures import ready_spec
+
+SPEC = ready_spec(
+    {
+        "project_name": "gates",
+        "project_description": "Gate semantics",
+        "requirements": [{"id": "R1", "description": "Decide", "acceptance_criteria": ["it is decided"]}],
+    }
+)
+# The requirements gate records which spec, and which validator, it decided on.
+BOUND = {"requirements_fingerprint": requirements_fingerprint(SPEC), "validator_version": VALIDATOR_VERSION}
 
 
 class MemoryStore:
@@ -42,7 +55,7 @@ def build_orchestrator() -> tuple[PipelineOrchestrator, Workflow]:
         states=list(PipelineState),
         transitions=get_pipeline_transitions(),
         gates=get_pipeline_gates(),
-        context={"organization_id": "org-1"},
+        context={"organization_id": "org-1", "requirements": SPEC},
         metadata={"organization_id": "org-1"},
         created_at=now,
         updated_at=now,
@@ -78,6 +91,7 @@ def test_rejected_gate_is_recorded_but_does_not_advance() -> None:
             "approver": "alice",
             "decision": "rejected",
             "round": 1,
+            **BOUND,
         }
     ]
     assert "gate_approvals" not in workflow.context
@@ -111,6 +125,7 @@ def test_approved_gate_advances_pipeline_and_records_approval() -> None:
         "approver": "alice",
         "decision": "approved",
         "round": 1,
+        **BOUND,
     }
     assert orch.get_blocking_gate(workflow.id) is None
 
@@ -171,6 +186,7 @@ def test_retry_opens_new_pending_round_without_advancing() -> None:
             "approver": "alice",
             "decision": "rejected",
             "round": 1,
+            **BOUND,
         }
     ]
     assert workflow.context["gate_retry_history"] == [
@@ -243,12 +259,14 @@ def test_second_round_can_be_approved_without_erasing_first_rejection() -> None:
             "approver": "alice",
             "decision": "rejected",
             "round": 1,
+            **BOUND,
         },
         {
             "gate_id": gate_id,
             "approver": "carol",
             "decision": "approved",
             "round": 2,
+            **BOUND,
         },
     ]
     assert orch.get_gate_round(workflow.id, gate_id) == 2
@@ -474,3 +492,21 @@ def test_decide_endpoint_emits_rejection_without_claiming_advance(monkeypatch) -
             },
         )
     ]
+
+
+
+def test_the_board_cannot_approve_requirements_that_are_not_ready() -> None:
+    """Decision 49: readiness is checked in the core, whatever the way in."""
+    orch, workflow = build_orchestrator()
+    workflow.context["requirements"] = {
+        "project_name": "x",
+        "project_description": "x",
+        "requirements": [{"id": "R1", "description": "x", "acceptance_criteria": ["no id"]}],
+    }
+    with pytest.raises(RequirementsNotReady, match="ikke klar til godkendelse"):
+        orch.decide_gate(workflow.id, "gate_requirements_approval", approver="alice", decision="approved")
+    assert gate(workflow, "gate_requirements_approval").decision_id is None
+    assert workflow.current_state == PipelineState.REQUIREMENTS_VALIDATED
+    assert workflow.context["requirements_readiness"]["ready"] is False
+    # Rejecting is always possible: the board may send it back.
+    orch.decide_gate(workflow.id, "gate_requirements_approval", approver="alice", decision="rejected")
