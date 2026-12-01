@@ -7,6 +7,7 @@ env/
 venv/
 ENV/
 .venv
+.venv-test-ci/
 *.db
 *.sqlite3
 .pytest_cache/
@@ -30,3 +31,4 @@ var/agent-logs/
 # Milestone state and backups (DOR_MILESTONE_DIR, DOR_BACKUP_DIR defaults)
 var/milestones/
 var/backup/
+coverage.xml
