@@ -40,7 +40,7 @@ Rådene og kontrollerne kalder deres modeller med nøglerne i DOR; kodeagenterne
 
 ## 4. Kravspec til kontrakter (GUI: Fabrik → Start pipeline)
 
-Vælg projektet, upload `docs/plan/kravspec/husregel-register.yaml` og start pipelinen. Kun projekter, der bruger en fabrik, som kan køre, kan vælges. Arkitekturrådet, kontraktrådet og opgaveproducenten kører med rollefordelingen; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan) under **Godkendelsesindbakke**. Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
+Vælg projektet, upload `docs/plan/kravspec/husregel-register.yaml` og start pipelinen. Under **Godkendelsesindbakke** viser krav-gaten kravvalidatorens resultat: blokeringer, advarsler og noter. Godkend er kun muligt, når der ingen blokeringer er, og godkendelsen gælder netop den viste version. Husregel-kravspec'en har ingen blokeringer og to noter (status i dokumentet ignoreres; ingen datasektion). Kun projekter, der bruger en fabrik, som kan køre, kan vælges. Arkitekturrådet, kontraktrådet og opgaveproducenten kører med rollefordelingen; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan) under **Godkendelsesindbakke**. Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
 
 ## 5. Milestonen (GUI: Fabrik → Kørsel)
 

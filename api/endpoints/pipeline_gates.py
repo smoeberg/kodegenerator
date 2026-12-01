@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.auth import User, get_current_active_user
 from api.dependencies import get_dor
 from domain.principal import Principal
+from domain.requirements_readiness import RequirementsNotReady
 from runtime.context import ContextError
 from runtime.core import DORRuntime, NotFoundError
 from runtime.pipeline_orchestrator import PipelineOrchestrator
@@ -108,6 +109,12 @@ def approve_gate(
             approver=current_user.username,
             decision=request.decision,
         )
+    except RequirementsNotReady as exc:
+        # Decision 49: the spec is not ready for approval; the findings say why.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "requirements_not_ready", "message": str(exc), "readiness": exc.result},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

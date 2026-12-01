@@ -6,8 +6,9 @@ import pytest
 
 from runtime.pipeline_orchestrator import PipelineOrchestrator
 from tests.pipeline.test_pipeline_integration import _FakeRuntime, YAML_SPEC
+from tests.kravspec_fixtures import ready_yaml
 
-V2_SPEC = """
+V2_SPEC = ready_yaml("""
 project_name: Demo v2
 project_description: Updated requirements
 requirements:
@@ -17,7 +18,7 @@ requirements:
   - id: R2
     description: User can log out
     acceptance_criteria: ["POST /logout returns 200"]
-"""
+""")
 
 
 def _orch() -> PipelineOrchestrator:

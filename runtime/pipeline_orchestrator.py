@@ -43,6 +43,8 @@ from domain.requirements_provenance import (
 from domain.task import Task, TaskStatus
 from domain.workflow import Workflow
 from runtime.core import DORRuntime
+from domain.requirements_readiness import RequirementsNotReady
+from domain.requirements_readiness import assess as assess_requirements
 from runtime.pipeline_state_store import PipelineStateStore
 from services.pipeline_adapter import PipelineAdapter
 from services.swarm_task_queue import QueuedTask
@@ -78,6 +80,9 @@ class PipelineSnapshotStore(Protocol):
     def save(self, snapshot: dict[str, Any]) -> None: ...
     def load(self) -> dict[str, Any] | None: ...
 
+
+
+REQUIREMENTS_GATE = "gate_requirements_approval"
 
 class PipelineOrchestrator:
     """Orchestrates the software factory pipeline."""
@@ -238,6 +243,7 @@ class PipelineOrchestrator:
             workflow.context["project_key"] = project_key or project_id
         self._workflows[workflow.id] = workflow
         self._bind_requirements(workflow, workflow.context["requirements"])
+        self._assess_requirements(workflow)
         # Validate requirements => REQUIREMENTS_VALIDATED
         self._transition(
             workflow,
@@ -287,6 +293,7 @@ class PipelineOrchestrator:
         self._adapter._validate_spec(spec)
         self._bind_requirements(workflow, spec)
         workflow.context["requirements"] = spec
+        self._assess_requirements(workflow)
         workflow.context["project_name"] = spec.get("project_name")
         workflow.context["requirements_version"] = spec.get("version", "1.0")
         workflow.updated_at = datetime.now(timezone.utc)
@@ -515,6 +522,14 @@ class PipelineOrchestrator:
             raise ValueError(f"Gate {gate_id} already decided ({existing})")
 
         current_round = self._gate_round(workflow, gate_id)
+        readiness = None
+        if gate_id == REQUIREMENTS_GATE:
+            # Decision 49: the board approves a spec that is ready, in this
+            # exact version. Checked here, so every way in (GUI, API, CLI) meets it.
+            readiness = self._assess_requirements(workflow)
+            if normalized_decision == "approved" and not readiness["ready"]:
+                self._persist()
+                raise RequirementsNotReady(readiness)
         gate.decision_id = f"decision-{workflow_id[:8]}-{gate_id}-r{current_round}"
         record = {
             "gate_id": gate_id,
@@ -522,6 +537,9 @@ class PipelineOrchestrator:
             "decision": normalized_decision,
             "round": current_round,
         }
+        if readiness is not None:
+            record["requirements_fingerprint"] = readiness["requirements_fingerprint"]
+            record["validator_version"] = readiness["validator_version"]
         workflow.context["gate_decision_history"] = list(
             workflow.context.get("gate_decision_history", []) or []
         ) + [record]
@@ -540,6 +558,13 @@ class PipelineOrchestrator:
             "approved": normalized_decision == "approved",
             "workflow_advanced": workflow.current_state != state_before,
         }
+
+    def _assess_requirements(self, workflow: Workflow) -> dict[str, Any]:
+        """Assess the bound spec and keep the result on the pipeline."""
+        spec = (workflow.context or {}).get("requirements") or {}
+        result = assess_requirements(spec)
+        workflow.context["requirements_readiness"] = result
+        return result
 
     def retry_gate(
         self,

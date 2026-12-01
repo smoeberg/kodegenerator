@@ -115,6 +115,7 @@ Der er fire parallelle spor: pipelinen (`/pipeline/start`), GUI-kæden (9 sider,
 46. Forgejo, Redmine-visningen, kravændringssagerne og ændringsløbet bygges før første gennemløb.
 47. Den manuelle Bot Catalog-flade (AI & Governance) er fjernet, så kataloget ikke har to redigeringssteder. AI-forbindelser, nøgler og modeller sættes op under Fabrik → Opsætning; roller defineres i fabrikkerne (beslutning 48).
 48. En fabrik er rolle-proces-logik som data: rollekatalog, proces, prompts og rollefordeling (beslutning 39). Fabrikker laves fra skabeloner under Fabrik → Fabrikker. Skabelonen Software kører i dag; en organisation kan definere sin egen fabrik med eget rollekatalog efter samme regler, og den kan køre, når den generelle procesmotor er bygget efter første gennemløb. Flere skabeloner (fx en marketingkampagne) kommer senere. Hvert DOR-projekt vælger sin fabrik; en pipeline startes på et projekt, og projektets milestones (`<nøgle>-M1`), repository i fabrikken og i Forgejo bærer projektets nøgle, som dannes af navnet, når fabrikken vælges, og derefter ligger fast.
+49. Byggegrundlaget skal være afklaret, valideret og godkendt, som tre adskilte beslutninger. Kravvalidatoren (regelbaseret: struktur, referencer, formelle betingelser) afgør, om en kravspec er *klar til godkendelse*: formål, scope, afgrænsning og aktører findes; hvert krav har acceptkriterier med id; id'er er unikke; ingen åbne spørgsmål blokerer (et udskudt spørgsmål har berørte krav, ansvarlig og begrundelse); antagelser, der skal bekræftes, er bekræftet. Uklare ord er advarsler, aldrig bevis for kvalitet. Styregruppens godkendelse af krav-gaten er den registrerede beslutning på netop den version (fingeraftryk og validatorversion står på godkendelsen); `status: approved` i dokumentet tæller ikke. Kontrollen sidder i kernen, så GUI, API og kommandolinje møder den, og implementering (milestonens start) afviser en kravspec, som godkendelsen ikke nævner. Kravafklaring (fra idé til første baseline) og ændringsløbet (fra én baseline til den næste) bygges som én mekanisme med samme validering og godkendelse; ændringer får desuden konsekvensanalyse. Husregel-kravspec'en er en referencecase, ikke facit.
 
 ## Arkitektur: styringslag over færdige agenter
 
@@ -413,6 +414,12 @@ En godkendt ændring giver en ny, uforanderlig kravspec-version. Den gamle marke
 6. **Kvittering:** Hvert led kvitterer for den nye version. Først når alle har kvitteret, starter næste sprint på de berørte dele.
 
 Hvert artefakt bærer den kravspec-version, det er lavet ud fra. I dag stopper pipelinen, hvis kravene ændres efter arkitekturen; det skal blive et styret ændringsløb.
+
+### Kravafklaring og ændring: én mekanisme (beslutning 49)
+
+Sagen er idéen. Produktejer-agenten fører afklaringen og bygger kravspec'en op: afklaret, mangler, foreslået, kræver beslutning. Et AI-forslag bliver aldrig bekræftet uden et menneske. En kontrolrolle fra en anden producent leder efter tvetydighed og modstrid med et fast vurderingsgrundlag og adgang til kilderne, og den skal synliggøre uenighed, ikke skrive den væk. Kravvalidatoren afgør, om udkastet er klar til godkendelse; styregruppen godkender en version, som bliver baseline. En godkendt version ændres aldrig; en ændring er en ny kandidatversion, og tidligere kørsler peger fortsat på den baseline, de brugte. Statusforløbet er kladde → under afklaring → klar til review → klar til godkendelse → godkendt baseline. Ved en ændring kommer konsekvensanalysen (trin 1–6 ovenfor) oven i.
+
+Formatet strammes undervejs: hvert krav får kilde, begrundelse og status (foreslået, afventer, bekræftet); kravspec'en får sektioner for data (herunder følsomme data) og for integrationer og driftsmiljø. Validatoren noterer i dag, når datasektionen mangler.
 
 ### Forudsætning
 

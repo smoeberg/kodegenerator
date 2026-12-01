@@ -41,8 +41,9 @@ from services.github_pr_contracts import PRResult, PRStatus
 from services.pipeline_worker import PipelineExecutorSynthesizer
 from services.swarm_task_queue import QueuedTaskStatus
 from services.worker_agent_daemon import WorkerAgent
+from tests.kravspec_fixtures import ready_yaml
 
-REQUIREMENTS_YAML = """
+REQUIREMENTS_YAML = ready_yaml("""
 project_name: Todo API
 project_description: Persistent authenticated Todo service
 requirements:
@@ -58,7 +59,7 @@ requirements:
     title: Get todo
     description: Fetch one todo over HTTP
     acceptance_criteria: ["GET /todos/{id} returns 200"]
-"""
+""")
 
 
 class HermeticImplementationRuntime:
