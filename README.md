@@ -45,7 +45,7 @@ EIRA Control Plane  (package: phase4/)
            │
            ├─ Phase 5 work-product lifecycle    phase5/
            ├─ Phase 6 execution sandbox         phase6/
-           └─ Phase 7 durable queue / workers   phase7/ + infrastructure/runtime
+           └─ Phase 7 durable queue / workers   infrastructure/runtime/
 ```
 
 **Canonical HTTP entrypoint:** `api/main.py` (health, auth, control_plane, workflows, implementation_agent).  
@@ -111,7 +111,7 @@ DOR følger en lagdelt arkitektur med klare adskillelser mellem domain, applicat
 |-------------|--------|
 | `domain/` | Domæneobjekter og kontrakter |
 | `phase4/` | EIRA control plane (authority, execution, agents, brain persistence) |
-| `phase5/`–`phase7/` | Work-product, sandbox, durable queue |
+| `phase5/`–`phase6/` + `infrastructure/runtime/` | Work-product, sandbox, durable queue |
 | `infrastructure/persistence/` | SQLAlchemy models, org-scoped repositories |
 | `api/` | Canonical HTTP surface (`main.py`) |
 | `runtime/` | Organization context, command/project runtimes |

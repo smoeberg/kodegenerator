@@ -35,3 +35,14 @@ skal man selv sørge for tilsvarende miljø.
 - Den kører ikke CodeQL, Bandit/pip-audit, PostgreSQL migration graph,
   SDK-proxy-matrix eller Branch coverage gate — det er separate CI-jobs.
 - Python 3.11 kræver en tolk på maskinen; CI kører den på push til `main`.
+
+## Om `DELIVERY_*`-filnavnene
+
+Efterprøvet 1. december 2026 på `main`: dokumentationen i repoet refererer
+videre til leverancebeviset gennem filen `docs/DELIVERY_********.md`, og den
+fil hedder faktisk med **otte bogstavelige stjerner** i navnet (sporet i git
+siden 6. september 2026, commits `b2b33f9`, `5d5bed7`, `6418686`). Det er
+altså ikke et jokertegn i denne tekst — filen findes præcis sådan. Dens
+komplement hedder `docs/DELIVERY_VERIFICATION_HANDOFF.md`. Ethvert fremtidigt
+opslag efter `DELIVERY_`-filer skal derfor escape stjernerne, ellers rammer
+glob'et de to konkrete filnavne og spørgsmålet opstår igen.
