@@ -207,6 +207,8 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
         "candidate": {
             "commit_sha": "a" * 40,
             "tree_sha": "b" * 40,
+            "commit_sha_after": "a" * 40,
+            "tree_sha_after": "b" * 40,
             "working_tree_sha256_before": "c" * 64,
             "working_tree_sha256_after": "c" * 64,
             "unchanged": True,
