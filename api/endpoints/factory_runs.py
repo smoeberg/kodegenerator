@@ -453,6 +453,25 @@ def list_execution_receipts(
 
 
 # --------------------------------------------------------------------- #
+# Incidents derived from immutable execution receipts
+# --------------------------------------------------------------------- #
+@router.get("/incidents")
+def list_incidents(
+    organization_id: str,
+    milestone_id: str | None = Query(default=None, max_length=128),
+    limit: int = Query(default=200, ge=1, le=500),
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """Read incidents only inside the organization authenticated by the path."""
+    return {
+        "incidents": store.list_incidents(
+            organization_id, milestone_id=milestone_id, limit=limit
+        )
+    }
+
+
+# --------------------------------------------------------------------- #
 # Agent logs
 # --------------------------------------------------------------------- #
 @router.put("/agent-logs/{digest}")
