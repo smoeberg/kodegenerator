@@ -827,7 +827,7 @@ class MilestoneRunner:
                 level="info" if suite["status"] == "passed" else "warning",
                 status=suite["status"],
                 exit_code=suite.get("exit_code"),
-                isolation=suite.get("isolation"),
+                sandbox=suite.get("sandbox"),
                 ignored=ignore,
                 output=tail(suite.get("output")),
             )
