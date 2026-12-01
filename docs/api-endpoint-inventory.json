@@ -1,5 +1,5 @@
 {
-  "count": 143,
+  "count": 145,
   "endpoints": [
     {
       "method": "GET",
@@ -729,6 +729,15 @@
       ]
     },
     {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "append_execution_receipt",
+      "path": "/api/v1/factory/organizations/{organization_id}/execution-receipts",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
       "name": "list_factories",
@@ -805,6 +814,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "list_events",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/events",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_execution_receipts",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/execution-receipts",
       "tags": [
         "factory_runs"
       ]
