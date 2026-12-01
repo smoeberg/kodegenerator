@@ -84,6 +84,23 @@ def _display_count(value: int | None) -> int | str:
     return value if value is not None else "—"
 
 
+def incident_table_rows(incidents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Project only safe, bounded incident fields into the read-only GUI."""
+    return [
+        {
+            "Incident": str(row.get("incident_id") or "—"),
+            "Status": str(row.get("status") or "unknown"),
+            "Alvor": str(row.get("severity") or "unknown"),
+            "Milestone": str(row.get("milestone_id") or "—"),
+            "Execution": str(row.get("execution_id") or "—"),
+            "Kandidat": str(row.get("candidate_commit_sha") or "—")[:12],
+            "Oprettet": str(row.get("created_at") or "—"),
+        }
+        for row in incidents
+        if isinstance(row, Mapping)
+    ]
+
+
 def _mapping(payload: Any) -> Mapping[str, Any] | None:
     return payload if isinstance(payload, Mapping) else None
 
@@ -186,6 +203,39 @@ def render_command_center(client: DORAPIClient) -> None:
         st.warning("Pipeline-status kan ikke fastslås, fordi datakilden ikke kunne læses.")
     else:
         st.info("Der er ingen eksekveringer i den aktive organisations pipeline.")
+
+    organization_id = str(st.session_state.get("organization_id") or "").strip()
+    incidents: list[dict[str, Any]] | None = None
+    if organization_id:
+        try:
+            payload = client.get(
+                f"/api/v1/factory/organizations/{organization_id}/incidents"
+            )
+            if isinstance(payload, Mapping) and isinstance(payload.get("incidents"), list):
+                incidents = [
+                    dict(row) for row in payload["incidents"]
+                    if isinstance(row, Mapping)
+                ]
+            else:
+                errors.append("Incident-endpointet returnerede et ugyldigt format.")
+        except DORAPIError as exc:
+            errors.append(f"Incidents kunne ikke hentes (HTTP {exc.status_code}).")
+        except Exception:
+            errors.append("Incidents kunne ikke hentes.")
+    else:
+        errors.append("Organisationens incident-scope kan ikke fastslås.")
+
+    st.markdown("### Incidents")
+    if incidents:
+        st.dataframe(
+            incident_table_rows(incidents),
+            hide_index=True,
+            use_container_width=True,
+        )
+    elif incidents is None:
+        st.warning("Incident-status kan ikke fastslås fra datakilden.")
+    else:
+        st.info("Der er ingen registrerede incidents i den aktive organisation.")
 
     for error in errors:
         st.warning(error)
