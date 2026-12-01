@@ -1051,3 +1051,46 @@ def decide_change_request(
     return _version_errors(
         lambda: requests.reject(organization_id, request_id, board=board.name, note=request.note)
     )
+
+
+@router.get("/projects/{project_id}/requirements/{version}/impact")
+def requirement_version_impact(
+    organization_id: str,
+    project_id: str,
+    version: int,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+    versions: Any = Depends(get_requirement_version_store),
+    runs: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """What a version changes downstream of the baseline it is based on (decision 49)."""
+    from domain.requirement_impact import impact
+    from execution.factory_follow import organization_pipelines
+
+    _project_or_404(dor, organization_id, project_id)
+    current = _version_errors(lambda: versions.get(organization_id, project_id, version))
+    if not current.get("based_on"):
+        return {"version": version, "based_on": None, "summary": ["Første version; der er intet at ændre."]}
+    base = versions.get(organization_id, project_id, current["based_on"])
+    own = sorted(
+        (
+            p
+            for p in organization_pipelines(dor, organization_id)
+            if p["context"].get("project_id") == project_id and p["context"].get("contracts")
+        ),
+        key=lambda p: p["updated_at"],
+    )
+    context = own[-1]["context"] if own else {}
+    proposal = ((context.get("contracts") or {}).get("council") or {}).get("proposal")
+    plan = context.get("work_plan")
+    milestone = None
+    if plan and plan.get("milestone_id"):
+        try:
+            milestone = runs.get_milestone(organization_id, str(plan["milestone_id"]))
+        except FactoryRunNotFound:
+            milestone = None
+    return {
+        "version": version,
+        "based_on": current["based_on"],
+        **impact(base["spec"], current["spec"], contracts=proposal, plan=plan, milestone=milestone),
+    }

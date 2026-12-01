@@ -140,3 +140,32 @@ def test_a_change_request_becomes_a_draft_and_is_settled_with_the_version(setup)
     rejected = client.post(f"{CR}/CR-2/decide", json={"decision": "rejected", "note": "uden for scope"}, headers=ALICE)
     assert rejected.json()["status"] == "rejected"
     assert client.post(f"{CR}/CR-2/decide", json={"decision": "take_in"}, headers=ALICE).status_code == 409
+
+
+def test_the_board_sees_the_consequences_before_it_decides(setup, monkeypatch) -> None:  # noqa: F811
+    from execution import factory_follow
+
+    client, sessions = setup
+    _project(sessions, "husregel", "Husregel-register")
+    client.post(BASE, json=body(READY), headers=CAROL)
+    approve(client, 1)
+    assert client.get(f"{BASE}/1/impact", headers=CAROL).json()["based_on"] is None
+
+    changed = ready_spec({**READY, "requirements": [{"id": "REG-01", "description": "Regler med udfasning", "acceptance_criteria": ["AC-REG-01-1: ny"]}]})
+    client.post(BASE, json=body(changed), headers=CAROL)
+    alone = client.get(f"{BASE}/2/impact", headers=CAROL).json()
+    assert alone["diff"]["changed"] == ["REG-01"] and alone["has_pipeline"] is False
+
+    contracts = {"modules": [{"module_id": "rules", "requirement_ids": ["REG-01"]}],
+                 "acceptance_criteria": [{"id": "AC-REG-01-1", "requirement_id": "REG-01"}]}
+    plan = {"milestone_id": "husregel-M1", "packages": [{"logical_task_id": "T0", "requirement_ids": ["REG-01"]}]}
+    monkeypatch.setattr(
+        factory_follow,
+        "organization_pipelines",
+        lambda dor, org: [{"workflow_id": "wf", "updated_at": "1", "context": {
+            "project_id": "husregel", "contracts": {"council": {"proposal": contracts}}, "work_plan": plan}}],
+    )
+    traced = client.get(f"{BASE}/2/impact", headers=CAROL).json()
+    assert traced["contracts"]["modules"] == ["rules"]
+    assert traced["packages"]["replan"] == ["T0"]  # the milestone has not started
+    assert traced["milestone"]["applies"] == "ved næste pipeline"

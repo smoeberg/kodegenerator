@@ -34,3 +34,13 @@ def test_change_requests_show_their_source_and_outcome() -> None:
     )
     assert rows[0]["kilde"] == "Redmine #900" and rows[0]["status"] == "i kravversion 3"
     assert rows[1]["kilde"] == "DOR" and rows[1]["beslutning"] == "uden for scope"
+
+
+def test_the_impact_is_listed_per_requirement() -> None:
+    from dashboard.factory_requirements_view import impact_rows
+
+    rows = impact_rows(
+        {"requirements": [{"requirement": "REG-02", "change": "ændret", "modules": ["rules"], "criteria": ["AC-REG-02-1"],
+                           "packages": [{"package": "T0", "status": "merged"}]}]}
+    )
+    assert rows == [{"krav": "REG-02", "ændring": "ændret", "moduler": "rules", "kriterier": "AC-REG-02-1", "pakker": "T0 (merged)"}]

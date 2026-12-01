@@ -123,6 +123,19 @@ def render_change_requests(client: Any, organization_id: str, project_id: str) -
                 st.rerun()
 
 
+def impact_rows(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "krav": item["requirement"],
+            "ændring": item["change"],
+            "moduler": ", ".join(item["modules"]) or "—",
+            "kriterier": ", ".join(item["criteria"]) or "—",
+            "pakker": ", ".join(f"{p['package']} ({p['status']})" for p in item["packages"]) or "—",
+        }
+        for item in report.get("requirements") or []
+    ]
+
+
 def diff_text(diff: Mapping[str, list[str]] | None) -> str:
     if not diff:
         return ""
@@ -209,6 +222,18 @@ def render_requirements(client: Any, organization_id: str) -> None:
     )
     if version.get("diff"):
         st.caption("Forskel: " + diff_text(version["diff"]))
+    if version.get("based_on"):
+        try:
+            consequences = client.get(f"{base}/{version['version']}/impact")
+        except DORAPIError as exc:
+            st.error(f"Konsekvenserne kunne ikke beregnes: {exc}")
+        else:
+            st.markdown("**Konsekvenser**")
+            for line in consequences.get("summary") or []:
+                st.markdown(f"- {line}")
+            if consequences.get("requirements"):
+                with st.expander("Pr. krav"):
+                    st.dataframe(impact_rows(consequences), hide_index=True, use_container_width=True)
     ready = render_readiness(st, version.get("readiness"))
     if version["status"] == "draft":
         text = st.text_area(

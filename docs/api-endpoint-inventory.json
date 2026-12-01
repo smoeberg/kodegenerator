@@ -1,5 +1,5 @@
 {
-  "count": 146,
+  "count": 147,
   "endpoints": [
     {
       "method": "GET",
@@ -904,6 +904,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "decide_requirement_version",
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/decide",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "requirement_version_impact",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/impact",
       "tags": [
         "factory_runs"
       ]
