@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from cryptography.fernet import Fernet
 
 HARDENED_ENVIRONMENTS = frozenset({"demo", "production"})
-RUNTIME_ROLES = frozenset({"api", "dashboard", "migrate", "worker"})
+RUNTIME_ROLES = frozenset({"api", "dashboard", "factory-worker", "migrate", "worker"})
 _PLACEHOLDER_FRAGMENTS = (
     "change-me",
     "generated-",
@@ -39,6 +39,9 @@ _ROLE_REQUIRED = {
         "DOR_ADMIN_USERNAME",
     ),
     "dashboard": ("DOR_ADMIN_PASSWORD", "DOR_API_URL"),
+    # The software factory's worker uses DOR's database directly (as the API
+    # does) and has no queue-worker identity: nothing beyond the common set.
+    "factory-worker": (),
     "migrate": (
         "DOR_WORKER_CAPABILITIES",
         "DOR_WORKER_CREDENTIAL",
@@ -81,7 +84,7 @@ def validate_runtime_configuration(
     runtime_role = (role or values.get("DOR_RUNTIME_ROLE", "")).strip().lower()
     if runtime_role not in RUNTIME_ROLES:
         raise RuntimeConfigurationError(
-            "DOR_RUNTIME_ROLE must identify api, dashboard, migrate, or worker"
+            "DOR_RUNTIME_ROLE must identify api, dashboard, factory-worker, migrate, or worker"
         )
     required = (*_COMMON_REQUIRED, *_ROLE_REQUIRED[runtime_role])
     missing = sorted(name for name in required if not values.get(name, "").strip())

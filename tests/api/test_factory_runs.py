@@ -454,7 +454,10 @@ def stored_keys(setup, tmp_path, monkeypatch):
     store = BotProviderCredentialStore(runtime.database)
     store.put("org-a", "anthropic-api", api_key="sk-ant-real", updated_by="alice")
     store.put("org-a", "openai-api", api_key="sk-openai-real", updated_by="alice")
-    return client
+    # get_dor() is cached per process; this test's database is its own.
+    get_dor.cache_clear()
+    yield client
+    get_dor.cache_clear()
 
 
 def test_the_setup_page_shows_what_is_stored_never_a_key(stored_keys) -> None:
