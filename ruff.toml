@@ -1,0 +1,13 @@
+# Explicit ruleset for the whole codebase (completion-plan A3).
+# The baseline in ci/lint/ruff_baseline.json absorbs existing violations and
+# may only shrink; scripts/ruff_baseline.py fails CI on any new violation.
+target-version = "py311"
+
+exclude = [".venv-*"]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B008"]
+
+[lint.per-file-ignores]
+# FastAPI resolves dependencies through default argument calls (Depends, ...).
+"api/endpoints/**" = ["B008"]

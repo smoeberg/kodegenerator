@@ -1,7 +1,12 @@
 # domain/team.py
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 from datetime import datetime
+
+if TYPE_CHECKING:
+    from domain.actor import Actor
+    from domain.department import Department
+    from domain.policy import Policy
 
 @dataclass
 class Team:

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from domain.artifact import Artifact
     from domain.event import Event
     from domain.intent import Intent
+    from domain.task import Task
     from domain.organization import Organization
 
 

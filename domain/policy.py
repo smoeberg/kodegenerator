@@ -15,6 +15,7 @@ import uuid
 if TYPE_CHECKING:
     from domain.organization import Organization
     from domain.actor import Actor
+    from domain.principal import Principal
 
 
 class PolicyScope(Enum):
