@@ -210,3 +210,73 @@ class ChangeRequestModel(Base):
         UniqueConstraint("organization_id", "source", "external_ref", name="uq_change_request_external"),
         Index("ix_change_requests_project", "organization_id", "project_id", "status"),
     )
+
+
+class FactoryIncidentModel(Base):
+    """Current projection for one failed factory execution, scoped to its tenant."""
+
+    __tablename__ = "factory_incidents"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    execution_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    receipt_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    candidate_commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    candidate_tree_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    receipt_manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "execution_id", name="uq_factory_incident_execution"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "receipt_id"],
+            ["factory_execution_receipts.organization_id",
+             "factory_execution_receipts.receipt_id"],
+            name="fk_factory_incident_receipt_org",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "milestone_id"],
+            ["factory_milestones.organization_id", "factory_milestones.milestone_id"],
+            name="fk_factory_incident_milestone_org",
+        ),
+        Index(
+            "ix_factory_incidents_milestone_status",
+            "organization_id", "milestone_id", "status",
+        ),
+    )
+
+
+class FactoryIncidentTransitionModel(Base):
+    """Append-only lifecycle transition for a factory incident."""
+
+    __tablename__ = "factory_incident_transitions"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    transition_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String(32))
+    to_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "incident_id", "version",
+            name="uq_factory_incident_transition_version",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "incident_id"],
+            ["factory_incidents.organization_id", "factory_incidents.incident_id"],
+            name="fk_factory_incident_transition_incident_org",
+        ),
+        Index(
+            "ix_factory_incident_transitions_incident",
+            "organization_id", "incident_id", "version",
+        ),
+    )
