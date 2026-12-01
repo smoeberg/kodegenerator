@@ -617,7 +617,7 @@ class MilestoneRunner:
             suite["status"] = "failed"
             suite["output"] = (
                 str(suite.get("output") or "")
-                + "\\nCandidate worktree changed during verification"
+                + "\nCandidate worktree changed during verification"
             )
         finished = datetime.now(timezone.utc)
         output = str(suite.get("output") or "").encode("utf-8")
