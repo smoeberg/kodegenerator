@@ -135,6 +135,12 @@ class FactoryApi:
                 json_body={"events": list(events[start : start + 500])},
             )
 
+    def record_execution_receipt(self, manifest: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist a runner-produced manifest under this authenticated worker."""
+        return self.call(
+            "POST", "/execution-receipts", json_body=_jsonable(manifest)
+        )
+
 
 class ApiMilestoneStore:
     """``FileMilestoneStore``'s interface, kept in DOR: the GUI sees the state."""
