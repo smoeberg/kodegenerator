@@ -19,7 +19,7 @@ cd <klonen af kodegenerator> && git pull
 DOR_BUILD_REVISION=$(git rev-parse --short HEAD) docker compose -p dor -f compose.yml up -d --build
 ```
 
-Stakken har tjenesten `factory-worker`: fabrikkens arbejder med Bubblewrap, Claude Code og Codex. Den beviser ved start, at dens sandkasse virker (intet netværk, værtens filer usynlige, kun arbejdsmappen skrivbar), og tager ingen opgaver uden. For at Bubblewrap kan lave sin sandkasse, kører netop den container uden Dockers seccomp- og AppArmor-profil; den har ingen capabilities, ikke root og ikke Docker-socket. Viser GUI'en "Sandkassen virker ikke i arbejderen", står årsagen der; på Ubuntu 24.04 og nyere er den typiske årsag, at værten begrænser user namespaces (`kernel.apparmor_restrict_unprivileged_userns`).
+Stakken har tjenesten `factory-worker`: fabrikkens arbejder med Bubblewrap, Claude Code og Codex. Den beviser ved start, at dens sandkasse virker (intet netværk, værtens filer usynlige, kun arbejdsmappen skrivbar), og tager ingen opgaver uden. For at Bubblewrap kan lave sin sandkasse, kører netop den container uden Dockers seccomp- og AppArmor-profil og uden Dockers maskering af dele af `/proc` (`systempaths=unconfined`; ellers kan sandkassen ikke montere sit eget `/proc`); den har ingen capabilities, ikke root og ikke Docker-socket. Viser GUI'en "Sandkassen virker ikke i arbejderen", står årsagen der; på Ubuntu 24.04 og nyere er den typiske årsag, at værten begrænser user namespaces (`kernel.apparmor_restrict_unprivileged_userns`).
 
 ## 2. Fabriksopsætning (GUI: Fabrik → Opsætning)
 

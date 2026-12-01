@@ -201,10 +201,13 @@ services:
 
   # The software factory's worker: takes the board's commands from the GUI,
   # runs the coding agents and the controls. The checks run in Bubblewrap
-  # inside this container, which needs user namespaces: Docker's default
-  # seccomp and AppArmor profiles forbid them, so they are lifted here only.
-  # The container stays without capabilities, without root and without the
-  # Docker socket; it proves its sandbox at start and takes no work without it.
+  # inside this container, which needs user namespaces (Docker's default
+  # seccomp and AppArmor profiles forbid them) and a fresh /proc for the
+  # sandbox's own PID namespace (the kernel refuses that while Docker masks
+  # parts of the container's /proc: systempaths). These three are lifted here
+  # only. The container stays without capabilities, without root and without
+  # the Docker socket, so the unmasked /proc paths stay unreadable or
+  # read-only to it; it proves its sandbox at start and takes no work without.
   factory-worker:
     <<: *runtime-service
     build:
@@ -237,6 +240,7 @@ services:
       - no-new-privileges:true
       - seccomp=unconfined
       - apparmor=unconfined
+      - systempaths=unconfined
     depends_on:
       api:
         condition: service_healthy
