@@ -256,6 +256,8 @@ class ArchitectureCouncil:
         catalog: RoleCatalog | None = None,
         max_revisions: int = 2,
     ) -> None:
+        self._models = (architect, reviewer)
+        self._options = {"catalog": catalog, "max_revisions": max_revisions}
         self._dialogue = RoleDialogue(
             ARCHITECTURE_DIALOGUE,
             architect,
@@ -271,10 +273,23 @@ class ArchitectureCouncil:
         organization_id: str,
         actor_id: str,
         run_key: str,
+        change: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """``change``: the requirements change of a change pipeline (decision 49)."""
+        from execution.change_mode import change_input, change_spec, mode
+
         requirement_ids = requirement_ids_of(kravspec)
-        outcome = self._dialogue.run(
-            {"requirements_specification": dict(kravspec)},
+        prompt, recorded = mode("architecture", change)
+        dialogue, extra = self._dialogue, {}
+        if prompt is not None:
+            dialogue = RoleDialogue(
+                change_spec(ARCHITECTURE_DIALOGUE, "architecture", prompt),
+                *self._models,
+                **self._options,
+            )
+            extra = change_input("architecture", change)
+        outcome = dialogue.run(
+            {"requirements_specification": dict(kravspec), **extra},
             requirement_ids=requirement_ids,
             organization_id=organization_id,
             actor_id=actor_id,
@@ -286,4 +301,6 @@ class ArchitectureCouncil:
             if not check_proposal(proposal, requirement_ids)
             else []
         )
+        if recorded is not None:
+            outcome["change_mode"] = recorded
         return outcome

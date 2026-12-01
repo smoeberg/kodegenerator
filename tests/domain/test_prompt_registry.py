@@ -44,9 +44,13 @@ def test_every_prompt_belongs_to_an_agent_role_and_has_one_active_version() -> N
     for role, purpose in registry.purposes():
         assert catalog.role(role).kind is RoleKind.AGENT
         if all(
-            p.status is PromptStatus.RETIRED for p in registry.versions(role, purpose)
+            p.status in {PromptStatus.RETIRED, PromptStatus.PROPOSED}
+            for p in registry.versions(role, purpose)
         ):
-            continue  # out of use, e.g. coder/build_contract_foundation (now the test designer's)
+            # Out of use: retired (coder/build_contract_foundation, now the test
+            # designer's), or proposed and not yet approved (the change prompts).
+            assert registry.in_use(role, purpose) is None
+            continue
         active = registry.active(role, purpose)
         assert (
             active.status is PromptStatus.ACTIVE
@@ -82,6 +86,17 @@ def test_a_proposed_version_waits_and_needs_no_approval(tmp_path) -> None:
     registry = PromptRegistry.load(root)
     assert registry.active("architect", "propose_architecture").version == 1
     assert registry.next_version("architect", "propose_architecture") == 3
+
+
+def test_a_proposed_purpose_is_kept_but_not_in_use(tmp_path) -> None:
+    """Decision 42: a proposal waits for the board; nothing runs on it."""
+    root = copy(tmp_path)
+    write(root, "coder", "implement.v1.md", "role: coder\npurpose: implement\nversion: 1\nstatus: proposed")
+    registry = PromptRegistry.load(root)
+    assert [v.version for v in registry.versions("coder", "implement")] == [1]
+    assert registry.in_use("coder", "implement") is None
+    with pytest.raises(PromptRegistryError):
+        registry.active("coder", "implement")
 
 
 @pytest.mark.parametrize(
@@ -126,7 +141,7 @@ def test_a_proposed_version_waits_and_needs_no_approval(tmp_path) -> None:
         (
             "coder",
             "implement.v1.md",
-            "role: coder\npurpose: implement\nversion: 1\nstatus: proposed",
+            "role: coder\npurpose: implement\nversion: 1\nstatus: trial\napproved_by: project_board\napproval_ref: PR",
             "exactly one active",
         ),
         (
