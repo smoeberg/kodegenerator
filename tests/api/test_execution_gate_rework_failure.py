@@ -10,6 +10,7 @@ from domain.workflow import Workflow
 from runtime.pipeline_orchestrator import PipelineOrchestrator
 from runtime.pipeline_registry import PipelineAwareQueue
 from services.swarm_task_queue import QueuedTaskStatus, SwarmTaskQueue
+from tests.kravspec_fixtures import SPEC, approved_context
 
 
 class MemoryStore:
@@ -44,7 +45,7 @@ def test_rework_failure_tracks_queue_retry_then_allows_fresh_attempt() -> None:
         states=list(PipelineState),
         transitions=get_pipeline_transitions(),
         gates=get_pipeline_gates(),
-        context={"organization_id": "org-1"},
+        context=approved_context(SPEC, organization_id="org-1"),
         metadata={"organization_id": "org-1", "created_by": "owner"},
         created_at=now,
         updated_at=now,

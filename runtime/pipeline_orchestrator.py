@@ -84,6 +84,10 @@ class PipelineSnapshotStore(Protocol):
 
 REQUIREMENTS_GATE = "gate_requirements_approval"
 
+
+class RequirementsNotApproved(ValueError):
+    """Work was about to start on requirements the board has not approved."""
+
 class PipelineOrchestrator:
     """Orchestrates the software factory pipeline."""
 
@@ -603,6 +607,22 @@ class PipelineOrchestrator:
             workflow.context.get("gate_approvals", []) or []
         ) + [record]
 
+    @staticmethod
+    def _require_approved_requirements(workflow: Workflow, ref: Any) -> None:
+        fingerprint = getattr(ref, "fingerprint", None)
+        approvals = [
+            a
+            for a in (workflow.context or {}).get("gate_approvals") or []
+            if a.get("gate_id") == REQUIREMENTS_GATE
+        ]
+        if fingerprint is None or not any(
+            a.get("requirements_fingerprint") == fingerprint for a in approvals
+        ):
+            raise RequirementsNotApproved(
+                f"pipeline {workflow.id}: no work is started until the board's approval "
+                "names exactly the bound requirements"
+            )
+
     def _assess_requirements(self, workflow: Workflow) -> dict[str, Any]:
         """Assess the bound spec and keep the result on the pipeline."""
         spec = (workflow.context or {}).get("requirements") or {}
@@ -1069,7 +1089,13 @@ class PipelineOrchestrator:
         context["requirements_ref"] = ref.to_dict()
 
     def _register_task(self, workflow: Workflow, task: Task) -> None:
-        """Stamp a new task with the current requirements and open its job."""
+        """Stamp a new task with the current requirements and open its job.
+
+        Every task of the pipeline comes after the requirements gate (the
+        architecture, the contracts and, in the template track, the code). No
+        task is created unless the board's approval names exactly the bound
+        requirements (decision 49), so no way in starts work on another spec.
+        """
         ref = self.current_requirements_ref(workflow)
         spec = (workflow.context or {}).get("requirements")
         if ref is None and isinstance(spec, Mapping):
@@ -1077,6 +1103,7 @@ class PipelineOrchestrator:
             # existed: its current requirements become revision 1.
             self._bind_requirements(workflow, spec)
             ref = self.current_requirements_ref(workflow)
+        self._require_approved_requirements(workflow, ref)
         metadata = dict(task.metadata or {})
         if ref is not None:
             metadata["requirements_ref"] = ref.to_dict()
