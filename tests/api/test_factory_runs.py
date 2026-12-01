@@ -196,6 +196,95 @@ def test_the_worker_signs_in_and_records_the_run_members_read_it(setup) -> None:
         logs.get("sha256:" + "0" * 64)
 
 
+def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup) -> None:
+    import hashlib
+
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    ApiMilestoneStore(api).create(
+        {"milestone_id": "M1", "status": "running", "packages": {}}
+    )
+    manifest = {
+        "schema_version": 1,
+        "receipt_id": "receipt-001",
+        "execution_id": "execution-001",
+        "milestone_id": "M1",
+        "requested_actor_id": "alice",
+        "stage": "sprint_integrated",
+        "candidate": {
+            "commit_sha": "a" * 40,
+            "tree_sha": "b" * 40,
+            "commit_sha_after": "a" * 40,
+            "tree_sha_after": "b" * 40,
+            "working_tree_sha256_before": "c" * 64,
+            "working_tree_sha256_after": "c" * 64,
+            "unchanged": True,
+        },
+        "runner": {"id": "dor-milestone-suite/1", "sandbox": "bubblewrap-process"},
+        "command": ["python", "-m", "pytest"],
+        "started_at": "2026-12-01T10:00:00+00:00",
+        "finished_at": "2026-12-01T10:01:00+00:00",
+        "timeout_seconds": 3600,
+        "status": "passed",
+        "exit_code": 0,
+        "output_sha256": hashlib.sha256(b"passed").hexdigest(),
+        "output_bytes": 6,
+        "ignored": [],
+    }
+    saved = api.record_execution_receipt(manifest)
+    assert saved["recorded_by"] == "factory-athos@athos"
+    assert saved["manifest"] == manifest
+    assert len(saved["manifest_sha256"]) == 64
+
+    # A retry of the same execution and exact manifest is idempotent.
+    retried = api.record_execution_receipt(manifest)
+    assert retried["manifest_sha256"] == saved["manifest_sha256"]
+
+    # Reusing an execution ID to rewrite history is rejected.
+    changed = {**manifest, "status": "failed", "exit_code": 1}
+    with pytest.raises(FactoryApiError, match="409"):
+        api.record_execution_receipt(changed)
+
+    member = {"Authorization": "Bearer token-carol"}
+    listed = client.get(
+        f"{base()}/milestones/M1/execution-receipts", headers=member
+    )
+    assert listed.status_code == 200
+    assert [r["receipt_id"] for r in listed.json()["receipts"]] == ["receipt-001"]
+
+    # A real receipt in org-b must remain invisible to org-a.
+    register(client, org="org-b", token="token-bob", service="factory-bob")
+    other_api = worker(client, org="org-b", service="factory-bob")
+    ApiMilestoneStore(other_api).create(
+        {"milestone_id": "M1", "status": "running", "packages": {}}
+    )
+    other_manifest = {
+        **manifest,
+        "receipt_id": "receipt-org-b",
+        "execution_id": "execution-org-b",
+        "milestone_id": "M1",
+    }
+    other_api.record_execution_receipt(other_manifest)
+    stranger = {"Authorization": "Bearer token-bob"}
+    assert client.get(
+        f"{base('org-b')}/milestones/M1/execution-receipts", headers=stranger
+    ).json()["receipts"][0]["receipt_id"] == "receipt-org-b"
+    denied = client.get(
+        f"{base('org-b')}/milestones/M1/execution-receipts",
+        headers={"Authorization": "Bearer token-alice"},
+    )
+    assert denied.status_code == 403
+
+    # An organization member cannot forge a receipt.
+    forbidden = client.post(
+        f"{base()}/execution-receipts",
+        json=manifest,
+        headers=member,
+    )
+    assert forbidden.status_code == 403
+
+
 def test_members_cannot_write_and_strangers_cannot_read(setup) -> None:
     client, _ = setup
     register(client)
@@ -326,6 +415,7 @@ def test_the_backend_is_dor_when_registered_and_files_otherwise(
     monkeypatch.setenv("DOR_FACTORY_WORKER_CREDENTIAL", CREDENTIAL)
     dor = factory_backend("org-a", echo=False)
     assert dor.kind == "dor" and isinstance(dor.milestones, ApiMilestoneStore)
+    assert callable(dor.receipt_recorder)
 
 
 # --------------------------------------------------------------------- #

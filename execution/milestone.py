@@ -34,15 +34,18 @@ event with a time and an actor.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import traceback
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -207,6 +210,44 @@ class FileMilestoneStore:
         return state
 
 
+def _working_tree_sha256(root: Path) -> str:
+    """Hash tracked and non-ignored untracked file contents and modes."""
+    listed = subprocess.run(
+        [
+            "git",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout
+    digest = hashlib.sha256()
+    for raw_name in sorted(set(listed.split(b"\0")) - {b""}):
+        relative = Path(os.fsdecode(raw_name))
+        target = root / relative
+        digest.update(len(raw_name).to_bytes(4, "big"))
+        digest.update(raw_name)
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            digest.update(b"MISSING")
+            continue
+        digest.update(stat.S_IMODE(info.st_mode).to_bytes(4, "big"))
+        if stat.S_ISLNK(info.st_mode):
+            digest.update(os.readlink(target).encode("utf-8", errors="surrogateescape"))
+        elif stat.S_ISREG(info.st_mode):
+            with target.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        else:
+            digest.update(b"NON_REGULAR")
+    return digest.hexdigest()
+
+
 def _event(state: dict[str, Any], kind: str, actor: str, **details: Any) -> None:
     state.setdefault("events", []).append(
         {"at": _now(), "kind": kind, "actor": actor, **details}
@@ -264,10 +305,12 @@ class MilestoneRunner:
         main_ref: str = "main",
         max_parallel: int | None = None,
         events: Any = None,
+        receipt_recorder: Callable[[Mapping[str, Any]], Any] | None = None,
     ) -> None:
         self._workspaces = workspaces
         #: The run log (execution/factory_events.py): every step, as it happens.
         self._events = events or NullSink()
+        self._receipt_recorder = receipt_recorder
         self._line = line
         self._control = control
         self._store = store
@@ -490,7 +533,9 @@ class MilestoneRunner:
                 "contract_fingerprint": state["contract_fingerprint"],
             },
         }
-        new_top, problem, suite = self._rebased_and_tested(top, main, state)
+        new_top, problem, suite = self._rebased_and_tested(
+            top, main, state, actor_id=actor, stage="sprint_start"
+        )
         record["suite"] = suite
         if problem:
             record.update(status="exception", reason=problem)
@@ -583,7 +628,13 @@ class MilestoneRunner:
         return ignore
 
     def _rebased_and_tested(
-        self, top: str, main: str, state: Mapping[str, Any]
+        self,
+        top: str,
+        main: str,
+        state: Mapping[str, Any],
+        *,
+        actor_id: str,
+        stage: str,
     ) -> tuple[str, str | None, dict | None]:
         """Rebase ``top`` onto ``main`` in a throw-away worktree and run the suite there."""
         with self._workspaces.checkout(top) as path:
@@ -594,7 +645,13 @@ class MilestoneRunner:
                     return top, f"rebase onto main {main[:12]} conflicts", None
             new_top = _git(path, "rev-parse", "HEAD").stdout.strip()
             ignore = self._unbuilt_contract_tests(state, new_top)
-            suite = {**self._suite(path, ignore), "ignored": ignore}
+            suite = self._run_suite_with_receipt(
+                path,
+                ignore,
+                state,
+                actor_id=actor_id,
+                stage=stage,
+            )
         if suite["status"] != "passed":
             return (
                 top,
@@ -602,6 +659,88 @@ class MilestoneRunner:
                 suite,
             )
         return new_top, None, suite
+
+    def _run_suite_with_receipt(
+        self,
+        path: Path,
+        ignore: Sequence[str],
+        state: Mapping[str, Any],
+        *,
+        actor_id: str,
+        stage: str,
+    ) -> dict[str, Any]:
+        """Run the suite and durably bind its result to the exact Git tree."""
+        started = datetime.now(timezone.utc)
+        commit_sha = _git(path, "rev-parse", "HEAD").stdout.strip()
+        tree_sha = _git(path, "rev-parse", "HEAD^{tree}").stdout.strip()
+        working_tree_before = _working_tree_sha256(path)
+        execution_id = uuid.uuid4().hex
+        try:
+            suite = self._suite(path, ignore)
+        except Exception as exc:
+            suite = {
+                "status": "failed",
+                "exit_code": None,
+                "command": ["<suite-runner>"],
+                "output": f"{type(exc).__name__}: {str(exc)[:2000]}",
+                "sandbox": "runner-error",
+            }
+        commit_sha_after = _git(path, "rev-parse", "HEAD").stdout.strip()
+        tree_sha_after = _git(path, "rev-parse", "HEAD^{tree}").stdout.strip()
+        working_tree_after = _working_tree_sha256(path)
+        candidate_unchanged = (
+            commit_sha == commit_sha_after
+            and tree_sha == tree_sha_after
+            and working_tree_before == working_tree_after
+        )
+        if not candidate_unchanged:
+            suite["status"] = "failed"
+            suite["output"] = (
+                str(suite.get("output") or "")
+                + "\nCandidate worktree changed during verification"
+            )
+        finished = datetime.now(timezone.utc)
+        output = str(suite.get("output") or "").encode("utf-8")
+        command = suite.get("command") or ["<suite-runner>"]
+        manifest = {
+            "schema_version": 1,
+            "receipt_id": uuid.uuid4().hex,
+            "execution_id": execution_id,
+            "milestone_id": str(state["milestone_id"]),
+            "requested_actor_id": str(actor_id)[:128],
+            "stage": stage,
+            "candidate": {
+                "commit_sha": commit_sha,
+                "tree_sha": tree_sha,
+                "commit_sha_after": commit_sha_after,
+                "tree_sha_after": tree_sha_after,
+                "working_tree_sha256_before": working_tree_before,
+                "working_tree_sha256_after": working_tree_after,
+                "unchanged": candidate_unchanged,
+            },
+            "runner": {
+                "id": "dor-milestone-suite/1",
+                "sandbox": str(suite.get("sandbox") or "unknown"),
+            },
+            "command": [str(part)[:4096] for part in command[:64]],
+            "started_at": started.isoformat(),
+            "finished_at": finished.isoformat(),
+            "timeout_seconds": 3600,
+            "status": "passed" if suite.get("status") == "passed" else "failed",
+            "exit_code": suite.get("exit_code"),
+            "output_sha256": hashlib.sha256(output).hexdigest(),
+            "output_bytes": len(output),
+            "ignored": list(ignore)[:500],
+        }
+        if self._receipt_recorder is not None:
+            try:
+                self._receipt_recorder(manifest)
+            except Exception as exc:
+                raise MilestoneError(
+                    "execution evidence could not be durably recorded; "
+                    "the suite result is not accepted"
+                ) from exc
+        return {**suite, "ignored": list(ignore), "execution_id": execution_id}
 
     # ----------------------------------------------------------------- #
     def run_sprint(
@@ -900,7 +1039,13 @@ class MilestoneRunner:
             )
             with self._workspaces.checkout(head) as path:
                 ignore = self._unbuilt_contract_tests(state, head, built=[task_id])
-                suite = {**self._suite(path, ignore), "ignored": ignore}
+                suite = self._run_suite_with_receipt(
+                    path,
+                    ignore,
+                    state,
+                    actor_id=context["actor_id"],
+                    stage="sprint_integrated",
+                )
             log.emit(
                 "suite_finished",
                 f"Hele testsuiten: {suite['status']} (exit {suite.get('exit_code')})",
@@ -1065,7 +1210,9 @@ class MilestoneRunner:
             main_sha=main,
             top_sha=top,
         )
-        new_top, problem, suite = self._rebased_and_tested(top, main, state)
+        new_top, problem, suite = self._rebased_and_tested(
+            top, main, state, actor_id=actor_id, stage="milestone_finish"
+        )
         log.emit(
             "milestone_suite",
             f"Genbasering og testsuite: {problem or 'bestået'}",
