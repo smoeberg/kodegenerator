@@ -1,0 +1,326 @@
+# DOR – Unified Incident & Evidence Architecture
+
+**Status:** Draft for architecture review  
+**Issue:** #343  
+**Branch:** feature/343-incident-evidence-architecture  
+**Scope:** Architecture and integration design only. No runtime implementation is authorized by this document.  
+**Decision authority:** The human steering group under the current DOR governance model.
+
+## 1. Executive summary
+
+DOR already contains useful components for structured logging, factory run events, domain events, OpenTelemetry, execution audit, tenant-scoped persistence, durable queues and artifact storage. The architectural gap is not the absence of observability primitives. It is the absence of one verified chain connecting an observed failure to a durable incident, trustworthy evidence, a diagnosis and an independently verified resolution.
+
+The design keeps existing event and telemetry mechanisms separate and introduces a shared incident/evidence contract and persistence boundary. It does not introduce another event bus, logging platform or tracing backend.
+
+The central rule is:
+
+> An agent may make a claim. Only evidence captured by trusted runtime components can establish what happened, and only an independent verifier can establish that a repair worked.
+
+This document is intentionally a draft. It records code observations and proposes a direction, but leaves schema, migration and security decisions open until the complete persistence and runtime wiring review is finished.
+
+## 2. Vocabulary and trust model
+
+| Concept | Meaning | Authority |
+|---|---|---|
+| Event | A fact that a component reports as having happened | Source component; durability depends on its sink |
+| Incident | A tracked problem or invariant violation requiring investigation or action | DOR incident service and authorized lifecycle transitions |
+| Evidence | A captured, provenance-bound record or artifact supporting or refuting a claim | Trusted runtime/runner or identified human source |
+| Diagnosis | A reasoned interpretation of available evidence | Agent or human; always marked as a claim with provenance |
+| Verification | An independently executed check of a proposed repair against a precise candidate | Trusted verifier/runner, not the repair agent |
+
+### Trust classes
+
+1. **Trusted runtime facts:** authenticated principal, worker identity, execution result returned by an approved runner, commit/tree digest obtained by the runtime, database commit receipt.
+2. **Captured but untrusted content:** stdout/stderr, exception text, test reports, webhook payloads and agent-produced files. These require bounds, redaction and provenance.
+3. **Agent claims:** summaries, diagnoses, statements that tests passed, and proposed root causes. These are never promoted to trusted facts merely because they are structured or signed by an agent.
+4. **Human decisions:** approvals, dismissals and governance decisions recorded with actor, authority, timestamp and reason.
+
+## 3. Verified repository observations
+
+The following observations were checked against the new branch, created from current main. They are code-level observations, not proof of production wiring or a complete test run.
+
+| Component | Verified behaviour | Architectural implication |
+|---|---|---|
+| monitoring/logger.py | Configures structlog JSON output, merges contextvars and renders exception information. | Useful log formatter; no shared incident contract or central redaction policy is visible in this module. |
+| execution/factory_events.py | Emits factory run events to file and API sinks; file path is scoped by an organization supplied to FileSink. | Reuse as a source/adapter, not as the authoritative incident store. |
+| Factory FanoutSink | Sink exceptions are swallowed after writing a stderr diagnostic so the run continues. | Correct for best-effort telemetry; insufficient for a gate that requires durable evidence. |
+| Factory ApiSink | Holds a bounded in-memory pending list; oldest entries are discarded when the configured maximum is exceeded. | Retry buffer is not durable evidence and can lose events under sustained failure. |
+| Factory BoundSink | Merges bound context first and event fields second. | A caller-supplied event field can override bound context; tenant identity must not be trusted from this event map. |
+| domain/event.py | Domain event has optional organization_id, correlation_id, causation_id, schema version and sequence. | Good correlation fields, but optional organization and model fields do not enforce identity or persistence. |
+| runtime/event_bus.py | Stores events in an in-process list and calls subscribers synchronously. | Process-local dispatch/history, not durable incident evidence. |
+| services/tenant_paths.py | Validates organization IDs and derives organization-specific directories. | Useful path isolation helper; authorization must be established before the organization ID is supplied. |
+| services/tenant_manager.py | In-process tenant registry, API-key verification, quotas and workspace provisioning. | Not by itself the canonical durable tenant identity source for all runtime paths. |
+| infrastructure/persistence/database.py | SQLAlchemy session helper can bind one organization and set transaction-local PostgreSQL dor.organization_id for RLS. | Existing tenant-aware persistence boundary should be reused. |
+| infrastructure/runtime/queue.py | Database-backed queue rows include organization ID; queue instance is bound to one organization and applies tenant context when reading/writing. | Candidate for incident-processing work; queue is at-least-once, so consumers must be idempotent. |
+| infrastructure/runtime/transactional_execution.py | Persists execution receipt and queue message in the same transaction; rejects organization mismatch between request and queue. | Useful precedent for atomic receipt plus dispatch. |
+| infrastructure/runtime/outbox.py | Defines a transactional outbox contract with append/claim/mark-published. | Potential event publication integration; concrete persistence implementation and tenant enforcement still need verification. |
+| infrastructure/runtime/artifacts.py | S3-compatible artifact port returns SHA-256 and size; retrieval checks the stored digest when metadata is present. | Candidate for large evidence blobs, but key immutability, tenant authorization and mandatory digest metadata are not guaranteed by this adapter alone. |
+| monitoring/tracer.py | OpenTelemetry FastAPI instrumentation is opt-in via OTLP endpoint. | Trace IDs are useful correlation references, not durable evidence; worker/queue propagation remains to be verified. |
+| phase6/execution/audit.py | Defines immutable execution audit event and structured logger; explicit NullAuditSink exists. | Good lifecycle event shape, but logger/no-op sink is not durable persistence. |
+| phase6/execution/sandbox.py | Defines bounded execution spec, security context, outcome and result; optional audit sink emits lifecycle records. | Strong execution boundary; candidate identity, command provenance and evidence manifest need to be added/connected. |
+| services/enterprise_audit.py | Hash-chained records and verification exist in an in-memory list; JSONL/SIEM exporters are separate. | Hash chaining is reusable logic, but the shown store is not a durable authoritative incident ledger. |
+| docs/PIPELINE_PERSISTENCE.md | Documents organization-scoped SQL persistence, authenticated worker tenant binding, durable queue/snapshots and fail-closed unscoped registry lookups in demo/production. | Existing canonical database and organization-scoped worker model are the preferred foundation. |
+
+### Important qualification
+
+The repository contains more persistence and security code than the modules listed above. This first pass has not yet established every ORM model, migration, RLS policy, artifact-store deployment setting, API endpoint wiring, worker bootstrap path or CI test. The next design pass must verify these before choosing exact tables and migrations.
+
+## 4. Architectural decision direction
+
+### 4.1 Reuse the canonical database
+
+**Proposal:** Store incident metadata, lifecycle transitions and evidence manifests in the existing SQLAlchemy/Alembic database, using the established organization-scoped session and repository patterns.
+
+Do not create a second incident database.
+
+Use the existing artifact-store port only for larger evidence payloads (for example, redacted test output or structured reports). Keep canonical metadata, digest, size, content type, provenance and tenant ownership in the database.
+
+This is a direction, not yet a final ADR decision. It depends on confirming:
+- canonical persistence model registration and migration conventions;
+- applicable RLS policies and repository filtering;
+- actual production artifact-store configuration and access policy;
+- transaction and failure semantics for database rows plus object storage.
+
+### 4.2 Separate mutable projection from append-only evidence
+
+Proposed logical records:
+
+- **Incident:** current status, severity, classification, deduplication fingerprint, tenant and links to workflow/run/task.
+- **IncidentTransition:** append-only record of every state transition, including actor, authority, timestamp, reason and expected version.
+- **EvidenceRecord:** append-only metadata for one captured item, including source, provenance, candidate/execution binding, digest and safe artifact reference.
+- **DiagnosisRecord:** append-only agent/human assessment, explicitly labelled as hypothesis or conclusion and linked to the evidence it used.
+- **VerificationRecord:** append-only result from an independent verifier, bound to the exact candidate and verification execution.
+
+The Incident row is a queryable projection. The transition/evidence/diagnosis/verification records preserve history. Corrections add records; they do not rewrite historical evidence.
+
+Use optimistic concurrency/version checks for incident transitions. The exact table layout and whether some records can reuse existing audit/task-execution tables remain open pending the full ORM audit.
+
+### 4.3 No new event bus
+
+Keep current mechanisms in their roles:
+
+- domain event bus: domain-level notifications;
+- factory events: live run progress and worker-side operational log;
+- runtime queue/outbox: durable asynchronous work and publication;
+- OpenTelemetry: diagnostic traces;
+- audit: governance and security actions.
+
+Adapters translate relevant source events into the shared incident contract. The incident service persists authoritative incident/evidence records. Live buses and traces may point to incident IDs but are not the source of truth.
+
+### 4.4 Trustworthy tenant binding
+
+The organization ID must be derived from a verified request principal or authenticated worker principal. It must not be accepted as authoritative from an event payload, agent output, queue payload or arbitrary header.
+
+At the persistence boundary:
+- bind each session to exactly one organization;
+- apply the existing RLS context;
+- include explicit organization filters in repositories;
+- reject mismatches between principal, queue, execution and resource ownership;
+- test both PostgreSQL RLS and SQLite repository filtering.
+
+**Security caveat:** the existing PostgreSQL RLS helper sets a transaction-local custom GUC. This is useful defense-in-depth, but a custom GUC is not cryptographic proof of identity against a compromised application/database role that can set it arbitrarily. The threat model and database-role privileges must be reviewed; the application must authenticate the principal before setting the context.
+
+## 5. Proposed contract (logical, not final schema)
+
+A versioned incident envelope should carry the following fields where applicable:
+
+| Field | Rule |
+|---|---|
+| schema_version | Required; explicit compatibility policy |
+| event_id | Stable unique source-event ID |
+| incident_id | Stable incident identity; absent only before incident creation |
+| organization_id | Required for tenant-owned records; injected from trusted security context |
+| correlation_id | Stable across one end-to-end run/workflow |
+| causation_id | Parent event/action where known |
+| actor_id, principal_id | Verified actor and authenticated principal, not agent-provided identity |
+| project_id, workflow_id, task_id, run_id, worker_id, execution_id | Optional typed references |
+| error_code, error_class, severity | Bounded machine-readable classification |
+| occurred_at, observed_at | Source time and DOR capture time kept distinct |
+| candidate | Repository identity, base commit, candidate commit/tree digest and dirty-state indicator |
+| trace_id, span_id | Optional trace correlation references |
+| idempotency_key | Required for retried ingestion |
+| evidence_refs | Safe references to append-only evidence metadata |
+
+Validation must reject missing trusted tenant identity, invalid IDs, unsupported schema versions, oversize payloads and mismatched execution/candidate identity. Unknown optional fields may be preserved only under a versioning policy; they must never override trusted fields.
+
+## 6. Evidence model for test and execution results
+
+A successful test claim is not evidence. The runner must produce a manifest from what it actually executed.
+
+Minimum manifest fields:
+
+- repository identity;
+- base commit and exact candidate commit, or content digest for a dirty/uncommitted tree;
+- runner and adapter identity/version;
+- exact argv and working directory (with secret-bearing values removed);
+- test command/tool and test-suite/version identifiers;
+- start/end timestamps and timeout/resource limits;
+- exit code and normalized outcome: succeeded, failed, timed_out, rejected or infrastructure_error;
+- stdout/stderr/report references, byte counts and SHA-256 digests;
+- environment fingerprint containing only approved non-secret facts;
+- whether the candidate changed during or after the run.
+
+Before accepting a verification result, the verifier must establish that the current candidate still matches the tested commit/tree digest. Any mutation invalidates the prior verification.
+
+### Output handling
+
+- Never persist environment secrets, tokens, credentials or full secret-bearing command arguments.
+- Apply centralized redaction before evidence is exposed to agents, GUI users or logs.
+- Keep bounded redacted output as the normal evidence artifact.
+- If raw output retention is ever required, it needs a separate encrypted store, stricter capability, explicit retention and audited access; this is not part of the first slice.
+- Preserve the original digest and byte count of the captured source where policy permits, while making clear whether the stored bytes are raw or redacted.
+
+## 7. Incident lifecycle
+
+Proposed states:
+
+DETECTED → EVIDENCE_COLLECTED → DIAGNOSIS → REPAIR_PROPOSED → VERIFICATION → RESOLVED
+
+Additional states:
+- INSUFFICIENT_EVIDENCE: minimum evidence or trusted context is missing;
+- BLOCKED: progress is stopped by an external dependency, authority or infrastructure issue;
+- DISMISSED: authorized human decision that no action is required, with reason;
+- REOPENED: a previously resolved incident recurs or its resolution is invalidated.
+
+Rules:
+1. Every transition is an append-only transition record and uses optimistic version checking.
+2. Only trusted capture components can move an incident to EVIDENCE_COLLECTED.
+3. Agent diagnoses remain hypotheses, even if multiple agents agree.
+4. Repair proposal is not repair authorization; existing DOR authority and human approval rules remain in force.
+5. Only an independent verifier may create a successful verification record.
+6. RESOLVED requires a successful verification record bound to the current candidate and all required gates.
+7. A new failure or candidate mutation can reopen/invalidate a prior resolution.
+8. Missing evidence, failed persistence or untrusted tenant identity blocks any gate that depends on that evidence.
+
+The exact transition graph, actor permissions and re-open rules require governance review.
+
+## 8. First vertical slice
+
+Target path:
+
+authenticated factory run → runner execution → captured result manifest → normalized failure event → incident/evidence transaction → correlated logs/traces → diagnosis packet
+
+Implementation should begin with one factory test-run path, not every event source.
+
+1. Establish organization and actor from the authenticated worker principal.
+2. Snapshot the exact candidate identity before execution.
+3. Execute through the existing approved runner/sandbox.
+4. Capture exit status, timeout/rejection, command identity and bounded output.
+5. Re-check candidate identity after execution.
+6. Redact and hash the evidence artifacts.
+7. Persist incident, evidence and transition records in a tenant-bound transaction.
+8. Publish follow-up work through the existing durable queue/outbox only after commit.
+9. Build a diagnosis packet from persisted evidence, with agent claims clearly separated.
+10. Verify the tenant cannot read any record or artifact belonging to another tenant.
+
+The factory run log remains best-effort telemetry. A gate requiring durable evidence must consult the incident/evidence persistence result, not the success of emit().
+
+## 9. Failure semantics
+
+| Failure | Required behaviour |
+|---|---|
+| Factory log/API sink unavailable | Run may continue if policy permits; local diagnostic is emitted; do not claim durable evidence was recorded. |
+| Incident/evidence database unavailable | Evidence-required gate fails closed or enters an explicit blocked state; never report success. |
+| Artifact upload fails | Do not commit a manifest claiming the artifact exists; retry idempotently or mark evidence incomplete. |
+| Queue/outbox publication fails after commit | Durable outbox/queue row remains recoverable; no duplicate incident/evidence on retry. |
+| Duplicate source event | Idempotency key returns the existing result; no duplicate transition. |
+| Out-of-order event | Preserve source timestamp and ingestion timestamp; reject invalid state transition or store as an unprocessed observation. |
+| Tenant identity missing/mismatched | Reject before persistence and do not fall back to payload tenant ID. |
+| Redaction cannot safely complete | Do not expose or persist the unredacted content through normal evidence paths. |
+| Candidate changed after tests | Verification is stale and cannot resolve the incident. |
+
+## 10. Required adversarial tests
+
+- Tenant A cannot list, fetch, search, correlate or infer Tenant B incident/evidence/trace/artifact records.
+- Spoofed organization IDs in event payload, queue payload, headers and agent output are rejected or ignored in favour of verified principal context.
+- A queue worker cannot process a message under a different organization scope.
+- Correlation and causation survive queue, worker, factory and execution boundaries.
+- Secret canaries do not appear in normal logs, trace attributes, exception strings, GUI payloads or persisted redacted evidence.
+- Duplicate, retried and out-of-order events are deterministic and idempotent.
+- Database outage, artifact outage, disk full, timeout and partial write cannot be mistaken for successful evidence capture.
+- Evidence manifest with a different commit/tree digest is rejected.
+- Mutation after test invalidates verification.
+- Tampering, truncation, deletion or reordering of append-only evidence/transition records is detected.
+- A no-op audit sink cannot satisfy an evidence-required gate.
+- An agent cannot transition an incident to verified or resolved.
+
+## 11. Open questions before final ADR
+
+1. Which existing SQLAlchemy models and repositories are canonical for execution receipts, artifact metadata, workflow/run state and audit records? Can any be extended without weakening their invariants?
+2. Which concrete migrations enforce RLS on the queue, pipeline snapshots and related execution tables, and what are the policies' exact roles/privileges?
+3. Is the production artifact store configured as S3-compatible immutable/versioned storage, and what tenant-level access control is enforced outside this adapter?
+4. Which authenticated worker principal type is canonical for the factory run path, and where is it created/verified?
+5. What is the actual CI workflow/gate set on current main, and which full test suites run on a PR?
+6. Should incident creation be synchronous in the runner completion path, or should a durable outbox record be committed atomically with the execution receipt? This depends on the factory execution transaction boundary.
+
+## 12. Work plan and approval gates
+
+**Stage 1 – finish repository audit**
+- map ORM models, repositories, migrations, RLS policies and artifact wiring;
+- trace authenticated identity from API/worker bootstrap to factory and sandbox;
+- map the exact test runner and CI workflows;
+- update this document with file/symbol-level evidence.
+
+**Stage 2 – finalize ADR**
+- select schema and persistence reuse;
+- define the exact incident state machine and authorization matrix;
+- define contract versioning, redaction and retention;
+- define transaction/outbox and artifact failure semantics;
+- obtain independent architecture/security review and human approval.
+
+**Stage 3 – implementation proposal**
+- create a narrowly scoped vertical-slice implementation plan and tests;
+- no automatic repair-agent code mutation until evidence capture and independent verification are proven.
+
+No implementation is authorized by this draft. The human steering group decides whether the ADR and implementation proposal are approved.
+
+
+## 13. Additional persistence and identity findings (verified follow-up)
+
+A deeper review found an important existing capability that was not visible in the first module-only inventory: the factory already has a durable, tenant-scoped persistence path. This materially changes the reuse assessment.
+
+### 13.1 Durable factory run records already exist
+
+- infrastructure/persistence/factory_run_models.py defines FactoryMilestoneModel, FactoryEventModel, FactoryAgentLogModel and FactoryCommandModel.
+- infrastructure/persistence/factory_run_store.py implements FactoryRunStore. append_events writes event batches inside a database transaction and returns database event IDs. list_events reads them using an explicit organization filter and a tenant-bound session.
+- FactoryEventModel stores organization_id, milestone_id, occurred_at, recorded_at, source, kind, level, sprint, package, role, message and JSON data.
+- put_agent_log stores content under the pair (organization_id, SHA-256 digest), verifies the digest before writing and verifies it again when reading. The current maximum agent-log entry is 32 MiB.
+- FactoryRunStore bounds event data at 64 KiB and truncates oversized data to an excerpt; message is bounded to 4,000 characters.
+- alembic/versions/037_factory_runs.py creates factory_milestones, factory_events and factory_agent_logs and enables/forces PostgreSQL RLS on all three.
+- alembic/versions/038_factory_commands.py creates tenant-scoped factory commands and applies the same RLS policy.
+
+This means factory events are not only local JSONL or best-effort API telemetry: the server-side FactoryRunStore is already a durable append path. It is still not an incident ledger or complete execution evidence model: the event schema has no first-class correlation/causation, source event ID/idempotency key, candidate digest or runner attestation; large event data is truncated; and the agent log's content hash proves byte integrity, not the truth of the agent's claims.
+
+The existing database event table should therefore be evaluated as a reusable source/event history and possible integration point before proposing any new event table. Do not silently reinterpret its existing schema as the final incident/evidence contract.
+
+### 13.2 Factory worker identity is already tenant-bound
+
+- services/worker_identity.py defines WorkerPrincipal with organization_id, service_id, instance_id, capabilities and credential_version.
+- WorkerIdentityStore stores a salted PBKDF2 credential hash in WorkerServiceIdentityModel, authenticates the worker and returns a tenant-bound principal.
+- api/endpoints/factory_runs.py issues a short-lived factory-worker JWT containing organization, service, instance and credential version claims.
+- The same endpoint validates that the token organization matches the organization in the route and rechecks that the identity is active and still has the factory.run capability.
+- Only a factory worker can write milestone state, events and agent logs; an organization member can read; an organization admin controls factory commands.
+- The factory event endpoint passes the authenticated caller identity to FactoryRunStore.append_events as the source.
+
+This is a strong starting point for the first vertical slice. The next audit must still trace how the worker's local checkout/candidate identity is established and ensure the organization used by the local sink, API route and authenticated token cannot diverge.
+
+### 13.3 Existing tenant RLS coverage is broader than initially inspected
+
+- alembic/versions/015_core_tenant_rls.py enables and forces RLS for core tenant tables including domain_events and task_executions.
+- alembic/versions/016_extended_tenant_rls.py adds pipeline, side-effect and council tables.
+- alembic/versions/017_queue_replay_tenant_scope.py makes queue and replay identities organization-scoped and applies RLS.
+- alembic/versions/024_worker_service_identities.py applies RLS to worker service identities.
+- alembic/versions/037_factory_runs.py and 038_factory_commands.py apply RLS to the factory run tables.
+- tests/infrastructure/test_tenant_rls.py verifies transaction-local tenant context, tenant rebinding rejection, migration policy generation and canonical session-scoping patterns.
+
+The existing tests are useful, but they do not yet prove the requested end-to-end negative case across incident, factory event, agent log, trace and artifact references. The custom-GUC threat-model caveat in section 4.4 remains open.
+
+### 13.4 CI evidence and documentation-only changes
+
+The repository has both .github/workflows/ci.yml and .github/workflows/phase7.yml, plus .github/workflows/merge_gate.yml. The standard CI and Phase 7 workflows ignore documentation-only paths on pull_request; the merge gate still runs for pull requests and executes tests/test/. A documentation-only branch therefore does not automatically prove that the Phase 7 or full release-candidate gates ran. Record exactly which checks ran on the eventual PR rather than describing documentation changes as fully CI-verified.
+
+### 13.5 Revised reuse conclusion
+
+The first implementation slice should begin by testing whether FactoryRunStore, FactoryEventModel and FactoryAgentLogModel can be extended or adapted to carry the missing trusted provenance and correlation fields. A separate incident/evidence schema may still be justified for lifecycle and typed evidence records, but it must be justified against these existing durable factory tables and the canonical SQLAlchemy/Alembic patterns.
+
+No new persistence table should be selected until this comparison is complete.
