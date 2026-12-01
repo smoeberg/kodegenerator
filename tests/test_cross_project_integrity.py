@@ -13,6 +13,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 
+from dashboard.governance_catalog import CREATE_EXAMPLES, RESOURCE_PATHS, resource_path
 from monitoring import tracer as tracer_module
 from runtime.model_registry import Model, ModelProvider, ModelRegistry
 from services.runtime_configuration import (
@@ -105,6 +106,17 @@ def test_dashboard_secret_key_validation_fails_closed() -> None:
 def test_legacy_dashboard_surfaces_are_not_restored() -> None:
     assert importlib.util.find_spec("dashboard.catalog") is None
     assert importlib.util.find_spec("dashboard.security") is None
+
+
+def test_dashboard_governance_catalog_is_internally_complete() -> None:
+    assert RESOURCE_PATHS
+    assert set(RESOURCE_PATHS) == set(CREATE_EXAMPLES)
+    for resource, path in RESOURCE_PATHS.items():
+        assert path.startswith("/api/v1/bot-governance/")
+        assert resource_path(resource) == path
+
+    with pytest.raises(ValueError, match="Unsupported"):
+        resource_path("imaginary")
 
 
 def test_model_registry_is_importable_and_keeps_credentials_out_of_metadata() -> None:

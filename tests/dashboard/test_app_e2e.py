@@ -460,16 +460,25 @@ def test_evidence_trace_renders_canonical_chain(fake_api: FakeAPI) -> None:
     assert not at.exception
 
 
-def test_admin_renders_redmine_and_health_without_a_bot_catalog_editor(fake_api: FakeAPI) -> None:
+def test_admin_renders_governance_redmine_and_health(fake_api: FakeAPI) -> None:
     at = _navigate(_run_app(), ADMIN_PAGE)
 
+    assert "AI-bots" in _values(at.subheader)
     assert "Redmine Integration" in _values(at.subheader)
     assert "Readiness & Drift" in _values(at.subheader)
 
     tab_labels = [tab.label for tab in at.tabs]
-    assert tab_labels[:2] == ["Redmine Integration", "System Health"]
-    for removed in ("Bot Governance", "AI-bots", "Roller & tildeling"):
-        assert removed not in tab_labels
+    for expected in (
+        "Bot Governance",
+        "Redmine Integration",
+        "System Health",
+        "Forbindelser",
+        "Modeller",
+        "AI-bots",
+        "Roller & tildeling",
+        "Avanceret",
+    ):
+        assert expected in tab_labels
 
     at = _by_label(at.button, "Verificér Redmine-forbindelse").click().run(timeout=APP_RUN_TIMEOUT)
     metrics = {metric.label: metric.value for metric in at.metric}

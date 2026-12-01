@@ -11,9 +11,6 @@ RETIRED_DASHBOARD_PATHS = (
     "dashboard/catalog.py",
     "dashboard/security.py",
     "dashboard/pages/00_Project_Lifecycle.py",
-    # Removed by the board 1 Dec 2026: Fabriksopsætning is the one place to set up AI.
-    "dashboard/multi_bot_control_plane.py",
-    "dashboard/governance_catalog.py",
 )
 
 
@@ -30,8 +27,14 @@ def test_project_lifecycle_capability_remains_available_in_case_shell():
     assert "Vis avancerede lifecycle-handlinger" in case_actions
 
 
-def test_the_bot_catalog_has_no_second_editor_in_the_gui():
-    for path in ("dashboard/app.py", "dashboard/settings_view.py"):
-        source = Path(path).read_text(encoding="utf-8")
-        assert "multi_bot_control_plane" not in source
-        assert "AI & Governance" not in source
+def test_canonical_app_uses_one_authenticated_transport():
+    app_source = Path("dashboard/app.py").read_text(encoding="utf-8")
+    governance_source = Path("dashboard/multi_bot_control_plane.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "render_multi_bot_control_plane" in app_source
+    assert "from dashboard.api_client import DORAPIClient" in governance_source
+    assert "DOR_API_TOKEN" not in governance_source
+    assert "DOR_API_BASE" not in governance_source
+    assert "urlopen" not in governance_source

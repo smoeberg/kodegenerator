@@ -113,7 +113,6 @@ Der er fire parallelle spor: pipelinen (`/pipeline/start`), GUI-kæden (9 sider,
 44. Ansvarsdeling mellem DOR, Redmine og Forgejo (afsnittet "DOR, Redmine og Forgejo"). DOR ejer kravene, arkitekturen og opdelingen, producerer og kontrollerer, og er det eneste sted, hvor styregruppen beslutter og godkender. Redmine er en skrivebeskyttet visning af krav, milestones og opgaver; det eneste, der går fra Redmine til DOR, er kravændringssager, som DOR tager ind som anmodninger og behandler i ændringsløbet. Forgejo opbevarer koden: DOR skubber `main`, den kørende milestone-branch og `known-good`-tags efter hver beslutning, og der flettes ingen pull requests i Forgejo.
 45. Forgejo kører på samme vært som DOR, i Docker.
 46. Forgejo, Redmine-visningen, kravændringssagerne og ændringsløbet bygges før første gennemløb.
-47. Fabriksopsætning er det eneste sted i GUI'en, hvor AI-forbindelser, nøgler, modeller og roller sættes op. Den manuelle Bot Catalog-flade (AI & Governance) er fjernet, så kataloget ikke har to redigeringssteder.
 
 ## Arkitektur: styringslag over færdige agenter
 
