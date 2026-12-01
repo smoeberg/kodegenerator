@@ -149,6 +149,7 @@ def factory(tmp_path):
         release_answers=None,
         governance=True,
         suite_runner=None,
+        receipt_recorder=None,
     ):
         workspaces = FactoryWorkspaceManager(root)
         adapter = WorkerAdapter(
@@ -203,6 +204,11 @@ def factory(tmp_path):
             governance=board,
             events=FileSink(tmp_path / "run-logs", "org-1"),
             **({"suite_runner": suite_runner} if suite_runner else {}),
+            **(
+                {"receipt_recorder": receipt_recorder}
+                if receipt_recorder is not None
+                else {}
+            ),
         )
         runner.governance_providers = providers
         return runner, control, whole
@@ -250,6 +256,96 @@ def foundation_sprint(runner, plan) -> dict:
         if not state["sprints"][-1]["exceptions"]
         else state
     )
+
+
+def test_suite_receipt_binds_runner_result_to_exact_git_tree(factory) -> None:
+    root, build = factory
+    receipts = []
+
+    def suite(path, ignore):
+        return {
+            "status": "passed",
+            "exit_code": 0,
+            "command": ["python", "-m", "pytest"],
+            "output": "3 passed",
+            "sandbox": "bubblewrap-process",
+        }
+
+    runner, _, _ = build(
+        DispatchCoder({}),
+        suite_runner=suite,
+        receipt_recorder=receipts.append,
+    )
+    result = runner._run_suite_with_receipt(
+        root, [], {"milestone_id": "M1"}, actor_id="pm", stage="test"
+    )
+    assert result["status"] == "passed"
+    [receipt] = receipts
+    assert receipt["candidate"]["commit_sha"] == git(root, "rev-parse", "HEAD")
+    assert receipt["candidate"]["tree_sha"] == git(root, "rev-parse", "HEAD^{tree}")
+    assert receipt["candidate"]["unchanged"] is True
+    assert receipt["candidate"]["working_tree_sha256_before"] == receipt["candidate"][
+        "working_tree_sha256_after"
+    ]
+    assert receipt["runner"]["sandbox"] == "bubblewrap-process"
+    assert receipt["status"] == "passed"
+    assert receipt["output_bytes"] == len(b"3 passed")
+    assert receipt["timeout_seconds"] == 3600
+    assert receipt["requested_actor_id"] == "pm"
+
+
+def test_suite_receipt_rejects_candidate_mutation_during_test(factory) -> None:
+    root, build = factory
+    receipts = []
+
+    def mutating_suite(path, ignore):
+        (path / "README.md").write_text("changed by test\\n")
+        return {
+            "status": "passed",
+            "exit_code": 0,
+            "command": ["pytest"],
+            "output": "passed",
+            "sandbox": "bubblewrap-process",
+        }
+
+    runner, _, _ = build(
+        DispatchCoder({}),
+        suite_runner=mutating_suite,
+        receipt_recorder=receipts.append,
+    )
+    result = runner._run_suite_with_receipt(
+        root, [], {"milestone_id": "M1"}, actor_id="pm", stage="test"
+    )
+    assert result["status"] == "failed"
+    assert receipts[0]["status"] == "failed"
+    assert receipts[0]["candidate"]["unchanged"] is False
+    assert (
+        receipts[0]["candidate"]["working_tree_sha256_before"]
+        != receipts[0]["candidate"]["working_tree_sha256_after"]
+    )
+
+
+def test_suite_result_is_not_accepted_when_receipt_persistence_fails(factory) -> None:
+    root, build = factory
+
+    def fail(_manifest):
+        raise RuntimeError("database unavailable")
+
+    runner, _, _ = build(
+        DispatchCoder({}),
+        suite_runner=lambda path, ignore: {
+            "status": "passed",
+            "exit_code": 0,
+            "command": ["pytest"],
+            "output": "passed",
+            "sandbox": "bubblewrap-process",
+        },
+        receipt_recorder=fail,
+    )
+    with pytest.raises(MilestoneError, match="could not be durably recorded"):
+        runner._run_suite_with_receipt(
+            root, [], {"milestone_id": "M1"}, actor_id="pm", stage="test"
+        )
 
 
 # --------------------------------------------------------------------- #
