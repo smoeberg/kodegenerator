@@ -1,6 +1,6 @@
 # Første gennemløb (trin 8a) — drejebog
 
-Besluttet af styregruppen 27. november 2026: Mistral er tredje producent, og backuppen ligger uden for GitHub. Besluttet 30. november 2026: DOR bruges som webapp; alt efter installationen sker i GUI'en, og fabrikkens arbejder kører som en container i DOR-stakken. Rollefordelingen står i `config/first_run/factory.yaml`.
+Besluttet af styregruppen 27. november 2026: Mistral er tredje producent, og backuppen ligger uden for GitHub. Besluttet 1. december 2026: koden opbevares i Forgejo, og Redmine viser projektet (beslutning 44–46). Besluttet 30. november 2026: DOR bruges som webapp; alt efter installationen sker i GUI'en, og fabrikkens arbejder kører som en container i DOR-stakken. Rollefordelingen står i `config/first_run/factory.yaml`.
 
 | Producent | Roller |
 |---|---|
@@ -27,7 +27,8 @@ Indtil opsætningen er lavet, viser Overblik et link, og Fabrik viser opsætning
 
 1. Indtast API-nøglen til Anthropic, OpenAI og Mistral. De gemmes krypteret i DOR og vises aldrig igen; et tomt felt beholder den gemte nøgle.
 2. Tryk **Anvend opsætningen**. DOR opretter forbindelser, modeller og profiler i Bot Catalog, gemmer nøglerne, kontrollerer at hver rolle kan bruges (aktiv profil, gemt nøgle) og gemmer rollefordelingen. En rolle, der ikke kan bruges, stopper opsætningen med navn og årsag.
-3. Tjeklisten skal vise: kryptering ✅, nøgler ✅, rollefordeling ✅, fabrikkens arbejder ✅ klar.
+3. Under Administration → **Forgejo**: Forgejos adresse, som arbejderen kan nå (fx `http://<værtens adresse>:3000`), ejeren (en Forgejo-bruger eller -organisation) og en adgangsnøgle. Nøglen laves i Forgejo under Indstillinger → Applikationer med rettighederne repository (læs og skriv), organization (læs) og user (læs). Tryk **Test forbindelsen**.
+4. Tjeklisten skal vise: kryptering ✅, nøgler ✅, rollefordeling ✅, fabrikkens arbejder ✅ klar, kodelager (Forgejo) ✅ skubbet. Arbejderen skubber første gang, når den har bygget organisationens fabrik, og derefter efter hver beslutning.
 
 Rådene og kontrollerne kalder deres modeller med nøglerne i DOR; kodeagenterne får deres nøgle fra DOR pr. job og kun i hukommelsen.
 
@@ -43,7 +44,7 @@ Upload `docs/plan/kravspec/husregel-register.yaml` og start pipelinen. Arkitektu
 4. **Afslut milestonen**: genbasering på main, hele testsuiten, niveau 2 på helheden, systemarkitekt, produktejer, tjekliste og release.
 5. **Godkend milestonen** og **Flet til main**: projektets `main` spoles frem til den godkendte milestone, `known-good/M1` sættes, og der tages backup (git bundle, tilstand, release-bevis).
 
-Hver beslutning udføres af arbejderen med den, der besluttede, som aktør; udfaldet står under **Beslutninger** og i kørselsloggen. Kørselsloggen viser hvert skridt (se [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md)), og agentlogs (prompt, forløb, diff) åbnes fra hændelsen. Fabrikken holder selv projektets repository (et pr. organisation og projekt i `factory-data`).
+Hver beslutning udføres af arbejderen med den, der besluttede, som aktør; udfaldet står under **Beslutninger** og i kørselsloggen. Kørselsloggen viser hvert skridt (se [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md)), og agentlogs (prompt, forløb, diff) åbnes fra hændelsen. Fabrikken holder selv projektets repository (et pr. organisation og projekt i `factory-data`) og skubber det til Forgejo efter hver beslutning; der flettes intet i Forgejo (beslutning 44).
 
 ## Tillæg: kommandolinjen og arbejder på værten
 

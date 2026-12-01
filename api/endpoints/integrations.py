@@ -346,3 +346,141 @@ def redmine_health(
         api_key=config["api_key"],
         project_id=config["project_id"],
     )
+
+
+# --------------------------------------------------------------------- #
+# Forgejo: the store for the factory's code (decision 44)
+# --------------------------------------------------------------------- #
+
+
+class ForgejoConfigRequest(BaseModel):
+    organization_id: str = Field(min_length=1, max_length=128)
+    url: str = Field(min_length=1, max_length=2048)
+    owner: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_.-]+$")
+    token: str | None = Field(default=None, max_length=4096)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        from services.forgejo import clean_url
+
+        return clean_url(value)
+
+    @field_validator("organization_id", "owner")
+    @classmethod
+    def strip_required(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Værdien er påkrævet")
+        return value
+
+
+class ForgejoConfigResponse(BaseModel):
+    organization_id: str
+    url: str
+    owner: str
+    token_configured: bool
+    updated_by: str | None = None
+    updated_at: datetime | None = None
+
+
+def _forgejo(dor: DORRuntime, organization_id: str) -> dict[str, Any]:
+    from services.forgejo import load
+
+    try:
+        config = load(dor.database, organization_id)
+    except (SettingsEncryptionUnavailable, SettingsSecretUnreadable) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": "settings_secret_unavailable", "message": str(exc)},
+        ) from exc
+    return config or {
+        "url": "",
+        "owner": "",
+        "token": "",
+        "updated_by": None,
+        "updated_at": None,
+    }
+
+
+def _forgejo_public(organization_id: str, config: dict[str, Any]) -> ForgejoConfigResponse:
+    return ForgejoConfigResponse(
+        organization_id=organization_id,
+        url=config["url"],
+        owner=config["owner"],
+        token_configured=bool(config["token"]),
+        updated_by=config["updated_by"],
+        updated_at=config["updated_at"],
+    )
+
+
+@router.get("/forgejo/config", response_model=ForgejoConfigResponse)
+def get_forgejo_config(
+    organization_id: str,
+    current_user: User = Depends(get_current_active_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> ForgejoConfigResponse:
+    """Forgejo address and owner; whether a token is stored, never the token."""
+    _membership(
+        dor,
+        username=current_user.username,
+        organization_id=organization_id,
+        require_admin=False,
+    )
+    return _forgejo_public(organization_id, _forgejo(dor, organization_id))
+
+
+@router.put("/forgejo/config", response_model=ForgejoConfigResponse)
+def put_forgejo_config(
+    request: ForgejoConfigRequest,
+    current_user: User = Depends(get_current_active_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> ForgejoConfigResponse:
+    """Store the Forgejo settings; the token is encrypted and never echoed back."""
+    from services.forgejo import SETTING_KEY
+
+    _membership(
+        dor,
+        username=current_user.username,
+        organization_id=request.organization_id,
+        require_admin=True,
+    )
+    try:
+        RuntimeSettingsStore(dor.database).put(
+            request.organization_id,
+            SETTING_KEY,
+            {"url": request.url, "owner": request.owner},
+            updated_by=current_user.username,
+            secret=(request.token or "").strip() or None,
+            keep_existing_secret=True,
+        )
+    except SettingsEncryptionUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": "settings_encryption_not_configured",
+                "message": "Systemet mangler sin krypteringsnøgle til hemmelige indstillinger.",
+            },
+        ) from exc
+    return _forgejo_public(
+        request.organization_id, _forgejo(dor, request.organization_id)
+    )
+
+
+@router.post("/forgejo/test")
+def test_forgejo_connection(
+    organization_id: str,
+    current_user: User = Depends(get_current_active_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """Sign in with the stored token and find the owner; bounded result only."""
+    from services.forgejo import check
+
+    _membership(
+        dor,
+        username=current_user.username,
+        organization_id=organization_id,
+        require_admin=True,
+    )
+    config = _forgejo(dor, organization_id)
+    return check(config["url"], config["owner"], config["token"])

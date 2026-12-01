@@ -42,6 +42,7 @@ Uden registrering bliver tilstand og agentlogs i filer på arbejderen (`DOR_MILE
 | `milestone_finish_started`, `milestone_suite`, `milestone_stage`, `milestone_reviewed` | Afslutningen: genbasering, testsuite, niveau 2 på helheden, systemarkitekt, produktejer, tjekliste, release |
 | `milestone_approved`, `milestone_merged` | Godkendelse, fletning, tag og backup |
 | `command_started`, `command_finished`, `command_failed`, `commands_abandoned` | Styregruppens beslutninger, når arbejderen tager, udfører eller ikke kan udføre dem |
+| `forgejo_pushed`, `forgejo_push_failed` | Koden er skubbet til Forgejo (hvilke refs), eller hvorfor ikke |
 | `error`, `waiting` | En pakke stoppede med en fejl (med traceback), eller kontrollen venter på en uafhængig producent |
 
 Niveauerne er `info`, `warning` (noget gik ikke som planlagt, men kørslen håndterer det) og `error`.

@@ -553,10 +553,24 @@ def get_setup(
     row = settings.get(organization_id, SETTING_KEY)
     worker = settings.get(organization_id, "factory.worker")
     credentials = BotProviderCredentialStore(dor.database)
+    from services.forgejo import SETTING_KEY as FORGEJO_KEY
+
+    forgejo = settings.get(organization_id, FORGEJO_KEY)
+    forgejo_value = (forgejo or {}).get("value") or {}
     return {
         "encryption_ready": _encryption_ready(),
         "applied": (row or {}).get("value"),
         "worker": (worker or {}).get("value"),
+        "forgejo": {
+            "configured": bool(
+                forgejo
+                and forgejo.get("has_secret")
+                and forgejo_value.get("url")
+                and forgejo_value.get("owner")
+            ),
+            "url": forgejo_value.get("url"),
+            "owner": forgejo_value.get("owner"),
+        },
         "connections": [
             {
                 "connection_id": c["connection_id"],

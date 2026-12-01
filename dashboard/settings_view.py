@@ -368,7 +368,7 @@ def render_settings(client: DORAPIClient) -> None:
         '<div class="subtitle">Organisation, brugere, projekter, integrationer og systemstatus i den samme Operator GUI.</div>',
         unsafe_allow_html=True,
     )
-    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Formularer", "Redmine", "System", "AI & Governance", "Fabriksopsætning"])
+    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Formularer", "Redmine", "System", "AI & Governance", "Fabriksopsætning", "Forgejo"])
     with tabs[0]:
         _render_organization_settings(client)
     with tabs[1]:
@@ -388,3 +388,7 @@ def render_settings(client: DORAPIClient) -> None:
         from dashboard.factory_setup_view import render_factory_setup
 
         render_factory_setup(client, str(st.session_state.get("organization_id") or "").strip())
+    with tabs[8]:
+        from dashboard.forgejo_integration import render_forgejo_integration
+
+        render_forgejo_integration(client)

@@ -1,5 +1,5 @@
 {
-  "count": 129,
+  "count": 132,
   "endpoints": [
     {
       "method": "GET",
@@ -859,6 +859,33 @@
       "module": "api.endpoints.integrations",
       "name": "test_implementation_ai_connection",
       "path": "/api/v1/integrations/ai/test",
+      "tags": [
+        "integrations"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.integrations",
+      "name": "get_forgejo_config",
+      "path": "/api/v1/integrations/forgejo/config",
+      "tags": [
+        "integrations"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.integrations",
+      "name": "put_forgejo_config",
+      "path": "/api/v1/integrations/forgejo/config",
+      "tags": [
+        "integrations"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.integrations",
+      "name": "test_forgejo_connection",
+      "path": "/api/v1/integrations/forgejo/test",
       "tags": [
         "integrations"
       ]
