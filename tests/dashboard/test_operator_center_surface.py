@@ -84,6 +84,8 @@ def test_operator_center_has_case_first_navigation_and_gated_administration():
     access = ADMIN_ACCESS.read_text(encoding="utf-8")
     assert 'WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg", "Fabrik")' in source
     assert 'ADMIN_NAV = ("Ingen", "Administration")' in source
+    assert '("Ingen", "Administration", "Monitorering")' in source
+    assert 'allowed=ADMIN_NAV + ("Monitorering",)' in source
     assert "fetch_organization_admin_status(client, organization_id)" in source
     assert "if admin_status is True:" in source
     assert "if admin_status is not True:" in source
@@ -106,3 +108,11 @@ def test_legacy_capabilities_are_contextual_not_top_level():
     assert "render_execution_detail(client, technical_workflow_id)" in source
     assert "evidence_lookup(client)" in source
     assert "render_project_lifecycle_tools(client, item)" in source
+
+
+def test_command_center_is_platform_operator_gated_and_uses_existing_api():
+    source = APP.read_text(encoding="utf-8")
+    assert 'client.get("/api/v1/swarm/ops/health")' in source
+    assert 'if nav == "Monitorering":' in source
+    assert "render_command_center(client)" in source
+    assert "if admin_status is not True:" in source
