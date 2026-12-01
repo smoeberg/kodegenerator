@@ -557,6 +557,7 @@ def get_setup(
 
     forgejo = settings.get(organization_id, FORGEJO_KEY)
     forgejo_value = (forgejo or {}).get("value") or {}
+    redmine = settings.get(organization_id, "integration.redmine")
     return {
         "encryption_ready": _encryption_ready(),
         "applied": (row or {}).get("value"),
@@ -570,6 +571,13 @@ def get_setup(
             ),
             "url": forgejo_value.get("url"),
             "owner": forgejo_value.get("owner"),
+        },
+        "redmine": {
+            "configured": bool(
+                redmine
+                and redmine.get("has_secret")
+                and ((redmine.get("value") or {}).get("url"))
+            ),
         },
         "connections": [
             {

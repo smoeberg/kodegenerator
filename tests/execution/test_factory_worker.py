@@ -323,3 +323,30 @@ def test_each_project_gets_its_own_runner_and_repository(stack, tmp_path, monkey
     assert ran[0] == (f"runner:{root / 'husregel'}", "wf-h") and ran[0] == ran[1]
     assert ran[2][1] == "wf-old"
     assert set(org.repositories()) == {"husregel", org.default_project}
+
+
+def test_redmine_is_refreshed_after_commands_and_every_few_minutes(stack, monkeypatch) -> None:
+    from execution import factory_worker
+
+    org = FakeOrg(*stack, "org-a", "w")
+    calls = []
+
+    def show():
+        calls.append(1)
+        org.redmine = {"ok": True, "projects": {"husregel": {}}, "at": "now", "detail": ""}
+        return org.redmine
+
+    org.show_in_redmine = show
+    factory_worker._redmine(org)
+    assert calls == [1] and not factory_worker._redmine_due(org)
+    org._redmine_at -= factory_worker.REDMINE_SECONDS + 1
+    assert factory_worker._redmine_due(org)
+    assert factory_worker._redmine_status(org)["projects"] == ["husregel"]
+
+    def boom():
+        raise OSError("redmine is down")
+
+    org.show_in_redmine = boom
+    factory_worker._redmine(org)
+    assert org.redmine["ok"] is False and "redmine is down" in org.redmine["detail"]
+    assert not factory_worker._redmine_due(FakeOrg(*stack, "org-a", "w"))  # no Redmine view at all

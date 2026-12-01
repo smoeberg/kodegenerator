@@ -84,7 +84,31 @@ def readiness(setup: Mapping[str, Any], *, now: Any = None) -> list[dict[str, An
         },
         worker_line(setup.get("worker"), now=now),
         forgejo_line(setup.get("forgejo"), setup.get("worker")),
+        redmine_line(setup.get("redmine"), setup.get("worker")),
     ]
+
+
+def redmine_line(
+    redmine: Mapping[str, Any] | None, worker: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Do the projects show in Redmine? Set up there, kept up to date by the worker."""
+    line = {"punkt": "Projektvisning (Redmine)", "klar": False, "hvad": ""}
+    if not (redmine or {}).get("configured"):
+        line["hvad"] = "Angiv adresse og en administrators API-nøgle under Administration → Redmine."
+        return line
+    shown = (worker or {}).get("redmine")
+    if not shown:
+        line["hvad"] = "Sat op; arbejderen har endnu ikke opdateret Redmine."
+        return line
+    if not shown.get("ok"):
+        line["hvad"] = "Seneste opdatering mislykkedes: " + str(shown.get("detail") or "")
+        return line
+    line["klar"] = True
+    projects = shown.get("projects") or []
+    line["hvad"] = (
+        "viser " + ", ".join(projects) if projects else "klar; intet projekt har en fabrik endnu"
+    )
+    return line
 
 
 def forgejo_line(

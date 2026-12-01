@@ -30,11 +30,21 @@ router = APIRouter(prefix="/api/v1/integrations", tags=["integrations"])
 _REDMINE_KEY = "integration.redmine"
 
 
+class RedmineTrackers(BaseModel):
+    """Tracker names in Redmine for DOR's view (decision 44)."""
+
+    requirement: str = Field(default="Krav", min_length=1, max_length=255)
+    task: str = Field(default="Opgave", min_length=1, max_length=255)
+    change: str = Field(default="Kravændring", min_length=1, max_length=255)
+
+
 class RedmineConfigRequest(BaseModel):
     organization_id: str = Field(min_length=1, max_length=128)
     url: str = Field(min_length=1, max_length=2048)
+    # The project DOR's error tickets go to; each DOR project gets its own.
     project_id: str = Field(min_length=1, max_length=255)
     api_key: str | None = Field(default=None, max_length=4096)
+    trackers: RedmineTrackers = Field(default_factory=RedmineTrackers)
 
     @field_validator("url")
     @classmethod
@@ -64,6 +74,7 @@ class RedmineConfigResponse(BaseModel):
     url: str
     project_id: str
     api_key_configured: bool
+    trackers: RedmineTrackers = Field(default_factory=RedmineTrackers)
     source: str
     updated_by: str | None = None
     updated_at: datetime | None = None
@@ -154,6 +165,7 @@ def _effective_config(dor: DORRuntime, organization_id: str) -> dict[str, Any]:
         "project_id": str(value.get("project_id") or "").strip(),
         "api_key": stored_key or env_key or None,
         "api_key_configured": bool(stored_key or env_key),
+        "trackers": dict(value.get("trackers") or {}),
         "source": "database",
         "updated_by": row["updated_by"],
         "updated_at": row["updated_at"],
@@ -166,6 +178,7 @@ def _public(config: dict[str, Any]) -> RedmineConfigResponse:
         url=config["url"],
         project_id=config["project_id"],
         api_key_configured=config["api_key_configured"],
+        trackers=RedmineTrackers(**(config.get("trackers") or {})),
         source=config["source"],
         updated_by=config["updated_by"],
         updated_at=config["updated_at"],
@@ -295,7 +308,11 @@ def put_redmine_config(
         store.put(
             request.organization_id,
             _REDMINE_KEY,
-            {"url": request.url, "project_id": request.project_id},
+            {
+                "url": request.url,
+                "project_id": request.project_id,
+                "trackers": request.trackers.model_dump(),
+            },
             updated_by=current_user.username,
             secret=request.api_key,
             keep_existing_secret=True,
