@@ -18,7 +18,6 @@ from dashboard.cockpit_view_model import (
 )
 from dashboard.context_navigation import render_context_navigation
 from dashboard.evidence_trace import render_evidence_trace
-from dashboard.multi_bot_control_plane import render_multi_bot_control_plane
 from dashboard.operator_overview import render_operator_overview
 from dashboard.pipeline_requirements_forms import render_requirements_editor
 from dashboard.realtime import WorkflowRealtime
@@ -689,24 +688,16 @@ def development_page(client: DORAPIClient) -> None:
 def administration_page(client: DORAPIClient) -> None:
     st.header("🛡️ Logik 3: Systemadministration & Governance")
     st.write(
-        "**Hvordan styres DOR?** Tenant-scoped governance af bot catalog, "
-        "council og integrationer gennem den samme authenticated API-session."
+        "**Hvordan styres DOR?** Integrationer og systemstatus. AI-modeller og "
+        "roller sættes op under Administration → Fabriksopsætning i Operator GUI."
     )
 
-    tabs = st.tabs(["Bot Governance", "Redmine Integration", "System Health"])
+    tabs = st.tabs(["Redmine Integration", "System Health"])
 
     with tabs[0]:
-        organization_id = st.session_state.get("organization_id")
-        if organization_id:
-            st.caption(f"Governance vises for `{organization_id}`.")
-            render_multi_bot_control_plane(client, organization_id)
-        else:
-            st.warning("Vælg eller opret en aktiv organisation ovenfor først.")
-
-    with tabs[1]:
         render_redmine_integration(client)
 
-    with tabs[2]:
+    with tabs[1]:
         st.subheader("Readiness & Drift")
         try:
             with st.spinner("Henter readiness…"):
