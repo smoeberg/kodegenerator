@@ -21,10 +21,10 @@
     }
   },
   "summary": {
-    "total": 132,
-    "covered": 86,
-    "planned": 16,
-    "internal": 30
+    "total": 136,
+    "covered": 80,
+    "planned": 15,
+    "internal": 41
   },
   "endpoints": [
     {
@@ -93,128 +93,128 @@
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/allocations",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot allocation"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot allocation (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/allocations/{allocation_id}",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot allocation"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot allocation (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/connections",
       "surface": "administration",
       "status": "covered",
-      "capability": "Bot connections"
+      "capability": "Fabriksopsætning: Bot connections"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/connections",
       "surface": "administration",
       "status": "covered",
-      "capability": "Bot connections"
+      "capability": "Fabriksopsætning: Bot connections"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/connections/{connection_id}/disable",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot connections"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot connections (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/deployments",
       "surface": "administration",
       "status": "covered",
-      "capability": "Bot deployments"
+      "capability": "Fabriksopsætning: Bot deployments"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/deployments",
       "surface": "administration",
       "status": "covered",
-      "capability": "Bot deployments"
+      "capability": "Fabriksopsætning: Bot deployments"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/deployments/{deployment_id}/disable",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot deployments"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot deployments (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/profiles",
       "surface": "administration",
       "status": "covered",
-      "capability": "Bot profiles"
+      "capability": "Fabriksopsætning: Bot profiles"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/profiles",
       "surface": "administration",
       "status": "covered",
-      "capability": "Bot profiles"
+      "capability": "Fabriksopsætning: Bot profiles"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/profiles/{bot_profile_id}/activate",
       "surface": "administration",
       "status": "covered",
-      "capability": "Bot profile activation"
+      "capability": "Fabriksopsætning: Bot profile activation"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/profiles/{bot_profile_id}/disable",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot profiles"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot profiles (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/roles",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot roles"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot roles (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/roles",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot roles"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot roles (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/templates",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot council templates"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot council templates (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/templates",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot council templates"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot council templates (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-selections",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot selection"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot selection (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-selections/{run_id}",
-      "surface": "administration",
-      "status": "covered",
-      "capability": "Bot selection"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Bot selection (ingen GUI; Fabriksopsætning er eneste indgang)"
     },
     {
       "method": "POST",
@@ -290,15 +290,15 @@
       "method": "GET",
       "path": "/api/v1/control-plane/organizations/{organization_id}/bot-provider-credentials/{connection_id}",
       "surface": "administration",
-      "status": "planned",
-      "capability": "Bot provider credential status"
+      "status": "covered",
+      "capability": "Fabriksopsætning: Bot provider credential status"
     },
     {
       "method": "PUT",
       "path": "/api/v1/control-plane/organizations/{organization_id}/bot-provider-credentials/{connection_id}",
       "surface": "administration",
       "status": "covered",
-      "capability": "Bot provider credential write"
+      "capability": "Fabriksopsætning: Bot provider credential write"
     },
     {
       "method": "GET",
@@ -950,6 +950,34 @@
       "surface": "administration",
       "status": "covered",
       "capability": "Fabriksopsætning: anvend opsætningen"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/factories",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: fabrikker og skabeloner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: projekter og deres fabrik"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/factory/organizations/{organization_id}/factories/{factory_id}",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: egen fabrik"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/factory",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: vælg projektets fabrik"
     }
   ]
 }

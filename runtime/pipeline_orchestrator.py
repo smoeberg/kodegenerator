@@ -220,13 +220,22 @@ class PipelineOrchestrator:
         requirements_yaml: str,
         organization_id: str,
         created_by: str,
+        project_id: str | None = None,
+        project_key: str | None = None,
     ) -> str:
-        """Create and start a pipeline from a requirements YAML document."""
+        """Create and start a pipeline from a requirements YAML document.
+
+        ``project_id`` binds the pipeline to a DOR project; its milestones are
+        named after the project's key, so projects never share one (decision 48).
+        """
         workflow = self._adapter.create_pipeline_from_yaml(
             yaml_content=requirements_yaml,
             organization_id=organization_id,
             created_by=created_by,
         )
+        if project_id:
+            workflow.context["project_id"] = project_id
+            workflow.context["project_key"] = project_key or project_id
         self._workflows[workflow.id] = workflow
         self._bind_requirements(workflow, workflow.context["requirements"])
         # Validate requirements => REQUIREMENTS_VALIDATED

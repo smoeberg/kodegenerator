@@ -686,6 +686,8 @@ def _compile_contract_work_plan(
         payload.get("requirements_ref") or context.get("requirements_ref") or {}
     )
     limit = os.getenv("DOR_MAX_PARALLEL_PACKAGES", "").strip()
+    from execution.factories import milestone_id
+
     return compile_work_plan(
         outcome["proposal"],
         workflow_id=str(payload.get("workflow_id") or ""),
@@ -697,6 +699,8 @@ def _compile_contract_work_plan(
         requirements_fingerprint=str(requirements_ref.get("fingerprint") or ""),
         max_parallel_packages=int(limit) if limit else None,
         split=split,
+        # Decision 48: a project's milestones carry its name.
+        milestone_id=milestone_id(context.get("project_key")),
     )
 
 

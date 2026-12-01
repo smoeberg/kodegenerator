@@ -163,35 +163,86 @@ def project_repository(organization_id: str, project: str) -> Path:
 
 
 class OrganizationWorker:
-    """The runner, coder and command queue of one organization, built once."""
+    """The command queue of one organization and a runner per DOR project.
+
+    A pipeline started on a DOR project carries the project's id; its
+    milestones, its repository in the factory and in Forgejo are the
+    project's own (decision 48). A pipeline without a project uses the
+    project name of the factory setup, as before.
+    """
 
     def __init__(self, dor: Any, store: Any, organization_id: str, worker: str) -> None:
+        from execution.factory_backend import factory_backend
         from execution.factory_setup import load_config, stored_setup
-        from execution.first_run import build_runner
 
         setup = stored_setup(organization_id) or {}
         self.organization_id = organization_id
         self.queue = DbQueue(store, organization_id, worker)
-        self.project = str(setup.get("project") or "project")
-        self.repository = project_repository(organization_id, self.project)
-        self.runner, self.coder = build_runner(
-            str(self.repository), organization_id, load_config()
-        )
-        self.events = self.runner._events
+        self.default_project = str(setup.get("project") or "project")
+        self._config = load_config()
         self._dor = dor
+        backend = factory_backend(organization_id)
+        self.events = backend.events
+        self._milestones = backend.milestones
+        self._runs: dict[str, tuple[Any, Any, Path]] = {}
         self.forgejo: dict[str, Any] | None = None
+        check_ready(organization_id, setup)
+
+    def _project(self, key: str | None) -> tuple[Any, Any, Path]:
+        """(runner, coder, repository) for a project's key, built on first use."""
+        from execution.factories import project_key
+        from execution.first_run import build_runner
+
+        name = project_key(key) if key else self.default_project
+        if name not in self._runs:
+            repository = project_repository(self.organization_id, name)
+            runner, coder = build_runner(
+                str(repository), self.organization_id, self._config
+            )
+            self._runs[name] = (runner, coder, repository)
+        return self._runs[name]
+
+    def repositories(self) -> dict[str, Path]:
+        """Every project repository of the organization: built now or before a restart."""
+        from services.tenant_paths import tenant_directory
+
+        found = {name: repo for name, (_, _, repo) in self._runs.items()}
+        root = tenant_directory(PROJECTS_ROOT, self.organization_id)
+        if root.is_dir():
+            for path in sorted(root.iterdir()):
+                if (path / ".git").is_dir():
+                    found.setdefault(path.name, path)
+        return found
 
     def mirror(self) -> dict[str, Any] | None:
-        """Push the project's code to Forgejo, if set up; the result is logged."""
+        """Push every project's code to Forgejo, if set up; each result is logged."""
         from services.forgejo import mirror
 
-        result = mirror(
-            self._dor.database, self.organization_id, self.repository, self.project
-        )
-        if result is None:
-            self.forgejo = None
-            return None
-        self.forgejo = result
+        results = []
+        for name, repository in self.repositories().items():
+            result = mirror(self._dor.database, self.organization_id, repository, name)
+            if result is None:
+                self.forgejo = None
+                return None
+            results.append(result)
+            self._log_push(result)
+        if not results:
+            return self.forgejo
+        failed = [r for r in results if not r["ok"]]
+        self.forgejo = {
+            "ok": not failed,
+            "repository": ", ".join(r["repository"] for r in results),
+            "url": results[0]["url"],
+            "at": results[-1]["at"],
+            "rejected": [ref for r in failed for ref in r["rejected"]],
+            "detail": "; ".join(
+                f"{r['repository']}: {r['detail'] or ', '.join(r['rejected'])}"
+                for r in failed
+            ),
+        }
+        return self.forgejo
+
+    def _log_push(self, result: Mapping[str, Any]) -> None:
         if result["ok"]:
             if result["refs"]:
                 self.events.emit(
@@ -202,34 +253,54 @@ class OrganizationWorker:
                     repository=result["repository"],
                     refs=result["refs"],
                 )
-        else:
-            self.events.emit(
-                "forgejo_push_failed",
-                f"Koden kunne ikke skubbes til Forgejo {result['repository']}: "
-                f"{result['detail'] or ', '.join(result['rejected'])}",
-                level="error",
-                milestone_id="factory",
-                repository=result["repository"],
-                rejected=result["rejected"],
-                detail=result["detail"],
-            )
-        return result
+            return
+        self.events.emit(
+            "forgejo_push_failed",
+            f"Koden kunne ikke skubbes til Forgejo {result['repository']}: "
+            f"{result['detail'] or ', '.join(result['rejected'])}",
+            level="error",
+            milestone_id="factory",
+            repository=result["repository"],
+            rejected=result["rejected"],
+            detail=result["detail"],
+        )
 
     def run(self, command: Mapping[str, Any]) -> str:
+        from types import SimpleNamespace
+
         from execution.first_run import verified_pipeline
 
-        workflow = _workflow_of(command, self.runner, None)
+        workflow = _workflow_of(command, SimpleNamespace(_store=self._milestones), None)
+        snapshot = pipeline_snapshot(self._dor, self.organization_id, workflow)
+        context = snapshot["pipeline"].get("context") or {}
+        runner, coder, _ = self._project(context.get("project_key"))
         reader = SnapshotPipelineApi(
-            lambda wf: pipeline_snapshot(self._dor, self.organization_id, wf)
+            lambda wf: snapshot
+            if wf == workflow
+            else pipeline_snapshot(self._dor, self.organization_id, wf)
         )
         return execute(
             command,
-            runner=self.runner,
-            coder=self.coder,
+            runner=runner,
+            coder=coder,
             source=verified_pipeline(reader, workflow),
             workflow_id=workflow,
             organization_id=self.organization_id,
         )
+
+
+def check_ready(organization_id: str, setup: Mapping[str, Any]) -> None:
+    """Fail now, not at the first command, if a role or an agent cannot be used."""
+    from api.dependencies import resolve_bot_model_for
+    from execution.factory_setup import AGENT_SLOTS, agent_key
+
+    for role, profile in sorted((setup.get("roles") or {}).items()):
+        try:
+            resolve_bot_model_for(organization_id, profile)
+        except Exception as exc:  # noqa: BLE001 - named for the admin
+            raise RuntimeError(f"rollen {role} ({profile}) kan ikke bruges: {exc}") from exc
+    for slot in AGENT_SLOTS:
+        agent_key(organization_id, slot)
 
 
 RETRY_MIRROR_SECONDS = 300.0

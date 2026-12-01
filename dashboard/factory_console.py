@@ -147,16 +147,22 @@ def decide_gate(
 
 
 def start_pipeline(
-    client: Any, organization_id: str, kravspec_yaml: str
+    client: Any,
+    organization_id: str,
+    kravspec_yaml: str,
+    project_id: str | None = None,
 ) -> dict[str, Any]:
     if not kravspec_yaml.strip():
         raise FactoryConsoleError("Kravspec er tom")
+    body: dict[str, Any] = {"requirements_yaml": kravspec_yaml}
+    if project_id:
+        body["project_id"] = project_id
     payload = _call(
         "Pipelinen kunne ikke startes",
         client.post,
         "/pipeline/start",
         params={"organization_id": organization_id},
-        json={"requirements_yaml": kravspec_yaml},
+        json=body,
     )
     if not isinstance(payload, Mapping) or not payload.get("workflow_id"):
         raise FactoryConsoleError("Start-svaret er malformed")
@@ -432,17 +438,22 @@ def render_factory_page(client: Any, organization_id: str) -> None:
         st.warning("Fabrikken er ikke sat op endnu. Det gøres her, én gang.")
         render_factory_setup(client, organization_id)
         return
-    run_tab, overview_tab, inbox_tab, config_tab, setup_tab = st.tabs(
+    run_tab, overview_tab, inbox_tab, config_tab, factories_tab, setup_tab = st.tabs(
         [
             "▶️ Kørsel",
             "📋 Pipelines",
             "📥 Godkendelsesindbakke",
             "🚀 Start pipeline",
+            "🏭 Fabrikker",
             "⚙️ Opsætning",
         ]
     )
     with setup_tab:
         render_factory_setup(client, organization_id)
+    with factories_tab:
+        from dashboard.factory_factories_view import render_factories
+
+        render_factories(client, organization_id)
     with run_tab:
         render_factory_run(client, organization_id)
     try:
@@ -667,6 +678,30 @@ def _render_configuration(
     st, client, organization_id: str, pipelines: list[PipelineRow]
 ) -> None:
     st.subheader("Start en pipeline fra en kravspec")
+    from dashboard.factory_factories_view import startable_projects
+
+    try:
+        base = f"/api/v1/factory/organizations/{organization_id}"
+        projects = startable_projects(
+            client.get(f"{base}/projects"),
+            client.get(f"{base}/factories").get("factories") or [],
+        )
+    except Exception as exc:  # noqa: BLE001 - shown, nothing is started
+        st.error(f"Projekterne kunne ikke hentes: {exc}")
+        return
+    if not projects:
+        st.info(
+            "En pipeline startes på et projekt, der bruger softwarefabrikken. "
+            "Opret projektet som sag (Sager → Opret ny sag) og vælg fabrik under "
+            "Fabrikker."
+        )
+        return
+    project = st.selectbox(
+        "Projekt",
+        projects,
+        format_func=lambda p: f"{p.get('name') or p['project_id']} ({p['project_id']})",
+        key="factory_start_project",
+    )
     uploaded = st.file_uploader(
         "Kravspec (YAML)", type=["yaml", "yml"], key="factory_kravspec_file"
     )
@@ -678,7 +713,9 @@ def _render_configuration(
     )
     if st.button("Start pipeline", key="factory_start"):
         try:
-            started = start_pipeline(client, organization_id, text)
+            started = start_pipeline(
+                client, organization_id, text, project_id=project["project_id"]
+            )
         except FactoryConsoleError as exc:
             st.error(str(exc))
         else:

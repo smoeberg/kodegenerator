@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 class StartPipelineRequest(BaseModel):
     requirements_yaml: str
     project_name: str | None = None
+    # The DOR project the pipeline produces (decision 48); its factory must run.
+    project_id: str | None = None
 
 
 class TaskStatusResponse(BaseModel):

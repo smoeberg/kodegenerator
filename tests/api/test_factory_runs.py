@@ -532,3 +532,73 @@ def test_an_applied_setup_is_what_the_factory_reads(stored_keys, monkeypatch) ->
     # The coding agents' keys are decrypted from DOR per job.
     assert agent_key("org-a", "coder") == ("codex", "openai", "sk-openai-real")
     assert agent_key("org-a", "test_designer")[2] == "sk-ant-real"
+
+
+def _project(sessions, project_id: str, name: str) -> None:
+    from infrastructure.persistence.models import ProjectModel
+
+    now = datetime.now(timezone.utc)
+    with sessions() as session:
+        session.add(
+            ProjectModel(
+                id=project_id,
+                organization_id="org-a",
+                name=name,
+                description="",
+                status="draft",
+                contract_version="1",
+                intent={},
+                intent_fingerprint="0" * 64,
+                project_fingerprint="0" * 64,
+                created_by="alice",
+                created_at=now,
+                updated_at=now,
+                revision=0,
+            )
+        )
+        session.commit()
+
+
+def test_factories_and_the_projects_that_use_them(setup) -> None:
+    from execution.factories import CUSTOM_SKELETON
+
+    client, sessions = setup
+    _project(sessions, "husregel", "Husregel-register")
+    base = "/api/v1/factory/organizations/org-a"
+    alice = {"Authorization": "Bearer token-alice"}
+    carol = {"Authorization": "Bearer token-carol"}
+
+    listed = client.get(f"{base}/factories", headers=carol).json()
+    assert [t["template"] for t in listed["templates"]] == ["software", "custom"]
+    assert listed["factories"] == []  # the software factory is not set up yet
+    assert listed["custom_skeleton"] == CUSTOM_SKELETON
+
+    body = {"name": "Marketingkampagne", "catalog_yaml": CUSTOM_SKELETON}
+    assert client.put(f"{base}/factories/marketing", json=body, headers=carol).status_code == 403
+    saved = client.put(f"{base}/factories/marketing", json=body, headers=alice)
+    assert saved.status_code == 200, saved.text
+    broken = client.put(
+        f"{base}/factories/marketing",
+        json={**body, "catalog_yaml": "roles: []"},
+        headers=alice,
+    )
+    assert broken.status_code == 422 and broken.json()["detail"]["error"] == "factory_invalid"
+
+    projects = client.get(f"{base}/projects", headers=carol).json()
+    assert projects == [
+        {
+            "project_id": "husregel",
+            "name": "Husregel-register",
+            "status": "draft",
+            "factory_id": None,
+            "key": None,
+        }
+    ]
+    path = f"{base}/projects/husregel/factory"
+    assert client.put(path, json={"factory_id": "marketing"}, headers=carol).status_code == 403
+    assert client.put(path, json={"factory_id": "software"}, headers=alice).status_code == 422
+    assert client.put(path, json={"factory_id": "marketing"}, headers=alice).status_code == 200
+    assert client.put(f"{base}/projects/ukendt/factory", json={"factory_id": "marketing"}, headers=alice).status_code == 404
+    assigned = client.get(f"{base}/projects", headers=carol).json()[0]
+    assert (assigned["factory_id"], assigned["key"]) == ("marketing", "husregel-register")
+    assert client.get("/api/v1/factory/organizations/org-a/projects", headers={"Authorization": "Bearer token-bob"}).status_code == 403

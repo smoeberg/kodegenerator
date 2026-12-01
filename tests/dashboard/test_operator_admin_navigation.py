@@ -7,7 +7,6 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import dashboard.api_client as api_client_module
-import dashboard.multi_bot_control_plane as multi_bot_module
 
 APP_PATH = Path(__file__).resolve().parents[2] / "dashboard" / "operator_center.py"
 
@@ -68,7 +67,6 @@ def install_fake(monkeypatch: pytest.MonkeyPatch):
     def factory(*, is_admin: Any):
         client = FakeAPI(is_admin=is_admin)
         monkeypatch.setattr(api_client_module, "DORAPIClient", lambda *args, **kwargs: client)
-        monkeypatch.setattr(multi_bot_module, "render_multi_bot_control_plane", lambda *args, **kwargs: None)
         return client
     return factory
 

@@ -1,5 +1,5 @@
 {
-  "count": 132,
+  "count": 136,
   "endpoints": [
     {
       "method": "GET",
@@ -731,6 +731,24 @@
     {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
+      "name": "list_factories",
+      "path": "/api/v1/factory/organizations/{organization_id}/factories",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.factory_runs",
+      "name": "save_factory",
+      "path": "/api/v1/factory/organizations/{organization_id}/factories/{factory_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
       "name": "list_milestones",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones",
       "tags": [
@@ -796,6 +814,24 @@
       "module": "api.endpoints.factory_runs",
       "name": "pipeline_for_worker",
       "path": "/api/v1/factory/organizations/{organization_id}/pipelines/{workflow_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_factory_projects",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.factory_runs",
+      "name": "assign_project_factory",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/factory",
       "tags": [
         "factory_runs"
       ]
