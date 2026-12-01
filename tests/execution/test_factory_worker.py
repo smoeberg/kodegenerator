@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from api.dependencies import get_dor
 from domain.actor import Actor, ActorType
 from domain.organization import Organization
 from execution.factory_events import BoundSink, NullSink
@@ -58,7 +59,10 @@ def stack(tmp_path, monkeypatch):
     )
     store = FactoryRunStore(build_session_factory(url))
     store.create_milestone("org-a", {"milestone_id": "M1", "status": "running"})
-    return runtime, store
+    # get_dor() is cached per process; this test's database is its own.
+    get_dor.cache_clear()
+    yield runtime, store
+    get_dor.cache_clear()
 
 
 class FakeOrg:

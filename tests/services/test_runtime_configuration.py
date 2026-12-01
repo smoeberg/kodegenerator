@@ -87,3 +87,17 @@ def test_placeholder_failure_does_not_disclose_secret() -> None:
 
     assert "DOR_WORKER_CREDENTIAL" in str(error.value)
     assert secret not in str(error.value)
+
+
+def test_the_factory_worker_needs_no_queue_worker_identity() -> None:
+    """It uses DOR's database directly; the queue worker's identity is not its own."""
+    environment = {
+        k: v
+        for k, v in _environment("factory-worker").items()
+        if not k.startswith("DOR_WORKER_")
+    }
+    environment.pop("DOR_ADMIN_PASSWORD")
+    validate_runtime_configuration(environment)
+    environment.pop("DOR_ENCRYPTION_KEY")
+    with pytest.raises(RuntimeConfigurationError, match="DOR_ENCRYPTION_KEY"):
+        validate_runtime_configuration(environment)

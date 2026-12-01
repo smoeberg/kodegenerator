@@ -46,6 +46,7 @@ def in_dor_stack() -> bool:
     """
     return os.getenv("DOR_RUNTIME_ROLE", "").strip().lower() in {
         "api",
+        "factory-worker",
         "worker",
     } and bool(os.getenv("DATABASE_URL", "").strip())
 

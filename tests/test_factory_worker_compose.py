@@ -27,6 +27,10 @@ def test_the_factory_worker_lifts_only_what_bubblewrap_needs() -> None:
     assert "docker.sock" not in mounts and mounts == "factory-data:/srv/dor"
     assert worker["deploy"]["replicas"] == 1  # one repository writer per project
     assert worker["environment"]["DOR_CHECK_SANDBOX"] == "required"
+    # Its own runtime role, validated at start; no queue-worker identity.
+    assert worker["environment"]["DOR_RUNTIME_ROLE"] == "factory-worker"
+    assert "dor_worker_credential" not in worker["secrets"]
+    assert "DOR_WORKER_CREDENTIAL_FILE" not in worker["environment"]
     assert worker["build"]["target"] == "factory-worker"
 
 
