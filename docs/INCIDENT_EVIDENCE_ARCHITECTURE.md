@@ -485,3 +485,48 @@ The implementation should preserve the existing sandbox, suite runner, factory e
 The standalone `FactoryIntegrationController` and `DeliveryEvidenceGate` remain relevant to their own integration/release path, but must not be described as the active first-run milestone finish path unless a separate composition root proves that connection.
 
 **This is now a confirmed architectural finding:** DOR already has several good pieces, but the first-run factory currently has multiple distinct verification/evidence mechanisms. #343 must unify their trust contract and durable hand-offs, not add another runner or simply wire an unused service name into the code.
+
+
+## 17. Active worker persistence and check-sandbox semantics (verified follow-up)
+
+### 17.1 The first-run worker can persist milestone state and events in DOR
+
+`execution/factory_backend.py::factory_backend()` has three modes:
+
+- When running inside the DOR stack, it uses `FactoryRunStore` through `DbMilestoneStore` and `DbAgentLogStore`, and sends events to `FactoryRunStore.append_events`.
+- When running as a registered external worker, it uses `ApiMilestoneStore`, `ApiAgentLogStore` and the authenticated factory API event sink.
+- Without a registered worker API, it falls back to local file milestone/agent-log stores and a local event sink.
+
+The first-run CLI's `follow` command requires `FactoryApi.from_environment()` to return a registered worker API before it starts. Therefore that command is designed to use the DOR-backed worker path, not the unregistered local fallback.
+
+The database-backed milestone state is tenant-scoped, revision-checked and stored as JSON by `FactoryRunStore`. This means the final milestone review, including the suite result dictionary returned by `run_full_suite`, can be retained in the milestone state. The separate `FactoryEventModel` event stream remains bounded and is not a substitute for that state or for an execution manifest.
+
+### 17.2 The check sandbox has strong isolation but a thin evidence contract
+
+`execution/check_sandbox.py::run_isolated()`:
+
+- defaults `DOR_CHECK_SANDBOX` to `required`;
+- uses the Phase 6 Bubblewrap process adapter;
+- fails closed when the sandbox is unavailable rather than silently running the untrusted check unsandboxed;
+- rejects execution as root;
+- configures no network, a restricted filesystem view, the checked-out worktree as the writable path, and CPU/time/memory/process/output/file-size/open-file limits;
+- returns the command, exit code, bounded output and sandbox adapter identity;
+- truncates captured output to an 8,000-character tail.
+
+The explicit `off` mode is available for development/tests and runs the command unsandboxed; the result records `sandbox: none`. Production policy must ensure this mode cannot be selected accidentally for an evidence-required run.
+
+A provenance limitation is visible in the current adapter boundary: `run_isolated` creates an `ExecutionSecurityContext` with the fixed values `organization_id="dor-factory"`, `principal_id="dor-factory"` and `actor_id="fact_check"`. This may be an internal sandbox identity rather than the authenticated tenant/worker identity, but the result does not carry a separate verified caller identity or candidate binding. The incident/evidence layer must preserve the real worker principal and organization from the outer authenticated execution context; it must not infer them from this sandbox context.
+
+### 17.3 Updated evidence assessment
+
+The active first-run path is not evidence-free. It already has:
+
+- an authenticated worker identity at the API boundary;
+- tenant-scoped milestone state and event persistence when using the registered worker backend;
+- a candidate/worktree head SHA in the milestone flow;
+- isolated test execution with command, exit code, output and sandbox identity;
+- a persisted final review containing the suite result.
+
+What is missing is a single typed, immutable execution receipt that binds those existing facts together. In particular, the current result is not a first-class record with a unique run ID, actual candidate tree digest, authenticated runner identity, normalized timeout/infrastructure outcome, output digest, evidence artifact reference and a P3-20 verification fingerprint.
+
+This refines the gap: #343 should not replace the current sandbox or duplicate milestone persistence. It should add a durable, candidate-bound evidence manifest at the boundary between `MilestoneRunner` and the existing factory persistence path, then connect that receipt to incident lifecycle and independent verification.
