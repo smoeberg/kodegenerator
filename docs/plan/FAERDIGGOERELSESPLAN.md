@@ -442,7 +442,7 @@ Rækkefølge:
 En Streamlit-app på cirka 14.600 linjer, som er en tynd klient over API'et:
 
 - **Sagsforløb** bygget om kæden med én patch på et eksisterende repo (9 sider).
-- **Administration:** organisationer, brugere, projekter (kun læsning), Redmine, Forgejo, Implementation AI, Fabriksopsætning, systemstatus.
+- **Administration:** organisationer, brugere, Redmine, Forgejo, Implementation AI, Fabriksopsætning, systemstatus. Projekter oprettes under Sager og knyttes til en fabrik under Fabrik → Fabrikker.
 - **Bot-styring:** forbindelser, modeller, bot-profiler, roller, skabeloner og tildeling.
 
 Roadmappen i repoet siger "GUI not started"; det er forældet.

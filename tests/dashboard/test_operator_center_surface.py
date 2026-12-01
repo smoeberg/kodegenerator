@@ -93,8 +93,9 @@ def test_operator_center_has_case_first_navigation_and_gated_administration():
 
 def test_settings_unifies_supported_administration_surfaces():
     source = SETTINGS.read_text(encoding="utf-8")
-    for label in ("Organisationer", "Brugere", "Projekter", "Redmine", "Implementation AI", "System"):
+    for label in ("Organisationer", "Brugere", "Redmine", "Implementation AI", "System"):
         assert label in source
+    assert "_render_project_settings" not in source  # projects: Sager and Fabrik
     assert "render_redmine_integration(client)" in source
     assert "multi_bot_control_plane" not in source
 

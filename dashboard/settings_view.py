@@ -206,40 +206,6 @@ def _render_user_settings(client: DORAPIClient) -> None:
             st.rerun()
 
 
-def _render_project_settings(client: DORAPIClient) -> None:
-    st.markdown("### Projekter")
-    st.caption("Read-only administrativt katalog. Project lifecycle, Cases og execution forbliver i Operator/Case Journey.")
-    organization_id = str(st.session_state.get("organization_id") or "").strip()
-    if not organization_id:
-        st.warning("Status kan ikke fastslås")
-        return
-    try:
-        payload = client.get("/api/v1/control-plane/projects", params={"organization_id": organization_id})
-    except DORAPIError as exc:
-        st.error(_human_error(exc, "hente projekterne"))
-        return
-    except Exception:
-        st.error("Status kan ikke fastslås")
-        return
-    if not isinstance(payload, Mapping) or not isinstance(payload.get("projects"), list):
-        st.error("Status kan ikke fastslås")
-        return
-    payload_org = str(payload.get("organization_id") or "").strip()
-    if payload_org and payload_org != organization_id:
-        st.error("Status kan ikke fastslås")
-        return
-    projects = [dict(item) for item in payload["projects"] if isinstance(item, Mapping) and (not item.get("organization_id") or str(item.get("organization_id")) == organization_id)]
-    if not projects:
-        st.info("Ingen projekter i den aktive organisation.")
-    else:
-        st.dataframe(
-            [{"Projekt": item.get("name") or item.get("project_id"), "ID": item.get("project_id"), "Status": item.get("status") or "Ukendt", "Revision": item.get("revision") or "—", "Opdateret": item.get("updated_at") or "—"} for item in projects],
-            hide_index=True,
-            use_container_width=True,
-        )
-    st.info("Project membership, departments og repository mappings tilføjes ikke her, før der findes canonical backend-kontrakter.")
-
-
 def _show_ai_test_result(payload: Any) -> None:
     if not isinstance(payload, Mapping):
         st.error("Status kan ikke fastslås")
@@ -363,25 +329,23 @@ def render_settings(client: DORAPIClient) -> None:
     st.markdown(
         '<div class="eyebrow">DOR / ADMINISTRATION</div>'
         '<h1>Administration</h1>'
-        '<div class="subtitle">Organisation, brugere, projekter, integrationer og systemstatus i den samme Operator GUI.</div>',
+        '<div class="subtitle">Organisation, brugere, integrationer og systemstatus i den samme Operator GUI. Projekter oprettes under Sager og knyttes til en fabrik under Fabrik.</div>',
         unsafe_allow_html=True,
     )
-    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Redmine", "System", "Fabriksopsætning", "Forgejo"])
+    tabs = st.tabs(["Organisationer", "Brugere", "Redmine", "System", "Fabriksopsætning", "Forgejo"])
     with tabs[0]:
         _render_organization_settings(client)
     with tabs[1]:
         _render_user_settings(client)
     with tabs[2]:
-        _render_project_settings(client)
-    with tabs[3]:
         render_redmine_integration(client)
-    with tabs[4]:
+    with tabs[3]:
         _render_system_settings(client)
-    with tabs[5]:
+    with tabs[4]:
         from dashboard.factory_setup_view import render_factory_setup
 
         render_factory_setup(client, str(st.session_state.get("organization_id") or "").strip())
-    with tabs[6]:
+    with tabs[5]:
         from dashboard.forgejo_integration import render_forgejo_integration
 
         render_forgejo_integration(client)

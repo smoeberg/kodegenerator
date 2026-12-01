@@ -24,7 +24,6 @@ class AdminCapability:
 CAPABILITIES: tuple[AdminCapability, ...] = (
     AdminCapability("organizations", "Organisationer", "implemented", "Liste, opret og rediger via Control Plane API."),
     AdminCapability("users", "Brugere", "implemented", "Organisation-scoped brugeradministration med server-side admin-check."),
-    AdminCapability("projects", "Projekter", "read-only", "Projektkatalog kan inspiceres; lifecycle forbliver i Operator/Case Journey."),
     AdminCapability("redmine", "Redmine", "implemented", "Konfiguration, hemmelig credential og forbindelsestest via backend."),
     AdminCapability("implementation_ai", "Implementation AI", "implemented", "Model/endpoint/credential kan administreres via backend."),
     AdminCapability("system_health", "System health", "implemented", "Liveness og database-readiness fra backend."),

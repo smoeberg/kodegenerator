@@ -31,7 +31,7 @@ def test_non_admin_or_unknown_client_state_cannot_preserve_admin_navigation() ->
 def test_administration_exposes_single_ai_configuration_entrypoint() -> None:
     source = SETTINGS.read_text(encoding="utf-8")
     render_settings = source.split("def render_settings", 1)[1]
-    assert 'tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Redmine", "System", "Fabriksopsætning", "Forgejo"])' in render_settings
+    assert 'tabs = st.tabs(["Organisationer", "Brugere", "Redmine", "System", "Fabriksopsætning", "Forgejo"])' in render_settings
     assert '"Implementation AI"' not in render_settings
     assert "_render_ai_settings(client)" not in render_settings
     assert "multi_bot_control_plane" not in render_settings  # removed 1 Dec 2026
@@ -55,14 +55,15 @@ def test_admin_secrets_are_masked_and_empty_replacements_are_omitted() -> None:
     assert "vises aldrig igen" in combined
 
 
-def test_projects_remain_read_only_and_missing_contracts_remain_explicit() -> None:
+def test_projects_are_not_administered_and_missing_contracts_remain_explicit() -> None:
     support = {item.key: item.support for item in CAPABILITIES}
     settings = SETTINGS.read_text(encoding="utf-8")
-    assert support["projects"] == "read-only"
+    # Projects are created under Sager and get their factory under Fabrik.
+    assert "projects" not in support
     assert support["roles"] == "limited"
     assert support["repository_mapping"] == "unsupported"
-    assert "Project membership, departments og repository mappings" in settings
     assert "create_project" not in settings
+    assert "/api/v1/control-plane/projects" not in settings
 
 
 def test_health_classification_never_maps_unknown_to_healthy() -> None:
