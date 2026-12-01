@@ -299,7 +299,7 @@ class FactoryRunStore:
             not isinstance(candidate.get(key), str)
             or len(candidate[key]) != 40
             or any(ch not in "0123456789abcdef" for ch in candidate[key])
-            for key in ("commit_sha", "tree_sha")
+            for key in ("commit_sha", "tree_sha", "commit_sha_after", "tree_sha_after")
         ):
             raise FactoryRunError("execution receipt candidate must contain Git commit and tree SHAs")
         for key in ("working_tree_sha256_before", "working_tree_sha256_after"):
@@ -308,9 +308,15 @@ class FactoryRunStore:
                 ch not in "0123456789abcdef" for ch in value
             ):
                 raise FactoryRunError("execution receipt must bind working-tree digests")
-        if type(candidate.get("unchanged")) is not bool or candidate["unchanged"] != (
-            candidate["working_tree_sha256_before"]
+        expected_unchanged = (
+            candidate["commit_sha"] == candidate["commit_sha_after"]
+            and candidate["tree_sha"] == candidate["tree_sha_after"]
+            and candidate["working_tree_sha256_before"]
             == candidate["working_tree_sha256_after"]
+        )
+        if (
+            type(candidate.get("unchanged")) is not bool
+            or candidate["unchanged"] != expected_unchanged
         ):
             raise FactoryRunError("execution receipt working-tree state is inconsistent")
         runner = document.get("runner")
