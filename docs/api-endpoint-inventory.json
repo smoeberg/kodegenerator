@@ -1,5 +1,5 @@
 {
-  "count": 136,
+  "count": 143,
   "endpoints": [
     {
       "method": "GET",
@@ -832,6 +832,69 @@
       "module": "api.endpoints.factory_runs",
       "name": "assign_project_factory",
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/factory",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_requirement_versions",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "create_requirement_draft",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_requirement_version",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.factory_runs",
+      "name": "edit_requirement_draft",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "decide_requirement_version",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/decide",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "reopen_requirement_version",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/reopen",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "submit_requirement_version",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/submit",
       "tags": [
         "factory_runs"
       ]

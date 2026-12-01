@@ -6,7 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class StartPipelineRequest(BaseModel):
-    requirements_yaml: str
+    # Without a project, the spec itself; on a project, its approved baseline is used.
+    requirements_yaml: str | None = None
     project_name: str | None = None
     # The DOR project the pipeline produces (decision 48); its factory must run.
     project_id: str | None = None

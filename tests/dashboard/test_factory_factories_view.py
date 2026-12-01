@@ -34,5 +34,6 @@ def test_the_pipeline_is_started_on_the_project() -> None:
             sent.update(kwargs)
             return {"workflow_id": "wf"}
 
-    start_pipeline(Client(), "org-a", "project_name: x", project_id="husregel")
-    assert sent["json"] == {"requirements_yaml": "project_name: x", "project_id": "husregel"}
+    start_pipeline(Client(), "org-a", "", project_id="husregel")
+    # Decision 49: the project's approved baseline is used, not an upload.
+    assert sent["json"] == {"project_id": "husregel"}

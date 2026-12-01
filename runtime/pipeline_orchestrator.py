@@ -231,6 +231,7 @@ class PipelineOrchestrator:
         created_by: str,
         project_id: str | None = None,
         project_key: str | None = None,
+        baseline: Mapping[str, Any] | None = None,
     ) -> str:
         """Create and start a pipeline from a requirements YAML document.
 
@@ -247,7 +248,9 @@ class PipelineOrchestrator:
             workflow.context["project_key"] = project_key or project_id
         self._workflows[workflow.id] = workflow
         self._bind_requirements(workflow, workflow.context["requirements"])
-        self._assess_requirements(workflow)
+        readiness = self._assess_requirements(workflow)
+        if baseline is not None:
+            self._record_baseline_approval(workflow, baseline, readiness)
         # Validate requirements => REQUIREMENTS_VALIDATED
         self._transition(
             workflow,
@@ -562,6 +565,47 @@ class PipelineOrchestrator:
             "approved": normalized_decision == "approved",
             "workflow_advanced": workflow.current_state != state_before,
         }
+
+    def _record_baseline_approval(
+        self,
+        workflow: Workflow,
+        baseline: Mapping[str, Any],
+        readiness: Mapping[str, Any],
+    ) -> None:
+        """A pipeline on an approved baseline carries the board's approval.
+
+        The board approved this version of the project's requirements
+        (decision 49); the requirements gate records that decision instead of
+        asking for it twice. Refused if the bound spec is not that version.
+        """
+        if baseline.get("fingerprint") != readiness["requirements_fingerprint"]:
+            raise ValueError("the pipeline's requirements are not the approved baseline")
+        if not readiness["ready"]:
+            raise RequirementsNotReady(dict(readiness))
+        gate = next(g for g in workflow.gates if g.id == REQUIREMENTS_GATE)
+        round_number = self._gate_round(workflow, REQUIREMENTS_GATE)
+        gate.decision_id = f"decision-{workflow.id[:8]}-{REQUIREMENTS_GATE}-r{round_number}"
+        record = {
+            "gate_id": REQUIREMENTS_GATE,
+            "approver": str(baseline["decided_by"]),
+            "decision": "approved",
+            "round": round_number,
+            "requirements_fingerprint": readiness["requirements_fingerprint"],
+            "validator_version": readiness["validator_version"],
+            "baseline_version": int(baseline["version"]),
+            "approved_at": baseline.get("decided_at"),
+        }
+        workflow.context["requirements_baseline"] = {
+            "version": int(baseline["version"]),
+            "approved_by": baseline["decided_by"],
+            "approved_at": baseline.get("decided_at"),
+        }
+        workflow.context["gate_decision_history"] = list(
+            workflow.context.get("gate_decision_history", []) or []
+        ) + [record]
+        workflow.context["gate_approvals"] = list(
+            workflow.context.get("gate_approvals", []) or []
+        ) + [record]
 
     @staticmethod
     def _require_approved_requirements(workflow: Workflow, ref: Any) -> None:
