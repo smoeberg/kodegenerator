@@ -324,3 +324,61 @@ The repository has both .github/workflows/ci.yml and .github/workflows/phase7.ym
 The first implementation slice should begin by testing whether FactoryRunStore, FactoryEventModel and FactoryAgentLogModel can be extended or adapted to carry the missing trusted provenance and correlation fields. A separate incident/evidence schema may still be justified for lifecycle and typed evidence records, but it must be justified against these existing durable factory tables and the canonical SQLAlchemy/Alembic patterns.
 
 No new persistence table should be selected until this comparison is complete.
+
+
+## 14. Candidate provenance and independent verification primitives (verified follow-up)
+
+A further review found that candidate provenance and verification contracts already exist. These should be reused and connected to incident capture rather than recreated.
+
+### 14.1 Immutable candidate-delivery contract
+
+- domain/factory_work.py defines WorkPackage, CandidateDelivery and CandidateSelection as frozen dataclasses with canonical content fingerprints.
+- CandidateDelivery carries organization_id, work_package_id and fingerprint, execution_id, assignment_id, base_sha, branch, head_sha, ordered commit_shas, patch_fingerprint, affected_paths and attestations.
+- CandidateDelivery validates exact Git SHA values, requires the final commit SHA to equal head_sha, and fingerprints its content.
+- infrastructure/persistence/factory_store.py persists candidate deliveries and selections in organization-scoped transactions. append_candidate verifies the referenced work package and its fingerprint; get_candidate recomputes and verifies the candidate fingerprint.
+- alembic/versions/022_factory_work_candidates.py creates tenant-scoped package, candidate and selection tables, including candidate-to-package foreign key and uniqueness for organization/execution/head. It applies PostgreSQL RLS.
+- tests/infrastructure/test_factory_store.py covers package replay, tenant scoping, candidate selection and durable candidate binding.
+
+This is a strong source of candidate identity. However, CandidateDelivery.attestations is currently a tuple of strings. The contract does not itself prove that each named check ran, who ran it, which command/version ran, or what exact bytes were tested. Candidate identity is durable; the truth and provenance of its attestations still need independent verification.
+
+### 14.2 Independent verification contracts already exist
+
+- domain/verification.py defines Evidence, DeliveredProduct, VerificationCheck and VerificationResult. Evidence is bound to package, contract, dispatch and artifact fingerprints.
+- services/verification_execution.py defines ExecutionBinding and CommandEvidenceAdapter. Commands are fixed in trusted application code, run with shell=False and a timeout, and converted into structured pass/fail Evidence.
+- services/verification_execution_service.py runs configured evidence adapters and delegates the result to VerificationService.
+- services/verification_service.py independently checks output permissions, required evidence classes (test, audit, security, architecture and provenance) and the evidence bindings. It does not rely on an LLM's PASS claim.
+- The verification result itself has a deterministic fingerprint.
+
+These are valuable primitives, but the inspected implementation leaves important gaps for incident-grade execution evidence:
+
+1. ExecutionBinding contains package, contract, dispatch and artifact fingerprints, but no organization, candidate ID, candidate head SHA, runner identity or environment fingerprint.
+2. Evidence contains no runner identity, actual command/version, start/end timestamps, exit code, timeout result, output digest or durable artifact reference.
+3. CommandEvidenceAdapter captures stdout/stderr but does not persist or bind them into Evidence; it reduces execution to a pass/fail statement.
+4. CommandEvidenceAdapter.execution_id is deterministic from adapter ID, kind and command, so repeated executions of the same command receive the same evidence ID rather than a unique run identity.
+5. Timeout and process-start errors raise VerificationExecutionError rather than producing a normalized durable execution result.
+6. provenance_adapter runs git rev-parse HEAD, but the generic adapter discards stdout. The resulting Evidence only says the command completed; it does not record or compare the actual commit SHA.
+7. VerificationExecutionService returns an in-memory DeliveredProduct and VerificationResult; the inspected service does not persist the verification result or evidence manifest.
+
+Therefore P3-20/P3-21 can provide independent deterministic verification logic, but they do not yet constitute the complete durable, candidate-bound evidence chain required by #343.
+
+### 14.3 Integration and release already have a durable attestation chain
+
+- domain/factory_integration.py defines immutable IntegrationPlan, IntegrationReceipt and ReleaseHandoff contracts. Plans bind repository, base SHA, candidate identities, required checks and an integration branch. Receipts bind the successful integration head and suite attestation.
+- infrastructure/persistence/factory_integration_store.py persists plans and receipts in organization-scoped transactions, checks fingerprints, and validates a receipt against a completed terminal side effect and its result fingerprint.
+- alembic/versions/023_factory_integration.py creates tenant-scoped integration plan and receipt tables with PostgreSQL RLS.
+- services/delivery_evidence_gate.py verifies the durable integration receipt, plan, test attestation and VerifiedAuthorityGrant before deploy/release side effects. It derives patch and test results from the durable receipt rather than trusting caller-supplied values.
+- tests/services/test_delivery_evidence_gate.py exercises forged payload, stale receipt, cross-tenant grant and missing handoff rejection.
+
+This is an important existing pattern: immutable plans, durable receipts, fingerprints, side-effect reconciliation and authority binding. Incident resolution should follow the same evidence-derived pattern and must not bypass these delivery gates.
+
+### 14.4 Revised first-slice direction
+
+The best first slice is not a new generic test runner. It is an incident capture integration around one existing factory verification path, provided the runtime audit confirms that the relevant candidate and verification services are connected in production.
+
+Target flow to validate:
+
+WorkPackage → CandidateDelivery → actual verification execution → persisted execution manifest/evidence → PASS/FAIL VerificationResult → Incident/Evidence record when a failure or invariant violation occurs → independent re-verification after repair.
+
+Use existing candidate and integration fingerprints as references. Extend the execution binding with a precise candidate identity and persist the actual run receipt. Do not treat the CandidateDelivery attestation strings or an in-memory VerificationResult as sufficient proof.
+
+The repository audit must now establish whether the factory's live execution path calls the P3-20/P3-21 services or whether those services remain separate building blocks. The implementation design must connect the real path, not an attractive but unused abstraction.
