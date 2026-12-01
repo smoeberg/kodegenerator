@@ -172,14 +172,48 @@ class OrganizationWorker:
         setup = stored_setup(organization_id) or {}
         self.organization_id = organization_id
         self.queue = DbQueue(store, organization_id, worker)
-        repo = project_repository(
-            organization_id, str(setup.get("project") or "project")
-        )
+        self.project = str(setup.get("project") or "project")
+        self.repository = project_repository(organization_id, self.project)
         self.runner, self.coder = build_runner(
-            str(repo), organization_id, load_config()
+            str(self.repository), organization_id, load_config()
         )
         self.events = self.runner._events
         self._dor = dor
+        self.forgejo: dict[str, Any] | None = None
+
+    def mirror(self) -> dict[str, Any] | None:
+        """Push the project's code to Forgejo, if set up; the result is logged."""
+        from services.forgejo import mirror
+
+        result = mirror(
+            self._dor.database, self.organization_id, self.repository, self.project
+        )
+        if result is None:
+            self.forgejo = None
+            return None
+        self.forgejo = result
+        if result["ok"]:
+            if result["refs"]:
+                self.events.emit(
+                    "forgejo_pushed",
+                    f"Koden er skubbet til Forgejo {result['repository']}: "
+                    + ", ".join(result["refs"]),
+                    milestone_id="factory",
+                    repository=result["repository"],
+                    refs=result["refs"],
+                )
+        else:
+            self.events.emit(
+                "forgejo_push_failed",
+                f"Koden kunne ikke skubbes til Forgejo {result['repository']}: "
+                f"{result['detail'] or ', '.join(result['rejected'])}",
+                level="error",
+                milestone_id="factory",
+                repository=result["repository"],
+                rejected=result["rejected"],
+                detail=result["detail"],
+            )
+        return result
 
     def run(self, command: Mapping[str, Any]) -> str:
         from execution.first_run import verified_pipeline
@@ -196,6 +230,40 @@ class OrganizationWorker:
             workflow_id=workflow,
             organization_id=self.organization_id,
         )
+
+
+RETRY_MIRROR_SECONDS = 300.0
+
+
+def _mirror(org: Any) -> None:
+    """Best effort: a failed push is logged and retried; it never stops the work."""
+    push = getattr(org, "mirror", None)
+    if push is None:
+        return
+    org._mirrored_at = time.monotonic()
+    try:
+        push()
+    except Exception as exc:  # noqa: BLE001 - reported to the admin, retried later
+        org.forgejo = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+
+
+def _mirror_due(org: Any, *, sleep_interval: float) -> bool:
+    """A failed push is retried every few minutes until it succeeds."""
+    result = getattr(org, "forgejo", None)
+    if not result or result.get("ok"):
+        return False
+    last = getattr(org, "_mirrored_at", 0.0)
+    return time.monotonic() - last >= max(RETRY_MIRROR_SECONDS, sleep_interval)
+
+
+def _forgejo_status(org: Any) -> dict[str, Any] | None:
+    result = getattr(org, "forgejo", None)
+    if not result:
+        return None
+    return {
+        key: result.get(key)
+        for key in ("ok", "repository", "url", "at", "rejected", "detail")
+    }
 
 
 def serve(
@@ -235,10 +303,15 @@ def serve(
                     report_abandoned(
                         built[organization_id].queue, built[organization_id].events
                     )
+                    _mirror(built[organization_id])
             except Exception as exc:  # noqa: BLE001 - shown to the admin, retried next loop
                 status.update(status="not_ready", detail=f"{type(exc).__name__}: {exc}")
-            report_status(dor, organization_id, status)
             org = built.get(organization_id)
+            if org is not None and _mirror_due(org, sleep_interval=interval):
+                _mirror(org)
+            if org is not None:
+                status["forgejo"] = _forgejo_status(org)
+            report_status(dor, organization_id, status)
             if org is None:
                 continue
             command = org.queue.claim()
@@ -251,6 +324,8 @@ def serve(
                     {**status, "status": "working", "command": command["kind"]},
                 )
                 handle(command, org.queue, events=org.events, run=org.run)
+                _mirror(org)
+                status["forgejo"] = _forgejo_status(org)
                 report_status(dor, organization_id, status)
         if once and not busy:
             return handled

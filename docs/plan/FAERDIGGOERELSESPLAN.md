@@ -110,6 +110,9 @@ Der er fire parallelle spor: pipelinen (`/pipeline/start`), GUI-kæden (9 sider,
 41. Opgaveproducenten er en agent, der foreslår opdelingen af kontrakterne i arbejdspakker med beskrivelse, vægt og rækkefølge. Opgavekompileren bliver dens faktakontrol (adskilte skrive-områder, dækning af kriterier, ingen cykler), og systemarkitekten og projektlederen kontrollerer den.
 42. Prompts er versionerede data, ikke kode. Hver agentrolle får sin prompt fra en versioneret fil, som promptproducenten skriver, en promptreviewer fra en anden producent kontrollerer, og styregruppen godkender. Promptversionen står på hver jobpost. Det sker før første gennemløb, så målingerne fra første kørsel hører til en kendt promptversion.
 43. Flere produktions- og kontrolroller: testdesigneren skriver accepttests ud fra kriterierne før kodningen og fra en anden producent end koderen; sikkerhedsansvarlig kontrollerer pakker og milestones; rapport og statistik er en systemrolle, der regner tallene uden sprogmodel, så projektlederens rapporter bygger på efterprøvede tal.
+44. Ansvarsdeling mellem DOR, Redmine og Forgejo (afsnittet "DOR, Redmine og Forgejo"). DOR ejer kravene, arkitekturen og opdelingen, producerer og kontrollerer, og er det eneste sted, hvor styregruppen beslutter og godkender. Redmine er en skrivebeskyttet visning af krav, milestones og opgaver; det eneste, der går fra Redmine til DOR, er kravændringssager, som DOR tager ind som anmodninger og behandler i ændringsløbet. Forgejo opbevarer koden: DOR skubber `main`, den kørende milestone-branch og `known-good`-tags efter hver beslutning, og der flettes ingen pull requests i Forgejo.
+45. Forgejo kører på samme vært som DOR, i Docker.
+46. Forgejo, Redmine-visningen, kravændringssagerne og ændringsløbet bygges før første gennemløb.
 
 ## Arkitektur: styringslag over færdige agenter
 
@@ -413,6 +416,23 @@ Hvert artefakt bærer den kravspec-version, det er lavet ud fra. I dag stopper p
 
 Sporbarheden skal være gennemgående fra trin 1: samme krav-id'er i alle led, og kravspec-version på hvert artefakt. Den nuværende sporbarhed er strukturel og viser ikke, om et krav er opfyldt.
 
+## DOR, Redmine og Forgejo
+
+Besluttet af styregruppen 1. december 2026 (beslutning 44–46). Én version af sandheden: DOR.
+
+| System | Ejer | Retning |
+|---|---|---|
+| DOR | Krav, arkitektur, kontrakter, opdeling, produktion, kontrol, alle beslutninger | Kilden |
+| Redmine | Intet; viser krav, milestones (som versioner) og opgaver | DOR → Redmine; kun kravændringssager går Redmine → DOR |
+| Forgejo | Opbevarer koden, testene og dokumentationen | DOR → Forgejo |
+
+Rækkefølge:
+
+1. **Forgejo** (bygget): adresse, ejer og adgangsnøgle under Administration → Forgejo, nøglen krypteret i DOR. Arbejderen opretter et privat repository pr. projekt og skubber efter hver kommando: `main` og `known-good/*` kun fremad (et afvist skub betyder, at nogen har ændret Forgejo i hånden, og det vises), milestone-branchen erstattet og ryddet, fordi den genbaseres hver sprintstart og slettes ved fletning. Et mislykket skub stopper ikke arbejdet; det står i kørselsloggen og i tjeklisten og prøves igen hvert femte minut.
+2. **Redmine-visning:** krav som sager i en kravtracker, milestones som versioner, arbejdspakker som sager med status fra kørselsloggen. DOR overskriver det, den ejer.
+3. **Kravændringssager:** sager i ændringstrackeren tages ind som anmodninger i DOR, og DOR kvitterer i sagen. Styregruppen beslutter i DOR.
+4. **Ændringsløbet** (afsnittet "Ændringsløb"): først med det kan en godkendt ændring indarbejdes i stedet for blot at stoppe milestonen.
+
 ## GUI
 
 ### Hvad der findes
@@ -420,7 +440,7 @@ Sporbarheden skal være gennemgående fra trin 1: samme krav-id'er i alle led, o
 En Streamlit-app på cirka 14.600 linjer, som er en tynd klient over API'et:
 
 - **Sagsforløb** bygget om kæden med én patch på et eksisterende repo (9 sider).
-- **Administration:** organisationer, brugere, projekter (kun læsning), Redmine, Implementation AI, systemstatus.
+- **Administration:** organisationer, brugere, projekter (kun læsning), Redmine, Forgejo, Implementation AI, Fabriksopsætning, systemstatus.
 - **Bot-styring:** forbindelser, modeller, bot-profiler, roller, skabeloner og tildeling.
 
 Roadmappen i repoet siger "GUI not started"; det er forældet.
@@ -627,7 +647,7 @@ Milepæl 2: trin 2, 10, 11 og 12.
 
 Milepæl 3: trin 13, samlet test. Derefter første kundeopgave, og DOR udvikler sig selv under reglerne for selvudvikling.
 
-V2: økonomilag. Venter til senere: autonominiveauer, Redmine, deploy.
+V2: økonomilag. Venter til senere: autonominiveauer, deploy. (Redmine og Forgejo er rykket frem; beslutning 46.)
 
 ## Åbne punkter
 

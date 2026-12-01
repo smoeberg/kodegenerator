@@ -467,6 +467,7 @@ def test_the_setup_page_shows_what_is_stored_never_a_key(stored_keys) -> None:
     )
     body = shown.json()
     assert body["encryption_ready"] is True and body["applied"] is None
+    assert body["forgejo"] == {"configured": False, "url": None, "owner": None}
     configured = {
         c["connection_id"]: c["credential_configured"] for c in body["connections"]
     }

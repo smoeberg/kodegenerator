@@ -67,7 +67,12 @@ def test_the_checklist_says_what_is_missing() -> None:
             "roles": {"code_auditor": "fr-code-auditor"},
             "agents": {"coder": {}},
         },
-        "worker": {"status": "ready", "heartbeat_at": "2026-12-01T10:00:00+00:00"},
+        "worker": {
+            "status": "ready",
+            "heartbeat_at": "2026-12-01T10:00:00+00:00",
+            "forgejo": {"ok": True, "repository": "fabrik/husregel-register"},
+        },
+        "forgejo": {"configured": True},
     }
     now = datetime(2026, 12, 1, 10, 1, tzinfo=timezone.utc)
     assert all(line["klar"] for line in readiness(done, now=now))
@@ -154,3 +159,19 @@ def test_the_worker_line_tells_why_it_cannot_work() -> None:
         "klar": True,
         "hvad": "arbejder på run_sprint",
     }
+
+
+def test_the_checklist_says_where_the_code_is_stored() -> None:
+    from dashboard.factory_setup_view import forgejo_line
+
+    assert not forgejo_line(None, None)["klar"]
+    assert "Administration → Forgejo" in forgejo_line({"configured": False}, {})["hvad"]
+    waiting = forgejo_line({"configured": True}, {"status": "ready"})
+    assert not waiting["klar"] and "endnu ikke" in waiting["hvad"]
+    failed = forgejo_line(
+        {"configured": True},
+        {"forgejo": {"ok": False, "detail": "", "rejected": ["refs/heads/main"]}},
+    )
+    assert not failed["klar"] and "refs/heads/main" in failed["hvad"]
+    ok = forgejo_line({"configured": True}, {"forgejo": {"ok": True, "repository": "fabrik/p"}})
+    assert ok["klar"] and "fabrik/p" in ok["hvad"]

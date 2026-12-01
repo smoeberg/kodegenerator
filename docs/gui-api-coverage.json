@@ -21,8 +21,8 @@
     }
   },
   "summary": {
-    "total": 129,
-    "covered": 83,
+    "total": 132,
+    "covered": 86,
     "planned": 16,
     "internal": 30
   },
@@ -600,6 +600,27 @@
       "surface": "administration",
       "status": "covered",
       "capability": "Redmine configuration"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/integrations/forgejo/config",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "Forgejo configuration"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/integrations/forgejo/config",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "Forgejo configuration"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/forgejo/test",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "Forgejo configuration"
     },
     {
       "method": "POST",

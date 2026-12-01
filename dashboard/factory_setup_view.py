@@ -83,7 +83,30 @@ def readiness(setup: Mapping[str, Any], *, now: Any = None) -> list[dict[str, An
             "hvad": "" if applied else "Tryk «Anvend opsætningen».",
         },
         worker_line(setup.get("worker"), now=now),
+        forgejo_line(setup.get("forgejo"), setup.get("worker")),
     ]
+
+
+def forgejo_line(
+    forgejo: Mapping[str, Any] | None, worker: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Is the code stored in Forgejo? Set up here, pushed by the worker."""
+    line = {"punkt": "Kodelager (Forgejo)", "klar": False, "hvad": ""}
+    if not (forgejo or {}).get("configured"):
+        line["hvad"] = "Angiv adresse, ejer og adgangsnøgle under Administration → Forgejo."
+        return line
+    pushed = (worker or {}).get("forgejo")
+    if not pushed:
+        line["hvad"] = "Sat op; arbejderen har endnu ikke skubbet koden."
+        return line
+    if not pushed.get("ok"):
+        line["hvad"] = "Seneste skub mislykkedes: " + str(
+            pushed.get("detail") or ", ".join(pushed.get("rejected") or [])
+        )
+        return line
+    line["klar"] = True
+    line["hvad"] = f"skubbet til {pushed.get('repository')}"
+    return line
 
 
 def worker_line(worker: Mapping[str, Any] | None, *, now: Any = None) -> dict[str, Any]:

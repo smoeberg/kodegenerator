@@ -206,3 +206,70 @@ def test_the_real_sandbox_passes_the_self_test(monkeypatch) -> None:
     monkeypatch.delenv("DOR_CHECK_SANDBOX", raising=False)
     result = sandbox_selftest()
     assert result["ok"], result["detail"]
+
+
+class MirroringOrg(FakeOrg):
+    """An organization whose code goes to Forgejo; the first push fails."""
+
+    def __init__(self, *args, results, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.results = list(results)
+        self.forgejo = None
+        self.pushes = 0
+
+    def mirror(self):
+        self.pushes += 1
+        self.forgejo = self.results.pop(0)
+        return self.forgejo
+
+
+def test_the_code_is_pushed_to_forgejo_after_every_command(stack) -> None:
+    runtime, store = stack
+    store.request_command("org-a", "M1", "run_sprint", {"sprint": 1}, "alice")
+    built = {}
+    failed = {"ok": False, "repository": "fabrik/p", "rejected": [], "detail": "connection refused"}
+    pushed = {"ok": True, "repository": "fabrik/p", "rejected": [], "detail": ""}
+
+    def build(dor, store_, organization_id, worker):
+        built[organization_id] = MirroringOrg(
+            dor, store_, organization_id, worker, results=[failed, pushed]
+        )
+        return built[organization_id]
+
+    serve(
+        dor=runtime,
+        store=store,
+        once=True,
+        selftest=lambda: {"ok": True, "detail": "ok"},
+        sleep=lambda s: None,
+        build=build,
+    )
+    org = built["org-a"]
+    assert org.pushes == 2  # once when built, once after the command
+    assert worker_status(runtime, "org-a")["forgejo"]["ok"] is True
+
+
+def test_a_failed_push_is_retried_but_not_on_every_loop(stack, monkeypatch) -> None:
+    from execution import factory_worker
+
+    org = MirroringOrg(*stack, "org-a", "w", results=[{"ok": False}, {"ok": True}])
+    factory_worker._mirror(org)
+    assert not factory_worker._mirror_due(org, sleep_interval=10)
+    monkeypatch.setattr(factory_worker, "RETRY_MIRROR_SECONDS", 0.0)
+    org._mirrored_at -= 11
+    assert factory_worker._mirror_due(org, sleep_interval=10)
+    factory_worker._mirror(org)
+    assert not factory_worker._mirror_due(org, sleep_interval=10)  # it succeeded
+
+
+def test_a_push_that_raises_does_not_stop_the_worker(stack) -> None:
+    from execution import factory_worker
+
+    org = FakeOrg(*stack, "org-a", "w")
+
+    def boom():
+        raise OSError("git is missing")
+
+    org.mirror = boom
+    factory_worker._mirror(org)
+    assert org.forgejo["ok"] is False and "git is missing" in org.forgejo["detail"]
