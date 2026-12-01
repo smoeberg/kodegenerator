@@ -25,8 +25,18 @@ MAX_EVENT_BYTES = 64 * 1024
 MAX_AGENT_LOG_BYTES = 32 * 1024 * 1024
 LEVELS = ("debug", "info", "warning", "error")
 #: What the board can ask the worker to do (see execution/factory_follow.py).
-COMMAND_KINDS = ("run_sprint", "review_sprint", "finish", "approve")
+COMMAND_KINDS = (
+    "start",
+    "run_sprint",
+    "review_sprint",
+    "finish",
+    "approve",
+    "merge",
+    # Decision 49: the board takes an approved change's work plan into the milestone.
+    "take_change",
+)
 SPRINT_DECISIONS = ("approved", "corrected", "discarded")
+REVIEW_MODES = ("daily", "exceptions")
 OPEN_COMMAND = ("pending", "running")
 
 
@@ -366,10 +376,13 @@ class FactoryRunStore:
         if kind not in COMMAND_KINDS:
             raise FactoryRunError(f"command must be one of {COMMAND_KINDS}")
         clean: dict[str, Any] = {}
-        if kind == "start":
+        if kind in {"start", "take_change"}:
             workflow_id = str(payload.get("workflow_id") or "").strip()
             if not workflow_id or len(workflow_id) > 128:
-                raise FactoryRunError("a start names the pipeline (workflow_id)")
+                raise FactoryRunError(f"a {kind} names the pipeline (workflow_id)")
+            if kind == "take_change":
+                clean["workflow_id"] = workflow_id
+        if kind == "start":
             review_mode = payload.get("review_mode") or "daily"
             if review_mode not in REVIEW_MODES:
                 raise FactoryRunError(f"review mode must be one of {REVIEW_MODES}")

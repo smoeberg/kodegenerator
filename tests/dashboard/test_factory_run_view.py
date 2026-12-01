@@ -394,3 +394,23 @@ def test_the_page_offers_the_sprint_review(monkeypatch) -> None:
     assert not app.exception
     assert app.radio[0].label == "Gennemse sprint 2"
     assert any(b.label == "Registrér beslutningen" for b in app.button)
+
+
+def test_a_change_pipeline_is_offered_to_its_running_milestone() -> None:
+    """Decision 49: offered once, only for a running milestone on another pipeline."""
+    from types import SimpleNamespace
+
+    from dashboard.factory_run_view import change_offers
+
+    def pipe(wf):
+        return SimpleNamespace(workflow_id=wf, state="contracts_approved", project_name="Husregel")
+
+    statuses = {
+        "wf-1": {"context": {"work_plan": {"milestone_id": "h-M1", "fingerprint": "a"}}},
+        "wf-2": {"context": {"work_plan": {"milestone_id": "h-M1", "fingerprint": "b", "packages": [{}, {}, {}]}}},
+    }
+    running = {"h-M1": {"status": "running", "workflow_id": "wf-1", "work_plan_fingerprint": "a"}}
+    offers = change_offers([pipe("wf-1"), pipe("wf-2")], statuses, running)
+    assert offers == [{"workflow_id": "wf-2", "project": "Husregel", "milestone_id": "h-M1", "packages": 3}]
+    assert change_offers([pipe("wf-2")], statuses, {"h-M1": {**running["h-M1"], "pending_input": {"x": 1}}}) == []
+    assert change_offers([pipe("wf-2")], statuses, {"h-M1": {**running["h-M1"], "status": "awaiting_approval"}}) == []

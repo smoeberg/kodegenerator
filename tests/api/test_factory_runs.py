@@ -20,7 +20,11 @@ from domain.actor import Actor, ActorType
 from domain.organization import Organization
 from execution.factory_events import ApiSink, record
 from execution.milestone import MilestoneError
-from infrastructure.persistence.factory_run_store import FactoryRunStore
+from infrastructure.persistence.factory_run_store import (
+    FactoryRunError,
+    FactoryRunNotFound,
+    FactoryRunStore,
+)
 from infrastructure.persistence.models import OrganizationMembershipModel
 from infrastructure.runtime.db import build_session_factory
 from runtime.core import DORRuntime
@@ -611,3 +615,20 @@ def test_factories_and_the_projects_that_use_them(setup) -> None:
     assigned = client.get(f"{base}/projects", headers=carol).json()[0]
     assert (assigned["factory_id"], assigned["key"]) == ("marketing", "husregel-register")
     assert client.get("/api/v1/factory/organizations/org-a/projects", headers={"Authorization": "Bearer token-bob"}).status_code == 403
+
+
+def test_start_merge_and_take_change_can_be_ordered(setup) -> None:
+    """Every command the GUI offers is accepted by the store (start and merge were not)."""
+    _, sessions = setup
+    store = FactoryRunStore(sessions)
+    started = store.request_command("org-a", "M7", "start", {"workflow_id": "wf-1", "review_mode": "exceptions"}, "alice")
+    assert started["payload"] == {"workflow_id": "wf-1", "review_mode": "exceptions"}
+    store.create_milestone("org-a", {"milestone_id": "M8", "status": "approved"})
+    assert store.request_command("org-a", "M8", "merge", {}, "alice")["kind"] == "merge"
+    store.create_milestone("org-a", {"milestone_id": "M9", "status": "running"})
+    with pytest.raises(FactoryRunError, match="names the pipeline"):
+        store.request_command("org-a", "M9", "take_change", {}, "alice")
+    change = store.request_command("org-a", "M9", "take_change", {"workflow_id": "wf-2"}, "alice")
+    assert change["payload"] == {"workflow_id": "wf-2"}
+    with pytest.raises(FactoryRunNotFound):
+        store.request_command("org-a", "M10", "take_change", {"workflow_id": "wf-2"}, "alice")

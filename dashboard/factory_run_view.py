@@ -400,6 +400,7 @@ def command_rows(commands: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
         "review_sprint": "Gennemse sprint",
         "finish": "Afslut milestonen",
         "approve": "Godkend milestonen",
+        "take_change": "Tag ændringen i brug",
     }
     return [
         {
@@ -692,6 +693,39 @@ def startable(
     return rows
 
 
+def change_offers(
+    pipelines: Sequence[Any],
+    statuses: Mapping[str, Mapping[str, Any]],
+    states: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Change pipelines whose plan a running milestone can take in (decision 49).
+
+    A pipeline at contracts_approved with a plan for a running milestone that
+    is not the pipeline the milestone runs on, and not already waiting.
+    """
+    rows = []
+    for pipeline in pipelines:
+        if pipeline.state != "contracts_approved":
+            continue
+        plan = ((statuses.get(pipeline.workflow_id) or {}).get("context") or {}).get("work_plan") or {}
+        state = states.get(str(plan.get("milestone_id")))
+        if not state or state.get("status") != "running":
+            continue
+        if pipeline.workflow_id == state.get("workflow_id") or state.get("pending_input"):
+            continue
+        if plan.get("fingerprint") == state.get("work_plan_fingerprint"):
+            continue
+        rows.append(
+            {
+                "workflow_id": pipeline.workflow_id,
+                "project": pipeline.project_name,
+                "milestone_id": plan["milestone_id"],
+                "packages": len(plan.get("packages") or []),
+            }
+        )
+    return rows
+
+
 def _render_start(st, client, organization_id, milestones) -> None:
     from dashboard.api_client import DORAPIError
     from dashboard.factory_console import FactoryConsoleError, list_pipelines
@@ -706,6 +740,39 @@ def _render_start(st, client, organization_id, milestones) -> None:
     except (DORAPIError, FactoryConsoleError):
         pipelines, statuses = [], {}
     ready = startable(pipelines, statuses, {m["milestone_id"] for m in milestones})
+    running = {}
+    for milestone in milestones:
+        if milestone.get("status") == "running":
+            try:
+                running[milestone["milestone_id"]] = client.get(
+                    f"{_base(organization_id)}/milestones/{milestone['milestone_id']}"
+                )
+            except DORAPIError:
+                continue
+    for row in change_offers(pipelines, statuses, running):
+        with st.container(border=True):
+            st.markdown(
+                f"**{row['project'] or row['workflow_id']}**: en godkendt ændring har en ny "
+                f"arbejdsplan ({row['packages']} pakker) til milestone {row['milestone_id']}. "
+                "Den gælder fra næste sprintstart: uberørte, flettede pakker beholdes, "
+                "ændrede bygges om, nye tilføjes, og overflødige annulleres."
+            )
+            if st.button(
+                f"Tag ændringen i brug i {row['milestone_id']}",
+                key=f"change-{row['workflow_id']}",
+                type="primary",
+            ):
+                try:
+                    request_command(
+                        client,
+                        organization_id,
+                        row["milestone_id"],
+                        "take_change",
+                        workflow_id=row["workflow_id"],
+                    )
+                    st.success("Bestilt; arbejderen registrerer ændringen.")
+                except DORAPIError as exc:
+                    st.error(f"Ændringen blev ikke bestilt: {exc}")
     if not ready and not milestones:
         st.info(
             "Ingen milestone endnu. Når en pipeline har godkendte kontrakter, kan "

@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 
 from execution.factory_events import BoundSink, NullSink
-from execution.factory_follow import FollowError, WorkerPipelineApi, execute, follow
+from execution.factory_follow import (
+    FollowError,
+    WorkerPipelineApi,
+    _workflow_of,
+    execute,
+    follow,
+)
 from services.factory_api_client import FactoryApiError
 
 SOURCE = {
@@ -300,3 +306,25 @@ def test_only_the_worker_rereads_the_pipelines(monkeypatch) -> None:
     orchestrator._state_store = None
     refresh(orchestrator)
     assert orchestrator.restored == 1
+
+
+def test_the_board_takes_an_approved_change_into_the_milestone() -> None:
+    """Decision 49: the change pipeline's verified plan goes to take_plan."""
+    taken = {}
+
+    class Runner(FakeRunner):
+        def take_plan(self, milestone, plan, *, workflow_id, requirements_fingerprint, actor):
+            taken.update(milestone=milestone, workflow=workflow_id, fp=requirements_fingerprint, actor=actor)
+            return {}
+
+    outcome = execute(
+        {**command("c1", "take_change", workflow_id="wf-2", by="soren")},
+        runner=Runner(),
+        coder=None,
+        source={**SOURCE, "work_plan": {"milestone_id": "M1", "packages": [{}, {}]}},
+        workflow_id="wf-2",
+        organization_id="org-a",
+    )
+    assert taken == {"milestone": "M1", "workflow": "wf-2", "fp": "f" * 64, "actor": "soren"}
+    assert "2 pakker gælder fra næste sprintstart" in outcome
+    assert _workflow_of(command("c1", "take_change", workflow_id="wf-2"), Runner(), None) == "wf-2"

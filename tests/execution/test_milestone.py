@@ -868,3 +868,87 @@ def test_the_runner_refuses_another_organization(tmp_path) -> None:
     runner = MilestoneRunner(None, None, None, store)  # type: ignore[arg-type]
     with pytest.raises(MilestoneError, match="not the one this milestone store"):
         runner.finish("M1", {}, {}, organization_id="org-2", actor_id="pm")
+
+
+# --------------------------------------------------------------------- #
+# The change run: a running milestone takes a new work plan (decision 49)
+# --------------------------------------------------------------------- #
+def changed_plan(plan, *, foundation_description=None):
+    import copy
+
+    new = copy.deepcopy(plan)
+    packages = {p["logical_task_id"]: p for p in new["packages"]}
+    if foundation_description:
+        packages["contract-foundation"]["description"] = foundation_description
+    packages["module-rules"]["description"] = "Rules, with retirement"
+    del packages["module-metrics"]
+    packages["module-export"] = {
+        **packages["module-rules"],
+        "logical_task_id": "module-export",
+        "description": "Export",
+        "requirement_ids": ["REG-04"],
+    }
+    new["packages"] = list(packages.values())
+    new["sprints"] = [
+        {"sprint": 1, "packages": ["contract-foundation"]},
+        {"sprint": 2, "packages": ["module-rules", "module-export"]},
+    ]
+    new.update(fingerprint="f" * 64, contract_fingerprint="c" * 64, requirements_fingerprint="e" * 64)
+    return new
+
+
+def test_a_change_plan_is_applied_package_by_package_at_the_next_sprint(factory, plan) -> None:
+    _, build = factory
+    runner, _, _ = build(DispatchCoder({"contract-foundation": [FOUNDATION]}))
+    start(runner, plan)
+    foundation_sprint(runner, plan)
+    with pytest.raises(MilestoneError, match="another kravspec"):
+        runner.take_plan("M1", changed_plan(plan), workflow_id="wf-2", requirements_fingerprint="d" * 64, actor="pm")
+    with pytest.raises(MilestoneError, match="is for milestone"):
+        runner.take_plan("M1", {**changed_plan(plan), "milestone_id": "M2"}, workflow_id="wf-2",
+                         requirements_fingerprint="e" * 64, actor="pm")
+    state = runner.take_plan("M1", changed_plan(plan), workflow_id="wf-2", requirements_fingerprint="e" * 64, actor="pm")
+    assert state["work_plan_fingerprint"] == plan["fingerprint"]  # frozen until the sprint starts
+    assert set(state["packages"]) == {"contract-foundation", "module-metrics", "module-rules"}
+
+    state = runner.start_sprint("M1", 2, actor="pm")
+    change = state["sprints"][-1]["change"]
+    assert change == {
+        "kept": ["contract-foundation"],
+        "rebuilt": [],
+        "replanned": ["module-rules"],
+        "added": ["module-export"],
+        "cancelled": ["module-metrics"],
+        "cancelled_after_merge": [],
+    }
+    assert state["packages"]["contract-foundation"]["status"] == "merged"
+    assert state["packages"]["module-export"]["status"] == "pending"
+    assert "module-metrics" not in state["packages"] and "module-metrics" in state["cancelled_packages"]
+    assert (state["work_plan_fingerprint"], state["contract_fingerprint"], state["workflow_id"]) == ("f" * 64, "c" * 64, "wf-2")
+    assert state["requirements_fingerprint"] == "e" * 64
+    from execution.milestone import record_plan
+
+    assert record_plan(state, 1) == []  # the kept foundation is not built again
+    assert record_plan(state, 2) == ["module-rules", "module-export"]
+    applied = [e for e in state["events"] if e["kind"] == "input_change_applied"]
+    assert len(applied) == 1 and applied[0]["added"] == ["module-export"]
+
+
+def test_a_merged_package_whose_definition_changed_is_rebuilt(factory, plan) -> None:
+    _, build = factory
+    runner, _, _ = build(DispatchCoder({"contract-foundation": [FOUNDATION]}))
+    start(runner, plan)
+    foundation_sprint(runner, plan)
+    runner.take_plan(
+        "M1",
+        changed_plan(plan, foundation_description="Foundation with export interfaces"),
+        workflow_id="wf-2",
+        requirements_fingerprint="e" * 64,
+        actor="pm",
+    )
+    state = runner.start_sprint("M1", 1, actor="pm")
+    change = state["sprints"][-1]["change"]
+    assert change["rebuilt"] == ["contract-foundation"] and change["kept"] == []
+    foundation = state["packages"]["contract-foundation"]
+    assert foundation["status"] == "pending" and foundation["rebuild_after_change"] is True
+    assert foundation["previous_merged_sha"]
