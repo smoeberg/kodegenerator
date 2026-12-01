@@ -382,3 +382,64 @@ WorkPackage → CandidateDelivery → actual verification execution → persiste
 Use existing candidate and integration fingerprints as references. Extend the execution binding with a precise candidate identity and persist the actual run receipt. Do not treat the CandidateDelivery attestation strings or an in-memory VerificationResult as sufficient proof.
 
 The repository audit must now establish whether the factory's live execution path calls the P3-20/P3-21 services or whether those services remain separate building blocks. The implementation design must connect the real path, not an attractive but unused abstraction.
+
+
+## 15. Runtime wiring review: integration checks versus P3-20/P3-21 (verified follow-up)
+
+The source review now distinguishes three different things that must not be conflated:
+
+1. Candidate provenance and selection are durable domain/persistence contracts.
+2. P3-20/P3-21 provide an independent verification API that creates in-memory evidence and a deterministic verification result.
+3. Factory integration has a separate suite-execution path and persists an integration receipt consumed by the release evidence gate.
+
+### 15.1 Factory integration executes its own suite runner
+
+In `services/factory_integration_controller.py`:
+
+- `FactoryIntegrationController` receives a `SuiteRunner` protocol in its constructor.
+- `integrate()` validates the authority grant and the selected candidate against durable candidate/selection records, including the exact base SHA, head SHA and ordered commit ancestry.
+- `_execute()` creates a detached Git worktree at the planned base, cherry-picks the selected candidate commits, and invokes `self._suite.run(path, plan.required_checks)`.
+- The returned mapping is accepted when `status == "passed"`; the controller then publishes the integration branch and creates an immutable `IntegrationReceipt` containing the integration head and suite-attestation key/value pairs.
+- `FactoryIntegrationStore` persists the receipt, and `DeliveryEvidenceGate` later checks the durable receipt and authority before release/deploy side effects.
+
+The controller therefore has a durable integration-and-release attestation path. However, the suite result is a generic mapping, not a P3-21 `Evidence` collection or P3-20 `VerificationResult`. The receipt's suite attestation is not, by itself, the detailed execution manifest described in section 6.
+
+The existing test `tests/services/test_factory_integration_controller.py` constructs the controller directly with a test `SuiteRunner`. This proves the controller's tested behaviour; it does not prove that the production factory runtime constructs and invokes this controller.
+
+### 15.2 P3-20/P3-21 are a separate execution contract
+
+The inspected `VerificationExecutionService.execute()`:
+
+- builds an `ExecutionBinding` from dispatch package/contract/dispatch fingerprints and the delivered artifact fingerprint;
+- runs the configured evidence adapters;
+- appends the returned `Evidence` objects to the delivered product;
+- calls `VerificationService.verify()`;
+- returns the delivered product and verification result to its caller.
+
+The inspected service has no persistence dependency and does not append a factory event, integration receipt, incident record or durable verification manifest. Its generic command adapter also discards stdout/stderr after process completion. The `provenance_adapter` therefore records only that `git rev-parse HEAD` exited successfully; the actual SHA output is not included in the resulting Evidence.
+
+### 15.3 Runtime call-graph status: not yet proven
+
+The direct source and test inspection above establishes the two distinct service contracts. It does **not** establish whether a higher-level production orchestrator connects them.
+
+A repository-wide call-site search through the available GitHub code-search index returned no results for the relevant class and module names. That is an index/search limitation, not evidence that no call sites exist. No claim is made here that P3-20/P3-21 are definitely unused, nor that `FactoryIntegrationController` is definitely the production integration path.
+
+The following runtime-wiring questions remain open and are now explicit blockers for the final ADR:
+
+- Which production composition root constructs `FactoryIntegrationController`, and which concrete `SuiteRunner` is injected?
+- Does the active factory execution/finish path call `VerificationExecutionService.execute()`? If so, where are its adapters configured and where is its result consumed?
+- Does a successful P3-20 result gate candidate selection, integration, release or deployment, or is it currently only returned to a caller?
+- Are factory worker execution IDs, WorkPackage/CandidateDelivery fingerprints and the integration plan fingerprint carried unchanged across these boundaries?
+- Which durable record is authoritative when the P3-20 result and the integration suite receipt disagree?
+
+Until these questions are answered from the actual composition root and call graph, the architecture must treat P3-20/P3-21 and factory integration as separate verified subsystems, not as one end-to-end verified pipeline.
+
+### 15.4 Updated architectural conclusion
+
+Do not replace the factory integration suite with P3-21, and do not assume P3-21 already gates release. First identify the live runtime composition. Then define one explicit hand-off contract that binds:
+
+`organization + work_package + candidate_id + candidate_head/tree_digest + verification_run_id + verification_result_fingerprint + integration_plan_fingerprint`
+
+The integration/release gate should accept only a durable, independently verifiable receipt for the exact candidate being integrated. A PASS for a dispatch/artifact pair must not silently authorize a different candidate head. A missing, stale, unpersisted or mismatched verification receipt must fail closed.
+
+This is a wiring and contract gap, not a reason to introduce another runner, event bus or parallel verification platform.
