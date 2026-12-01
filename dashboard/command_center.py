@@ -2,7 +2,8 @@
 
 The first slice shows only data with an authoritative source: API liveness/readiness
 and the active organization's pipeline execution summaries. Demo OperationsMetrics
-fixtures are deliberately not presented as live telemetry.
+fixtures are deliberately not presented as live telemetry. Missing source fields stay
+unknown instead of being silently converted to healthy zero values.
 """
 from __future__ import annotations
 
@@ -18,36 +19,69 @@ _TERMINAL_STATES = {"released", "failed", "cancelled"}
 _ATTENTION_ACTIONS = {"human_decision", "rejected"}
 
 
-def summarize_executions(rows: list[dict[str, Any]]) -> dict[str, int]:
-    """Derive deterministic headline counts from canonical execution summaries."""
+def summarize_executions(
+    rows: list[dict[str, Any]] | None,
+) -> dict[str, int | None]:
+    """Derive counts; return None whenever required source data is incomplete."""
+    if rows is None:
+        return {
+            "workflows": None,
+            "active": None,
+            "attention": None,
+            "failed": None,
+            "open_tasks": None,
+        }
+
     valid = [row for row in rows if isinstance(row, Mapping)]
-    states = Counter(
-        str(row.get("current_state") or "unknown").strip().lower()
-        for row in valid
-    )
-    actions = Counter(
-        str(row.get("action_required") or "none").strip().lower()
-        for row in valid
-    )
+    states = [
+        str(row.get("current_state") or "").strip().lower() for row in valid
+    ]
+    actions = [
+        str(row.get("action_required") or "").strip().lower() for row in valid
+    ]
+    task_counts = [_nonnegative_int(row.get("task_open")) for row in valid]
+    state_data_complete = all(states)
+    action_data_complete = all(actions)
+    task_data_complete = all(value is not None for value in task_counts)
+
     return {
         "workflows": len(valid),
-        "active": sum(
-            1
-            for row in valid
-            if str(row.get("current_state") or "unknown").strip().lower()
-            not in _TERMINAL_STATES
+        "active": (
+            sum(state not in _TERMINAL_STATES for state in states)
+            if state_data_complete
+            else None
         ),
-        "attention": sum(actions[action] for action in _ATTENTION_ACTIONS),
-        "failed": states["failed"],
-        "open_tasks": sum(_nonnegative_int(row.get("task_open")) for row in valid),
+        "attention": (
+            sum(action in _ATTENTION_ACTIONS for action in actions)
+            if action_data_complete
+            else None
+        ),
+        "failed": (
+            sum(state == "failed" for state in states)
+            if state_data_complete
+            else None
+        ),
+        "open_tasks": (
+            sum(value for value in task_counts if value is not None)
+            if task_data_complete
+            else None
+        ),
     }
 
 
-def _nonnegative_int(value: Any) -> int:
+def _nonnegative_int(value: Any) -> int | None:
+    """Parse a real non-negative integer; missing or malformed is unknown."""
+    if isinstance(value, bool) or value is None:
+        return None
     try:
-        return max(0, int(value or 0))
+        parsed = int(value)
     except (TypeError, ValueError, OverflowError):
-        return 0
+        return None
+    return parsed if parsed >= 0 and str(value).strip() == str(parsed) else None
+
+
+def _display_count(value: int | None) -> int | str:
+    return value if value is not None else "—"
 
 
 def _mapping(payload: Any) -> Mapping[str, Any] | None:
@@ -77,7 +111,7 @@ def render_command_center(client: DORAPIClient) -> None:
 
     health: Any = None
     readiness: Any = None
-    executions: list[dict[str, Any]] = []
+    executions: list[dict[str, Any]] | None = None
     errors: list[str] = []
 
     try:
@@ -116,11 +150,11 @@ def render_command_center(client: DORAPIClient) -> None:
     counts = summarize_executions(executions)
     st.markdown("### Pipeline")
     columns = st.columns(5)
-    columns[0].metric("Workflows", counts["workflows"])
-    columns[1].metric("Aktive", counts["active"])
-    columns[2].metric("Afventer handling", counts["attention"])
-    columns[3].metric("Fejlede", counts["failed"])
-    columns[4].metric("Åbne opgaver", counts["open_tasks"])
+    columns[0].metric("Workflows", _display_count(counts["workflows"]))
+    columns[1].metric("Aktive", _display_count(counts["active"]))
+    columns[2].metric("Afventer handling", _display_count(counts["attention"]))
+    columns[3].metric("Fejlede", _display_count(counts["failed"]))
+    columns[4].metric("Åbne opgaver", _display_count(counts["open_tasks"]))
 
     st.markdown("### Aktuelle eksekveringer")
     if executions:
@@ -130,9 +164,17 @@ def render_command_center(client: DORAPIClient) -> None:
                     "Projekt": row.get("project_name") or "—",
                     "Workflow": row.get("workflow_id") or "—",
                     "Tilstand": row.get("current_state") or "unknown",
-                    "Åbne opgaver": row.get("task_open", 0),
-                    "Opgaver i alt": row.get("task_total", 0),
-                    "Kræver": row.get("action_required") or "none",
+                    "Åbne opgaver": (
+                        row.get("task_open")
+                        if row.get("task_open") is not None
+                        else "—"
+                    ),
+                    "Opgaver i alt": (
+                        row.get("task_total")
+                        if row.get("task_total") is not None
+                        else "—"
+                    ),
+                    "Kræver": row.get("action_required") or "unknown",
                     "Senest opdateret": row.get("updated_at") or "—",
                 }
                 for row in executions
@@ -140,20 +182,26 @@ def render_command_center(client: DORAPIClient) -> None:
             hide_index=True,
             use_container_width=True,
         )
+    elif executions is None:
+        st.warning("Pipeline-status kan ikke fastslås, fordi datakilden ikke kunne læses.")
     else:
         st.info("Der er ingen eksekveringer i den aktive organisations pipeline.")
 
     for error in errors:
         st.warning(error)
 
-    st.caption(f"Senest hentet: {captured_at} · Kilde: DOR API")
+    st.caption(
+        f"Senest hentet: {captured_at} · Kilde: DOR API · "
+        "Scope: aktiv organisation"
+    )
 
     with st.expander("Datadækning og begrænsninger"):
         st.write(
             "Denne første version viser verificerbare API- og database-healthchecks "
-            "samt pipeline-eksekveringer fra den aktive organisation. Den viser endnu "
-            "ikke et globalt hændelsesfeed, individuelle agentjob, worker-heartbeats, "
-            "køhistorik, audit-søgning eller distribuerede traces. De eksisterende "
-            "OperationsMetrics-standardværdier er demo-fixtures og vises derfor ikke "
-            "som live-tal."
+            "samt pipeline-eksekveringer fra den aktive organisation. Manglende felter "
+            "og utilgængelige datakilder vises som ukendte — ikke som nul. Den viser "
+            "endnu ikke et globalt hændelsesfeed, individuelle agentjob, "
+            "worker-heartbeats, køhistorik, audit-søgning eller distribuerede traces. "
+            "De eksisterende OperationsMetrics-standardværdier er demo-fixtures og "
+            "vises derfor ikke som live-tal."
         )
