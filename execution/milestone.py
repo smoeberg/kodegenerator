@@ -605,8 +605,14 @@ class MilestoneRunner:
                 "output": f"{type(exc).__name__}: {str(exc)[:2000]}",
                 "sandbox": "runner-error",
             }
+        commit_sha_after = _git(path, "rev-parse", "HEAD").stdout.strip()
+        tree_sha_after = _git(path, "rev-parse", "HEAD^{tree}").stdout.strip()
         working_tree_after = _working_tree_sha256(path)
-        candidate_unchanged = working_tree_before == working_tree_after
+        candidate_unchanged = (
+            commit_sha == commit_sha_after
+            and tree_sha == tree_sha_after
+            and working_tree_before == working_tree_after
+        )
         if not candidate_unchanged:
             suite["status"] = "failed"
             suite["output"] = (
@@ -626,6 +632,8 @@ class MilestoneRunner:
             "candidate": {
                 "commit_sha": commit_sha,
                 "tree_sha": tree_sha,
+                "commit_sha_after": commit_sha_after,
+                "tree_sha_after": tree_sha_after,
                 "working_tree_sha256_before": working_tree_before,
                 "working_tree_sha256_after": working_tree_after,
                 "unchanged": candidate_unchanged,
