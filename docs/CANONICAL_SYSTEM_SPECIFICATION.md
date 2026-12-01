@@ -96,7 +96,7 @@ The following invariants are normative:
 **Output:** an authenticated actor operating inside one verified organization context.  
 **Does not grant:** blanket access to other organizations or platform-global operations.
 
-Global Swarm operational metrics are a separate platform-operator surface. Being a tenant administrator alone is not platform-operator authority.
+The retired Swarm track is no longer part of the delivery pipeline; any remaining Swarm operational metrics are a platform-operator surface only. Being a tenant administrator alone is not platform-operator authority.
 
 ### 4.2 Onboarding Intent
 

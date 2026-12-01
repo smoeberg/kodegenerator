@@ -52,6 +52,12 @@ class JWTKeyRing:
         else:
             secret = os.getenv("DOR_JWT_SECRET_KEY", "").strip()
             if not secret and not production:
+                if os.getenv("DOR_ALLOW_DEV_JWT_FALLBACK", "").strip() != "1":
+                    raise JWTKeyConfigurationError(
+                        "DOR_JWT_SECRET_KEY or DOR_JWT_SIGNING_KEYS must be configured"
+                        " (set DOR_ALLOW_DEV_JWT_FALLBACK=1 to opt in to the"
+                        " development fallback secret)"
+                    )
                 secret = "dev-insecure-secret-key-32-chars-long-xxx"
             if not secret:
                 raise JWTKeyConfigurationError(

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 
+os.environ.setdefault("DOR_ENV", "test")
 os.environ.setdefault("DOR_JWT_SECRET_KEY", "test-secret-key-min-32-chars-long")
 os.environ.setdefault("DOR_ADMIN_USERNAME", "admin")
 os.environ.setdefault("DOR_ADMIN_PASSWORD", "admin")

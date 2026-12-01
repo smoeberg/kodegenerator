@@ -1,5 +1,12 @@
 # DOR – plan for færdiggørelse
 
+> **HISTORISK DOKUMENT (markeret 1. december 2026).** Denne plan (v14) er
+> erstattet som styrende implementeringsplan af *DOR – Færdiggørelsesplan
+> v3.0* (1. december 2026, fase A–H med bølgeplan, leverance-PR'er og
+> beslutningsark). Læs ikke denne plan som aktuel status: dens faseinddeling
+> og beslutningsnumre er forældede. Arkiveret her, så repoet ikke præsenterer
+> udviklingsagenter for to modstridende versioner af planen.
+
 Version 14 · 27. november 2026 · Whiteboard: https://claude.ai/artifact/5ZMM2dgqXTTGB1TSzeAcNg
 
 Nyt i version 14: styringslaget (beslutning 40–43). Styregruppen er mennesket og den eneste, der beslutter; produktejer, systemarkitekt, projektleder, kvalitetsansvarlig og release-ansvarlig er agentroller, der ejer et artefakt og indstiller. Nye roller: opgaveproducent, testdesigner, promptproducent, promptreviewer, sikkerhedsansvarlig og rapport og statistik. Rollekataloget er version 2 (`config/role_process/catalog.v2.yaml`).
