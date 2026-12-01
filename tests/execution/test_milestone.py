@@ -819,9 +819,6 @@ def test_the_whole_suite_runs_on_the_integrated_milestone_before_a_merge(
     )
     events = [
         json.loads(line)
-        for line in (Path("var") / "missing").with_name("unused").parent.glob("never")
-    ] if False else [
-        json.loads(line)
         for line in (factory[0].parent / "run-logs" / "org-1" / "M1.jsonl")
         .read_text()
         .splitlines()
