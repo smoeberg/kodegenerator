@@ -443,3 +443,45 @@ Do not replace the factory integration suite with P3-21, and do not assume P3-21
 The integration/release gate should accept only a durable, independently verifiable receipt for the exact candidate being integrated. A PASS for a dispatch/artifact pair must not silently authorize a different candidate head. A missing, stale, unpersisted or mismatched verification receipt must fail closed.
 
 This is a wiring and contract gap, not a reason to introduce another runner, event bus or parallel verification platform.
+
+
+## 16. Active first-run worker path: concrete composition root found (verified follow-up)
+
+The previously open call-graph question can now be narrowed substantially. The repository's first-run worker CLI provides a concrete composition root:
+
+- `execution/first_run.py::_follow()` imports `execution.factory_follow.follow`, creates a `FactoryApi`, and supplies a `build()` callback.
+- That callback calls `build_runner(args.repo, args.organization, config)` and returns the resulting runner, coder and runner event sink.
+- `build_runner()` constructs `execution.milestone.MilestoneRunner` with a `FactoryWorkspaceManager`, `PackageLine`, package control, `factory_backend(organization_id)` milestone/event stores and configured governance agents.
+- `execution.factory_follow.follow()` claims authenticated worker commands and calls `execute()`; the `run_sprint` command invokes `MilestoneRunner.run_sprint()`, and the `finish` command invokes `MilestoneRunner.finish()`.
+
+### 16.1 The active first-run test path is MilestoneRunner's own suite runner
+
+In `execution/milestone.py`:
+
+- `MilestoneRunner.__init__()` defaults `suite_runner` to `run_full_suite`.
+- `run_full_suite()` runs pytest inside `execution.check_sandbox.run_isolated`, returning a dictionary with status, exit code, command, output and sandbox metadata.
+- `run_sprint()` executes this suite against the integrated milestone candidate and emits `suite_started` / `suite_finished` factory events. The stored sprint result retains only selected fields such as status, exit code and ignored tests; event output is bounded through the factory event tail helper.
+- `finish()` rebases the milestone onto the latest main, runs the same suite again, records the suite outcome and, on success, proceeds to the milestone review stages.
+- `_milestone_stages()` builds its review packet with `factory_test_results: {"full_suite": "passed"}` after the suite has passed, then runs the level-2/context, architecture, product-owner and release-manager stages.
+
+This is the concrete first-run worker's test-and-finish path. In the inspected composition, it does not call `VerificationExecutionService.execute()`, does not create P3-20 `VerificationResult` records, and does not route the run through `FactoryIntegrationController`. It uses its own `SuiteRunner` and the existing milestone state/event backend.
+
+### 16.2 What this proves — and what it does not
+
+This establishes that the documented first-run worker path has a separate test evidence implementation from P3-20/P3-21 and from the standalone FactoryIntegrationController path.
+
+It does **not** prove that no other entry point in the repository uses P3-20/P3-21 or FactoryIntegrationController. It also does not establish that the milestone suite result is lost: the worker records milestone state and factory events through `factory_backend`, and the server has durable factory run event storage. The narrower and verified point is that the active first-run suite result is not represented as the P3-20/P3-21 typed Evidence/VerificationResult contract, and no durable, candidate-bound verification manifest is created by the inspected MilestoneRunner code.
+
+The milestone suite result has useful provenance in its local result dictionary (command, exit code, sandbox and output), but the normal milestone state/event projection keeps a reduced subset. The exact full-output retention and transfer path must be audited separately before deciding whether to reuse the existing agent-log/artifact facilities.
+
+### 16.3 Revised #343 implementation target
+
+The first vertical slice should now target this concrete path rather than a hypothetical generic verification path:
+
+`first_run worker → MilestoneRunner.run_sprint/finish → run_full_suite/check_sandbox → candidate-bound execution manifest → durable evidence receipt → incident capture on failure → independent re-verification after repair`
+
+The implementation should preserve the existing sandbox, suite runner, factory event path, worker identity and milestone governance. P3-20/P3-21 may be adapted as the independent verifier only after its binding and persistence gaps are closed; it should not be assumed to be the current runner.
+
+The standalone `FactoryIntegrationController` and `DeliveryEvidenceGate` remain relevant to their own integration/release path, but must not be described as the active first-run milestone finish path unless a separate composition root proves that connection.
+
+**This is now a confirmed architectural finding:** DOR already has several good pieces, but the first-run factory currently has multiple distinct verification/evidence mechanisms. #343 must unify their trust contract and durable hand-offs, not add another runner or simply wire an unused service name into the code.
