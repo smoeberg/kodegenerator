@@ -45,6 +45,16 @@ def sandbox_mode() -> str:
     mode = os.getenv(SANDBOX_ENV, "required").strip().lower() or "required"
     if mode not in MODES:
         raise CheckSandboxError(f"{SANDBOX_ENV} must be one of {MODES}, got {mode!r}")
+    if mode == "off":
+        # An absent or unknown environment is not proof that this is a safe
+        # development process. Production and every unrecognised deployment
+        # must retain the sandbox, even if the bypass variable is set.
+        environment = os.getenv("DOR_ENV", "").strip().lower()
+        if environment not in {"development", "dev", "test", "testing"}:
+            raise CheckSandboxError(
+                f"{SANDBOX_ENV}=off is permitted only when DOR_ENV is explicitly "
+                f"development or test; got {environment or 'unset'!r}"
+            )
     return mode
 
 

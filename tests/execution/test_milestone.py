@@ -817,6 +817,24 @@ def test_the_whole_suite_runs_on_the_integrated_milestone_before_a_merge(
         "contracts/test_metrics_contract.py"
         not in metrics["integrated_suite"]["ignored"]
     )
+    events = [
+        json.loads(line)
+        for line in (factory[0].parent / "run-logs" / "org-1" / "M1.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    passed_suite_events = [
+        event
+        for event in events
+        if event["kind"] == "suite_finished"
+        and event["data"].get("status") == "passed"
+    ]
+    assert passed_suite_events
+    assert passed_suite_events[-1]["data"]["sandbox"] in {
+        "bubblewrap-process",
+        "none",
+    }
+    assert "isolation" not in passed_suite_events[-1]["data"]
 
 
 def test_start_refuses_a_plan_compiled_from_another_kravspec(factory, plan) -> None:
