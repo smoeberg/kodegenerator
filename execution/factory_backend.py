@@ -28,6 +28,7 @@ class FactoryBackend:
     #: "dor" when the run is kept in DOR, "files" when only on this worker.
     kind: str
     api: FactoryApi | None = None
+    receipt_recorder: Any = None
 
     def describe(self) -> str:
         if self.kind == "dor":
@@ -148,6 +149,9 @@ def factory_backend(
                 ),
             ),
             kind="dor",
+            receipt_recorder=lambda manifest: store.append_execution_receipt(
+                organization_id, source, manifest
+            ),
         )
     api = FactoryApi.from_environment(organization_id)
     local = FileSink(run_log_dir(), organization_id, echo=echo)
@@ -170,6 +174,7 @@ def factory_backend(
         events=FanoutSink(local, ApiSink(api.send_events)),
         kind="dor",
         api=api,
+        receipt_recorder=api.record_execution_receipt,
     )
 
 
