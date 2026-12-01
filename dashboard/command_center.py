@@ -39,8 +39,15 @@ def summarize_executions(rows: list[dict[str, Any]]) -> dict[str, int]:
         ),
         "attention": sum(actions[action] for action in _ATTENTION_ACTIONS),
         "failed": states["failed"],
-        "open_tasks": sum(max(0, int(row.get("task_open") or 0)) for row in valid),
+        "open_tasks": sum(_nonnegative_int(row.get("task_open")) for row in valid),
     }
+
+
+def _nonnegative_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _mapping(payload: Any) -> Mapping[str, Any] | None:
@@ -68,7 +75,6 @@ def render_command_center(client: DORAPIClient) -> None:
         "Opdateres automatisk hvert 15. sekund."
     )
 
-    captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     health: Any = None
     readiness: Any = None
     executions: list[dict[str, Any]] = []
@@ -98,6 +104,8 @@ def render_command_center(client: DORAPIClient) -> None:
         errors.append(f"Pipeline-overblikket kunne ikke hentes (HTTP {exc.status_code}).")
     except Exception:
         errors.append("Pipeline-overblikket kunne ikke hentes.")
+
+    captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     left, right = st.columns(2)
     with left:

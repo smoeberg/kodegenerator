@@ -144,3 +144,18 @@ port 8501
 ```
 
 Administration kører i samme Streamlit-proces og kræver ingen ekstra service.
+
+
+## Command Center — first monitoring slice
+
+The internal platform operator can open **Administration → Monitorering** in
+the canonical Operator GUI. The read-only view refreshes every 15 seconds and
+uses the authenticated API for liveness, database readiness, and the active
+organization's canonical pipeline execution summaries.
+
+This is deliberately not presented as complete system-wide observability.
+The global operations metrics endpoint currently has demo defaults, so those
+values are not shown as live measurements. A global event feed, agent-job
+timeline, worker heartbeats, durable queue history, audit search, and trace
+correlation remain outside this first slice and require verified runtime data
+contracts before they can be displayed.

@@ -253,7 +253,7 @@ def _sidebar(client: DORAPIClient) -> tuple[str, bool | None]:
                     isinstance(ops_health, Mapping)
                     and isinstance(ops_health.get("components"), Mapping)
                 )
-            except DORAPIError:
+            except Exception:
                 monitoring_access = False
 
             admin_options = (
