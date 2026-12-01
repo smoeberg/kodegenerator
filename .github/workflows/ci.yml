@@ -5,11 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # Documentation-only PRs do not need the test suites. Pushes to main
-    # always run everything because release evidence is collected there.
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
+  # Daily guard: the full suite on both supported Python versions, always,
+  # regardless of what the daily push touched. A failed run opens an incident
+  # issue (see the incident job below).
+  schedule:
+    - cron: "0 5 * * *"
 
 permissions:
   contents: read
@@ -21,12 +21,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect documentation-only pull requests
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - name: Classify changed files
+        id: diff
+        uses: actions/github-script@v9
+        with:
+          script: |
+            if (context.eventName !== 'pull_request') {
+              core.setOutput('docs_only', 'false');
+              return;
+            }
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.payload.pull_request.number,
+              per_page: 100,
+            });
+            const docsOnly = files.every(
+              (file) => file.filename.startsWith('docs/') || file.filename.endsWith('.md'),
+            );
+            core.setOutput('docs_only', docsOnly ? 'true' : 'false');
+
   test:
+    needs: [changes]
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # PRs run the newest Python only; main runs both, as the release
-        # evidence requires test (3.11) and test (3.12).
+        # PRs run the newest Python only; main and the daily schedule run
+        # both, as the release evidence requires test (3.11) and test (3.12).
         python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.11", "3.12"]') }}
 
     steps:
@@ -144,6 +172,8 @@ jobs:
 
   postgres-migrations:
     name: PostgreSQL migration graph
+    needs: [changes]
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -249,3 +279,63 @@ jobs:
 
       - name: Dependency audit
         run: pip-audit --ignore-vuln PYSEC-2026-196 --ignore-vuln PYSEC-2026-1325
+
+  incident:
+    name: Open incident for failed daily run
+    needs: [test, postgres-migrations, security]
+    if: >-
+      always() && github.event_name == 'schedule' &&
+      (needs.test.result == 'failure' ||
+       needs.postgres-migrations.result == 'failure' ||
+       needs.security.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Create or update the incident issue
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const runUrl = process.env.RUN_URL;
+            const headSha = process.env.HEAD_SHA;
+            const date = new Date().toISOString().slice(0, 10);
+            const title = `CI incident (daily guard): DOR CI failed on ${date}`;
+            const body = [
+              'A scheduled daily DOR CI run failed. This issue is opened automatically by the A6 CI guard.',
+              '',
+              `- Run: ${runUrl}`,
+              `- Commit: ${headSha}`,
+              `- Date: ${date}`,
+              '',
+              'Investigate and close this incident once `main` is green again.',
+            ].join('\n');
+            const existing = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const match = existing.find(
+              (issue) => issue.title === title && !issue.pull_request,
+            );
+            if (match) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: match.number,
+                body: `Still failing.\n\n- Run: ${runUrl}\n- Commit: ${headSha}`,
+              });
+              core.info(`Appended to existing incident #${match.number}`);
+              return;
+            }
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body,
+              labels: ['ci-incident'],
+            });
+            core.info('Created new incident issue');
