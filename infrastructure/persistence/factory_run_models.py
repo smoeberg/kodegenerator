@@ -7,7 +7,16 @@ step 8 screen). All three tables are scoped to one organization.
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Index, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .models import Base
@@ -57,6 +66,38 @@ class FactoryEventModel(Base):
             "organization_id",
             "milestone_id",
             "event_id",
+        ),
+    )
+
+
+class FactoryExecutionReceiptModel(Base):
+    """Immutable, tenant-scoped manifest for one actual factory suite execution."""
+
+    __tablename__ = "factory_execution_receipts"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    receipt_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    execution_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    recorded_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    manifest: Mapped[dict] = mapped_column(JSON, nullable=False)
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "execution_id", name="uq_factory_receipt_execution"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "milestone_id"],
+            ["factory_milestones.organization_id", "factory_milestones.milestone_id"],
+            name="fk_factory_receipt_milestone_org",
+        ),
+        Index(
+            "ix_factory_execution_receipts_milestone",
+            "organization_id",
+            "milestone_id",
+            "recorded_at",
         ),
     )
 
