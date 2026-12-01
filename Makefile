@@ -1,10 +1,10 @@
-.PHONY: help install dev test test-acceptance \
+.PHONY: help install dev test test-acceptance test-ci \
 	certify reconcile rollback fire-drill operator-readiness phase7-tests \
 	demo-seed demo-preflight demo-up demo-down demo-certify demo-reset \
 	demo-golden-prepare demo-golden-apply
 
 help:
-	@echo "Commands: make dev, make test, make test-acceptance,"
+	@echo "Commands: make dev, make test, make test-ci, make test-acceptance,"
 	@echo "          make certify, make reconcile, make rollback, make fire-drill,"
 	@echo "          make operator-readiness,"
 	@echo "          make demo-seed, make demo-preflight, make demo-up,"
@@ -19,6 +19,45 @@ test:
 
 test-acceptance:
 	pytest tests/acceptance/test_real_system.py -v
+
+# --- Reproducible CI environment (A0) ---------------------------------------
+# make test-ci reproduces the DOR CI test environment locally and is the
+# definition of "green" (completion-plan decision 9). Default interpreter is
+# the PR configuration (3.12); run with PY=python3.11 for the push-to-main
+# configuration.
+PY ?= python3
+CI_VENV ?= .venv-test-ci
+CI_PY := $(CI_VENV)/bin/python
+
+$(CI_PY):
+	$(PY) -m venv $(CI_VENV)
+
+$(CI_VENV)/gitconfig: $(CI_PY)
+	: > $@
+
+test-ci: $(CI_PY) $(CI_VENV)/gitconfig
+	$(abspath $(CI_PY)) -m pip install --upgrade pip
+	$(abspath $(CI_PY)) -m pip install --require-hashes -r requirements.lock
+	$(abspath $(CI_PY)) -m compileall -q .
+	$(abspath $(CI_PY)) -m alembic heads
+	test "$$($(abspath $(CI_PY)) -m alembic heads)" = "$$($(abspath $(CI_PY)) -c 'import json; print(json.load(open("docs/CURRENT_STATE.json"))["canonical_alembic_head"])') (head)"
+	test "$$($(abspath $(CI_PY)) -m alembic heads | grep -Ec '\(head\)$$')" -eq 1
+	rm -f dor_runtime.db
+	DATABASE_URL=sqlite:///./dor_runtime.db $(abspath $(CI_PY)) -m alembic upgrade head
+	test -f dor_runtime.db
+	DATABASE_URL=sqlite:///./dor_runtime.db \
+	DOR_JWT_SECRET_KEY=ci-only-test-secret-change-me \
+	DOR_ADMIN_PASSWORD=ci-admin-password \
+	DOR_ADMIN_USERNAME=admin \
+	DOR_ENV=test \
+	DOR_ENCRYPTION_KEY=32-byte-fernet-key-string-placeholder== \
+	PYTHONPATH=. \
+	TMPDIR=/tmp \
+	GIT_CONFIG_GLOBAL=$(abspath $(CI_VENV))/gitconfig \
+	PATH=/usr/local/bin:/usr/bin:/bin:$${PATH} \
+	$(abspath $(CI_PY)) -m pytest -q --cov --cov-config=.coveragerc \
+		--cov-report=term-missing:skip-covered \
+		--cov-report=xml:coverage.xml
 
 # --- Fase 7 ----------------------------------------------------------------
 phase7-tests:
