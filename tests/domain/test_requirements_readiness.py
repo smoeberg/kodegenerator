@@ -98,6 +98,37 @@ def test_a_deferred_question_with_a_reason_does_not_block() -> None:
     assert result["ready"] and ("question_deferred", "Q-2") in codes(result, "notes")
 
 
+def test_a_number_does_not_make_any_vague_word_measurable() -> None:
+    """Review 1 Dec: 'sikkert inden for 2 sekunder' must still be flagged."""
+    result = broken(lambda s: s["requirements"][0].update(description="Systemet skal være sikkert inden for 2 sekunder"))
+    assert "sikkert" in next(f for f in result["warnings"] if f["code"] == "vague_wording")["message"]
+    unit_less = broken(lambda s: s["requirements"][0].update(description="Søgningen er hurtig i version 2"))
+    assert "hurtig" in next(f for f in unit_less["warnings"] if f["code"] == "vague_wording")["message"]
+
+
+def test_unresolved_markers_block_but_ordinary_words_do_not() -> None:
+    assert ("requirement_unresolved", "K-014") in codes(broken(lambda s: s["requirements"][0].update(description="Regel TBD")))
+    assert broken(lambda s: s["requirements"][0].update(description="Opret en todo i listen"))["ready"]
+
+
+def test_leaving_out_quality_requirements_is_a_recorded_decision() -> None:
+    assert ("no_quality_requirements", "non_functional_requirements") in codes(broken(lambda s: s.pop("non_functional_requirements")))
+    waived = broken(
+        lambda s: s.update(
+            non_functional_requirements=[],
+            quality_requirements_waived={"reason": "lokalt værktøj uden brugere", "decided_by": "styregruppen"},
+        )
+    )
+    assert waived["ready"] and ("quality_requirements_waived", "non_functional_requirements") in codes(waived, "notes")
+    half = broken(lambda s: s.update(non_functional_requirements=[], quality_requirements_waived={"reason": "x"}))
+    assert not half["ready"]
+
+
+def test_all_ids_share_one_namespace_criteria_included() -> None:
+    clash = broken(lambda s: s["assumptions"][0].update(id="AC-K-014-1"))
+    assert ("duplicate_id", "AC-K-014-1") in codes(clash)
+
+
 def test_vague_words_are_warnings_unless_measured() -> None:
     result = broken(lambda s: s["requirements"][0].update(description="Søgningen skal være hurtig og nem"))
     assert result["ready"]

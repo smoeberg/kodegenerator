@@ -29,6 +29,7 @@ from domain.role_process import (
 )
 from phase4.council.configuration import IndependenceLevel
 from runtime.pipeline_orchestrator import PipelineOrchestrator
+from tests.kravspec_fixtures import ready_yaml
 
 
 def _role(data: dict, role_id: str) -> dict:
@@ -250,7 +251,7 @@ def test_roles_that_do_not_control_each_other_are_independent() -> None:
 # --------------------------------------------------------------------- #
 # Enforcement in the pipeline
 # --------------------------------------------------------------------- #
-YAML_SPEC = """
+YAML_SPEC = ready_yaml("""
 project_name: Demo
 project_description: Demo
 version: "1"
@@ -258,7 +259,7 @@ requirements:
   - id: R1
     description: Something
     acceptance_criteria: ["GET /health returns 200"]
-"""
+""")
 
 
 class _Runtime:
@@ -271,6 +272,8 @@ def _code_and_audit_tasks(orch: PipelineOrchestrator):
     from domain.task import Task, TaskStatus
 
     wid = orch.start_pipeline(YAML_SPEC, "org-1", "owner")
+    # Decision 49: no task without the board's approval of these requirements.
+    orch.decide_gate(wid, "gate_requirements_approval", approver="board", decision="approved")
     workflow = orch._workflows[wid]
     code = Task(id="task-code", name="generate_code", workflow_id=wid)
     code.metadata = {"task_type": "generate_code", "organization_id": "org-1"}
@@ -343,3 +346,26 @@ def test_plan_role_table_matches_the_catalog() -> None:
         and "---" not in line
     }
     assert rows == {spec.name for spec in default_catalog().roles.values()}
+
+
+
+def test_no_work_starts_on_requirements_the_board_has_not_approved() -> None:
+    """Decision 49: every way in (milestone, template track, rework) meets this."""
+    import pytest as _pytest
+
+    from domain.task import Task, TaskStatus
+    from runtime.pipeline_orchestrator import RequirementsNotApproved
+
+    orch = PipelineOrchestrator(_Runtime())
+    wid = orch.start_pipeline(YAML_SPEC, "org-1", "owner")
+    code = Task(id="task-code", name="generate_code", workflow_id=wid)
+    code.metadata = {"task_type": "generate_code", "organization_id": "org-1"}
+    code.status = TaskStatus.PENDING
+    with _pytest.raises(RequirementsNotApproved):
+        orch._register_task(orch._workflows[wid], code)
+    # An approval of another version of the requirements does not count either.
+    orch._workflows[wid].context["gate_approvals"] = [
+        {"gate_id": "gate_requirements_approval", "requirements_fingerprint": "0" * 64}
+    ]
+    with _pytest.raises(RequirementsNotApproved):
+        orch._register_task(orch._workflows[wid], code)
