@@ -283,6 +283,8 @@ def test_suite_receipt_binds_runner_result_to_exact_git_tree(factory) -> None:
     [receipt] = receipts
     assert receipt["candidate"]["commit_sha"] == git(root, "rev-parse", "HEAD")
     assert receipt["candidate"]["tree_sha"] == git(root, "rev-parse", "HEAD^{tree}")
+    assert receipt["candidate"]["commit_sha_after"] == receipt["candidate"]["commit_sha"]
+    assert receipt["candidate"]["tree_sha_after"] == receipt["candidate"]["tree_sha"]
     assert receipt["candidate"]["unchanged"] is True
     assert receipt["candidate"]["working_tree_sha256_before"] == receipt["candidate"][
         "working_tree_sha256_after"
