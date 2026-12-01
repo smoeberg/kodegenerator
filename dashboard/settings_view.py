@@ -7,7 +7,6 @@ from typing import Any, Literal, Mapping
 import streamlit as st
 
 from dashboard.api_client import DORAPIClient, DORAPIError
-from dashboard.editable_forms import render_editable_forms
 from dashboard.redmine_integration import render_redmine_integration
 
 HealthState = Literal["healthy", "unhealthy", "unknown"]
@@ -367,7 +366,7 @@ def render_settings(client: DORAPIClient) -> None:
         '<div class="subtitle">Organisation, brugere, projekter, integrationer og systemstatus i den samme Operator GUI.</div>',
         unsafe_allow_html=True,
     )
-    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Formularer", "Redmine", "System", "Fabriksopsætning", "Forgejo"])
+    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Redmine", "System", "Fabriksopsætning", "Forgejo"])
     with tabs[0]:
         _render_organization_settings(client)
     with tabs[1]:
@@ -375,16 +374,14 @@ def render_settings(client: DORAPIClient) -> None:
     with tabs[2]:
         _render_project_settings(client)
     with tabs[3]:
-        render_editable_forms(client)
-    with tabs[4]:
         render_redmine_integration(client)
-    with tabs[5]:
+    with tabs[4]:
         _render_system_settings(client)
-    with tabs[6]:
+    with tabs[5]:
         from dashboard.factory_setup_view import render_factory_setup
 
         render_factory_setup(client, str(st.session_state.get("organization_id") or "").strip())
-    with tabs[7]:
+    with tabs[6]:
         from dashboard.forgejo_integration import render_forgejo_integration
 
         render_forgejo_integration(client)

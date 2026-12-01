@@ -14,6 +14,9 @@ RETIRED_DASHBOARD_PATHS = (
     # Removed by the board 1 Dec 2026: Fabriksopsætning is the one place to set up AI.
     "dashboard/multi_bot_control_plane.py",
     "dashboard/governance_catalog.py",
+    # Removed 1 Dec 2026: "Formularer" held only a second user editor.
+    "dashboard/editable_forms.py",
+    "dashboard/form_infrastructure.py",
 )
 
 
