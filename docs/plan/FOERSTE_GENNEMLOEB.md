@@ -42,7 +42,7 @@ Rådene og kontrollerne kalder deres modeller med nøglerne i DOR; kodeagenterne
 
 1. Vælg projektet, upload `docs/plan/kravspec/husregel-register.yaml`, og tryk **Opret kladde**. Kravvalidatoren viser straks blokeringer, advarsler og noter; husregel-kravspec'en har ingen blokeringer og to noter (status i dokumentet ignoreres; ingen datasektion). En kladde kan rettes og gemmes, til den er klar.
 2. **Indsend til styregruppen**: versionen låses.
-3. Som styregruppe: **Godkend som baseline** (kun muligt uden blokeringer) eller afvis. Den godkendte version er projektets baseline og ændres aldrig; en ændring er en ny version, og visningen siger, hvilke krav den tilføjer, ændrer eller fjerner.
+3. Som styregruppe: **Godkend som baseline** (kun muligt uden blokeringer) eller afvis. Ønsker om ændringer kommer som kravændringer, i DOR eller fra Redmine-trackeren «Kravændring», og står på samme fane; styregruppen tager dem ind i en ny kladde eller afviser dem. Den godkendte version er projektets baseline og ændres aldrig; en ændring er en ny version, og visningen siger, hvilke krav den tilføjer, ændrer eller fjerner.
 
 ## 5. Kravspec til kontrakter (GUI: Fabrik → Start pipeline)
 

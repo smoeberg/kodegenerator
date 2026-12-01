@@ -1,5 +1,5 @@
 {
-  "count": 143,
+  "count": 146,
   "endpoints": [
     {
       "method": "GET",
@@ -823,6 +823,33 @@
       "module": "api.endpoints.factory_runs",
       "name": "list_factory_projects",
       "path": "/api/v1/factory/organizations/{organization_id}/projects",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_change_requests",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "create_change_request",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "decide_change_request",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests/{request_id}/decide",
       "tags": [
         "factory_runs"
       ]

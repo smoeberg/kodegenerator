@@ -309,6 +309,69 @@ def sync(
     return counts
 
 
+REPORTS = {
+    "received": "Modtaget i DOR som {id}. Styregruppen beslutter i DOR; status skrives her.",
+    "in_version": "{id} er taget ind i kravversion {version}, som nu udarbejdes i DOR.",
+    "approved": "{id} er indarbejdet i kravversion {version}, som er projektets nye baseline.",
+    "rejected": "{id} er afvist i DOR: {note}",
+}
+
+
+def exchange_change_requests(
+    client: RedmineClient,
+    links: Mapping[str, Any],
+    store: Any,
+    *,
+    organization_id: str,
+    project_id: str,
+    trackers: Mapping[str, str] = DEFAULT_TRACKERS,
+) -> dict[str, int]:
+    """The one way in from Redmine: change requests (decision 44).
+
+    Open issues in the change-request tracker of the project's Redmine
+    project are received in DOR once each; DOR then tells each issue what
+    became of it, and closes it when the board has settled it.
+    """
+    if not links.get("project"):
+        return {"received": 0, "reported": 0}
+    ids = _trackers(client, trackers)
+    statuses = _statuses(client)
+    status, data = client.get(
+        f"/issues.json?project_id={links['project']}&tracker_id={ids['change']}"
+        "&status_id=open&limit=100&sort=id"
+    )
+    received = 0
+    for issue in (data or {}).get("issues") or [] if status == 200 else []:
+        before = store.list(organization_id, project_id)
+        created = store.create(
+            organization_id,
+            project_id,
+            title=issue.get("subject") or f"Redmine #{issue['id']}",
+            description=issue.get("description") or "",
+            actor=f"redmine:{(issue.get('author') or {}).get('name') or 'ukendt'}",
+            source="redmine",
+            external_ref=str(issue["id"]),
+        )
+        received += created["request_id"] not in {r["request_id"] for r in before}
+    reported = 0
+    for request in store.unreported(organization_id, "redmine"):
+        if request["project_id"] != project_id:
+            continue
+        body: dict[str, Any] = {
+            "notes": REPORTS[request["status"]].format(
+                id=request["request_id"],
+                version=request.get("requirement_version"),
+                note=request.get("decision_note") or "",
+            )
+        }
+        if request["status"] in ("approved", "rejected") and statuses.get("done"):
+            body["status_id"] = statuses["done"]
+        client.put(f"/issues/{request['external_ref']}.json", {"issue": body})
+        store.mark_reported(organization_id, request["request_id"], request["status"])
+        reported += 1
+    return {"received": received, "reported": reported}
+
+
 SETTING_KEY = "integration.redmine"
 
 
@@ -329,7 +392,12 @@ def load_config(database: Any, organization_id: str) -> dict[str, Any] | None:
 
 
 def project_all(
-    dor: Any, run_store: Any, organization_id: str, *, session: Any = None
+    dor: Any,
+    run_store: Any,
+    organization_id: str,
+    *,
+    session: Any = None,
+    change_requests: Any = None,
 ) -> dict[str, Any] | None:
     """Show every DOR project with a factory in Redmine; None if Redmine is not set up.
 
@@ -382,7 +450,19 @@ def project_all(
         want = desired({"key": key, "name": names[project_id]}, own, milestones)
         links = dict(all_links.get(key) or {})
         try:
-            result["projects"][key] = sync(client, want, links, trackers=config["trackers"])
+            counts = sync(client, want, links, trackers=config["trackers"])
+            if change_requests is not None:
+                counts.update(
+                    exchange_change_requests(
+                        client,
+                        links,
+                        change_requests,
+                        organization_id=organization_id,
+                        project_id=project_id,
+                        trackers=config["trackers"],
+                    )
+                )
+            result["projects"][key] = counts
         except (RedmineProjectionError, requests.RequestException) as exc:
             problems.append(f"{key}: {exc}")
         all_links[key] = links  # what was created before a failure is kept

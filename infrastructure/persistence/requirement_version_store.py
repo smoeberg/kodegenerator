@@ -239,5 +239,9 @@ class RequirementVersionStore:
             row.status = decision
             row.decided_by, row.decided_at = board, _now()
             row.decision_note = note or None
+            # The change requests in this version are settled with it.
+            from .change_request_store import settle_for_version
+
+            settle_for_version(session, organization_id, project_id, row.version, decision)
 
         return self._change(organization_id, project_id, version, apply)

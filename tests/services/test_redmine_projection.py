@@ -206,3 +206,65 @@ def test_every_project_with_a_factory_is_shown(tmp_path, monkeypatch) -> None:
     broken = FakeRedmine(trackers=("Bug",))
     failed = rp.project_all(dor, Runs(), "org-a", session=broken)
     assert not failed["ok"] and "Kravændring" in failed["detail"]
+
+
+class Requests:
+    """An in-memory change-request store with the store's interface."""
+
+    def __init__(self):
+        self.rows = {}
+
+    def list(self, org, project_id=None):
+        return [r for r in self.rows.values() if project_id is None or r["project_id"] == project_id]
+
+    def create(self, org, project_id, *, title, description, actor, source="dor", external_ref=None):
+        for row in self.rows.values():
+            if (row["source"], row["external_ref"]) == (source, external_ref):
+                return row
+        rid = f"CR-{len(self.rows) + 1}"
+        self.rows[rid] = {
+            "request_id": rid, "project_id": project_id, "title": title, "source": source,
+            "external_ref": external_ref, "status": "received", "requirement_version": None,
+            "decision_note": None, "reported": None, "requested_by": actor,
+        }
+        return self.rows[rid]
+
+    def unreported(self, org, source="redmine"):
+        return [r for r in self.rows.values() if r["source"] == source and r["reported"] != r["status"]]
+
+    def mark_reported(self, org, rid, status):
+        self.rows[rid]["reported"] = status
+
+
+def test_change_requests_come_in_once_and_their_outcome_goes_back() -> None:
+    fake = FakeRedmine()
+    open_issues = [{"id": 900, "subject": "Udfasning af regler", "description": "Hvorfor", "author": {"name": "Søren"}}]
+    original = fake.request
+
+    def request(method, url, headers=None, json=None, timeout=None):
+        if method == "GET" and "/issues.json?" in url:
+            assert "tracker_id=3" in url and "status_id=open" in url
+            return Response(200, {"issues": open_issues})
+        if method == "PUT" and url.endswith("/issues/900.json"):
+            fake.writes.append((method, url, json))
+            return Response(204)
+        return original(method, url, headers, json, timeout)
+
+    fake.request = request
+    client = rp.RedmineClient("http://redmine.test", "admin-key", session=fake)
+    store = Requests()
+    links = {"project": 7}
+    first = rp.exchange_change_requests(client, links, store, organization_id="org-a", project_id="uuid-1")
+    assert first == {"received": 1, "reported": 1}
+    request = store.rows["CR-1"]
+    assert (request["title"], request["external_ref"], request["requested_by"]) == ("Udfasning af regler", "900", "redmine:Søren")
+    note = fake.writes[-1][2]["issue"]
+    assert "CR-1" in note["notes"] and "status_id" not in note
+
+    assert rp.exchange_change_requests(client, links, store, organization_id="org-a", project_id="uuid-1") == {"received": 0, "reported": 0}
+
+    request.update(status="rejected", decision_note="uden for scope")
+    rp.exchange_change_requests(client, links, store, organization_id="org-a", project_id="uuid-1")
+    closing = fake.writes[-1][2]["issue"]
+    assert "afvist" in closing["notes"] and "uden for scope" in closing["notes"] and closing["status_id"] == 5
+    assert rp.exchange_change_requests(client, {}, store, organization_id="org-a", project_id="uuid-1") == {"received": 0, "reported": 0}

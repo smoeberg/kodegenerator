@@ -29,6 +29,7 @@ from api.auth import (
     create_access_token,
 )
 from api.dependencies import (
+    get_change_request_store,
     get_dor,
     get_factory_run_store,
     get_requirement_version_store,
@@ -977,4 +978,76 @@ def decide_requirement_version(
         lambda: versions.decide(
             organization_id, project_id, version, request.decision, board=board.name, note=request.note
         )
+    )
+
+
+# --------------------------------------------------------------------- #
+# Change requests (decisions 44, 49)
+# --------------------------------------------------------------------- #
+
+
+class ChangeRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=20_000)
+
+
+class ChangeRequestDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern="^(take_in|rejected)$")
+    note: str = Field(default="", max_length=4000)
+
+
+@router.get("/projects/{project_id}/change-requests")
+def list_change_requests(
+    organization_id: str,
+    project_id: str,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+    requests: Any = Depends(get_change_request_store),
+) -> list[dict[str, Any]]:
+    _project_or_404(dor, organization_id, project_id)
+    return requests.list(organization_id, project_id)
+
+
+@router.post("/projects/{project_id}/change-requests", status_code=201)
+def create_change_request(
+    organization_id: str,
+    project_id: str,
+    request: ChangeRequestCreate,
+    person: Caller = Depends(_member_user),
+    dor: DORRuntime = Depends(get_dor),
+    requests: Any = Depends(get_change_request_store),
+) -> dict[str, Any]:
+    """Anyone in the organization may ask for a change; the board decides."""
+    _project_or_404(dor, organization_id, project_id)
+    return _version_errors(
+        lambda: requests.create(
+            organization_id,
+            project_id,
+            title=request.title,
+            description=request.description,
+            actor=person.name,
+        )
+    )
+
+
+@router.post("/projects/{project_id}/change-requests/{request_id}/decide")
+def decide_change_request(
+    organization_id: str,
+    project_id: str,
+    request_id: str,
+    request: ChangeRequestDecision,
+    board: Caller = Depends(_admin_user),
+    dor: DORRuntime = Depends(get_dor),
+    requests: Any = Depends(get_change_request_store),
+) -> dict[str, Any]:
+    """Take the request into the project's draft version, or reject it with a reason."""
+    _project_or_404(dor, organization_id, project_id)
+    if request_id not in {r["request_id"] for r in requests.list(organization_id, project_id)}:
+        raise HTTPException(status_code=404, detail={"error": "change_request_not_found"})
+    if request.decision == "take_in":
+        return _version_errors(lambda: requests.take_in(organization_id, request_id, board=board.name))
+    return _version_errors(
+        lambda: requests.reject(organization_id, request_id, board=board.name, note=request.note)
     )

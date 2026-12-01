@@ -93,3 +93,50 @@ def test_requirements_belong_to_a_project_of_the_organization(setup) -> None:  #
     assert client.post(BASE, json={"spec_yaml": "- a list"}, headers=CAROL).status_code == 422
     assert client.post(BASE, json={"spec_yaml": "a: [unclosed"}, headers=CAROL).status_code == 422
     assert client.get(BASE, headers={"Authorization": "Bearer token-bob"}).status_code == 403
+
+
+CR = "/api/v1/factory/organizations/org-a/projects/husregel/change-requests"
+
+
+def approve(client, version) -> None:
+    client.post(f"{BASE}/{version}/submit", headers=CAROL)
+    assert client.post(f"{BASE}/{version}/decide", json={"decision": "approved"}, headers=ALICE).status_code == 200
+
+
+def test_a_change_request_becomes_a_draft_and_is_settled_with_the_version(setup) -> None:  # noqa: F811
+    client, sessions = setup
+    _project(sessions, "husregel", "Husregel-register")
+    asked = client.post(CR, json={"title": "Regler skal kunne udfases", "description": "Fordi"}, headers=CAROL)
+    assert asked.status_code == 201 and asked.json()["request_id"] == "CR-1"
+    # Nothing to change before there is a baseline.
+    refused = client.post(f"{CR}/CR-1/decide", json={"decision": "take_in"}, headers=ALICE)
+    assert refused.status_code == 409 and "baseline" in refused.json()["detail"]["message"]
+
+    client.post(BASE, json=body(READY), headers=CAROL)
+    approve(client, 1)
+    assert client.post(f"{CR}/CR-1/decide", json={"decision": "take_in"}, headers=CAROL).status_code == 403
+    taken = client.post(f"{CR}/CR-1/decide", json={"decision": "take_in"}, headers=ALICE).json()
+    assert (taken["status"], taken["requirement_version"]) == ("in_version", 2)
+    draft = client.get(f"{BASE}/2", headers=CAROL).json()
+    assert (draft["status"], draft["based_on"], draft["source"], draft["change_request"]) == ("draft", 1, "change_request", "CR-1")
+    assert draft["spec"] == READY  # starts as the baseline
+
+    # A second request joins the same draft.
+    client.post(CR, json={"title": "Og en mere"}, headers=CAROL)
+    assert client.post(f"{CR}/CR-2/decide", json={"decision": "take_in"}, headers=ALICE).json()["requirement_version"] == 2
+
+    # The version is rejected: the requests wait again, nothing is lost.
+    client.post(f"{BASE}/2/submit", headers=CAROL)
+    client.post(f"{BASE}/2/decide", json={"decision": "rejected"}, headers=ALICE)
+    statuses = {r["request_id"]: (r["status"], r["requirement_version"]) for r in client.get(CR, headers=CAROL).json()}
+    assert statuses == {"CR-1": ("received", None), "CR-2": ("received", None)}
+
+    client.post(f"{CR}/CR-1/decide", json={"decision": "take_in"}, headers=ALICE)
+    approve(client, 3)
+    settled = {r["request_id"]: r["status"] for r in client.get(CR, headers=CAROL).json()}
+    assert settled == {"CR-1": "approved", "CR-2": "received"}
+    no_reason = client.post(f"{CR}/CR-2/decide", json={"decision": "rejected"}, headers=ALICE)
+    assert no_reason.status_code == 409
+    rejected = client.post(f"{CR}/CR-2/decide", json={"decision": "rejected", "note": "uden for scope"}, headers=ALICE)
+    assert rejected.json()["status"] == "rejected"
+    assert client.post(f"{CR}/CR-2/decide", json={"decision": "take_in"}, headers=ALICE).status_code == 409
