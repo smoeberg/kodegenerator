@@ -20,6 +20,7 @@ st.set_page_config(
 from dashboard.admin_access import fetch_organization_admin_status
 from dashboard.api_client import DORAPIClient, DORAPIError
 from dashboard.case_shell_actions import stop_realtime
+from dashboard.command_center import render_command_center
 from dashboard.case_shell_views import cases_view, overview, search_view, work_view
 from dashboard.case_workbench import build_case_workbench
 from dashboard.context_navigation import (
@@ -32,7 +33,7 @@ from dashboard.state import authenticated, clear_auth, init_state
 from dashboard.user_feedback import explain_api_error, render_api_error
 
 WORK_NAV = ("Overblik", "Mit arbejde", "Sager", "Søg", "Fabrik")
-ADMIN_NAV = ("Ingen", "Administration")
+ADMIN_NAV = ("Ingen", "Administration", "Monitorering")
 
 init_state()
 
@@ -245,21 +246,40 @@ def _sidebar(client: DORAPIClient) -> tuple[str, bool | None]:
                 admin_status = None
 
         if admin_status is True:
+            monitoring_access = False
+            try:
+                ops_health = client.get("/api/v1/swarm/ops/health")
+                monitoring_access = (
+                    isinstance(ops_health, Mapping)
+                    and isinstance(ops_health.get("components"), Mapping)
+                )
+            except DORAPIError:
+                monitoring_access = False
+
+            admin_options = (
+                ("Ingen", "Administration", "Monitorering")
+                if monitoring_access
+                else ("Ingen", "Administration")
+            )
+            if st.session_state.get("operator_admin_nav") not in admin_options:
+                st.session_state["operator_admin_nav"] = "Ingen"
+                st.session_state["operator_admin_nav_widget"] = "Ingen"
+
             st.markdown(
                 '<div class="nav-section">Administration</div>',
                 unsafe_allow_html=True,
             )
             admin = st.radio(
                 "Administration",
-                ADMIN_NAV,
+                admin_options,
                 label_visibility="collapsed",
                 key="operator_admin_nav_widget",
                 on_change=_copy_widget_to_logical,
                 args=("operator_admin_nav_widget", "operator_admin_nav"),
             )
             st.session_state["operator_admin_nav"] = admin
-            if admin == "Administration":
-                nav = "Administration"
+            if admin in {"Administration", "Monitorering"}:
+                nav = admin
         else:
             # Never preserve a privileged client-side selection once the
             # authoritative admin projection is false or unknown.
@@ -355,6 +375,14 @@ def main() -> None:
             _render_admin_denied(admin_status)
             return
         render_settings(client)
+        return
+
+    if nav == "Monitorering":
+        stop_realtime()
+        if admin_status is not True:
+            _render_admin_denied(admin_status)
+            return
+        render_command_center(client)
         return
 
     if nav in WORK_NAV and not organization_id:
