@@ -137,3 +137,30 @@ def test_pipeline_state_survives_orchestrator_restart(tmp_path):
     assert len(restored.list_tasks(wid)) == 1
     restored_gate = next(g for g in restored._workflows[wid].gates if g.id == gate.id)
     assert restored_gate.decision_id == gate.decision_id
+
+
+def test_a_pipeline_on_an_approved_baseline_carries_the_boards_approval(orch) -> None:
+    """Decision 49: the baseline approval is the requirements gate's; asked once."""
+    import yaml as _yaml
+
+    from domain.requirements_provenance import requirements_fingerprint
+
+    spec = _yaml.safe_load(YAML_SPEC)
+    baseline = {
+        "version": 3,
+        "fingerprint": requirements_fingerprint(spec),
+        "decided_by": "alice",
+        "decided_at": "2026-12-01T09:00:00+00:00",
+    }
+    wid = orch.start_pipeline(YAML_SPEC, "org-1", "bob", project_id="p1", project_key="p1", baseline=baseline)
+    workflow = orch._workflows[wid]
+    approval = workflow.context["gate_approvals"][-1]
+    assert approval["gate_id"] == "gate_requirements_approval" and approval["approver"] == "alice"
+    assert approval["baseline_version"] == 3
+    assert approval["requirements_fingerprint"] == baseline["fingerprint"]
+    assert orch.get_gate_decision(wid, "gate_requirements_approval") == "approved"
+    orch.advance_pipeline(wid)
+    assert getattr(workflow.current_state, "value", workflow.current_state) != "requirements_validated"
+
+    with pytest.raises(ValueError, match="not the approved baseline"):
+        orch.start_pipeline(YAML_SPEC, "org-1", "bob", baseline={**baseline, "fingerprint": "0" * 64})

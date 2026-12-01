@@ -28,7 +28,12 @@ from api.auth import (
     authenticate_access_token,
     create_access_token,
 )
-from api.dependencies import get_dor, get_factory_run_store, get_worker_identity_store
+from api.dependencies import (
+    get_dor,
+    get_factory_run_store,
+    get_requirement_version_store,
+    get_worker_identity_store,
+)
 from infrastructure.persistence.factory_run_store import (
     FactoryRunConflict,
     FactoryRunError,
@@ -797,3 +802,179 @@ def assign_project_factory(
             detail={"error": "factory_unknown", "message": str(exc)},
         ) from exc
     return {"project_id": project_id, **link}
+
+
+# --------------------------------------------------------------------- #
+# Requirement versions of a project (decision 49)
+# --------------------------------------------------------------------- #
+
+
+class RequirementDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    spec_yaml: str = Field(min_length=1, max_length=500_000)
+
+
+class RequirementDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern="^(approved|rejected)$")
+    note: str = Field(default="", max_length=4000)
+
+
+def _member_user(caller: Caller = Depends(_reader)) -> Caller:
+    """A person in the organization; the worker does not write requirements."""
+    if caller.kind != "user":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "requirements are written by people")
+    return caller
+
+
+def _parse_spec(text: str) -> dict[str, Any]:
+    import yaml
+
+    try:
+        spec = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            {"error": "invalid_yaml", "message": f"Kravspec'en er ikke gyldig YAML: {exc}"},
+        ) from exc
+    if not isinstance(spec, dict):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            {"error": "invalid_yaml", "message": "Kravspec'en skal være et dokument med felter"},
+        )
+    return spec
+
+
+def _project_or_404(dor: DORRuntime, organization_id: str, project_id: str) -> None:
+    if project_id not in {p["project_id"] for p in _projects(dor, organization_id)}:
+        raise HTTPException(status_code=404, detail={"error": "project_not_found"})
+
+
+def _version_errors(call):
+    from domain.requirement_versions import RequirementVersionError
+    from domain.requirements_readiness import RequirementsNotReady
+
+    try:
+        return call()
+    except RequirementsNotReady as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"error": "requirements_not_ready", "message": str(exc), "readiness": exc.result},
+        ) from exc
+    except RequirementVersionError as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"error": "requirement_version", "message": str(exc)}
+        ) from exc
+
+
+@router.get("/projects/{project_id}/requirements")
+def list_requirement_versions(
+    organization_id: str,
+    project_id: str,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+    versions: Any = Depends(get_requirement_version_store),
+) -> dict[str, Any]:
+    """The project's versions, newest first, and which one is the baseline."""
+    _project_or_404(dor, organization_id, project_id)
+    listed = versions.list(organization_id, project_id)
+    baseline = next((v["version"] for v in listed if v["status"] == "approved"), None)
+    return {"project_id": project_id, "baseline": baseline, "versions": listed}
+
+
+@router.get("/projects/{project_id}/requirements/{version}")
+def get_requirement_version(
+    organization_id: str,
+    project_id: str,
+    version: int,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+    versions: Any = Depends(get_requirement_version_store),
+) -> dict[str, Any]:
+    _project_or_404(dor, organization_id, project_id)
+    return _version_errors(lambda: versions.get(organization_id, project_id, version))
+
+
+@router.post("/projects/{project_id}/requirements", status_code=201)
+def create_requirement_draft(
+    organization_id: str,
+    project_id: str,
+    request: RequirementDraftRequest,
+    person: Caller = Depends(_member_user),
+    dor: DORRuntime = Depends(get_dor),
+    versions: Any = Depends(get_requirement_version_store),
+) -> dict[str, Any]:
+    """A new draft, based on the baseline; only one version is open at a time."""
+    _project_or_404(dor, organization_id, project_id)
+    spec = _parse_spec(request.spec_yaml)
+    return _version_errors(
+        lambda: versions.create(organization_id, project_id, spec, actor=person.name)
+    )
+
+
+@router.put("/projects/{project_id}/requirements/{version}")
+def edit_requirement_draft(
+    organization_id: str,
+    project_id: str,
+    version: int,
+    request: RequirementDraftRequest,
+    person: Caller = Depends(_member_user),
+    dor: DORRuntime = Depends(get_dor),
+    versions: Any = Depends(get_requirement_version_store),
+) -> dict[str, Any]:
+    _project_or_404(dor, organization_id, project_id)
+    spec = _parse_spec(request.spec_yaml)
+    return _version_errors(
+        lambda: versions.edit(organization_id, project_id, version, spec, actor=person.name)
+    )
+
+
+@router.post("/projects/{project_id}/requirements/{version}/submit")
+def submit_requirement_version(
+    organization_id: str,
+    project_id: str,
+    version: int,
+    person: Caller = Depends(_member_user),
+    dor: DORRuntime = Depends(get_dor),
+    versions: Any = Depends(get_requirement_version_store),
+) -> dict[str, Any]:
+    """Ask the board to decide; the spec is frozen from now on."""
+    _project_or_404(dor, organization_id, project_id)
+    return _version_errors(
+        lambda: versions.submit(organization_id, project_id, version, actor=person.name)
+    )
+
+
+@router.post("/projects/{project_id}/requirements/{version}/reopen")
+def reopen_requirement_version(
+    organization_id: str,
+    project_id: str,
+    version: int,
+    person: Caller = Depends(_member_user),
+    dor: DORRuntime = Depends(get_dor),
+    versions: Any = Depends(get_requirement_version_store),
+) -> dict[str, Any]:
+    """Take a submitted version back to a draft, before the board decides."""
+    _project_or_404(dor, organization_id, project_id)
+    return _version_errors(
+        lambda: versions.reopen(organization_id, project_id, version, actor=person.name)
+    )
+
+
+@router.post("/projects/{project_id}/requirements/{version}/decide")
+def decide_requirement_version(
+    organization_id: str,
+    project_id: str,
+    version: int,
+    request: RequirementDecisionRequest,
+    board: Caller = Depends(_admin_user),
+    dor: DORRuntime = Depends(get_dor),
+    versions: Any = Depends(get_requirement_version_store),
+) -> dict[str, Any]:
+    """The board approves (only a ready version) or rejects; approved becomes the baseline."""
+    _project_or_404(dor, organization_id, project_id)
+    return _version_errors(
+        lambda: versions.decide(
+            organization_id, project_id, version, request.decision, board=board.name, note=request.note
+        )
+    )

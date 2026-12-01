@@ -83,6 +83,10 @@ def setup(tmp_path, monkeypatch):
     app.include_router(factory_runs.router)
     app.dependency_overrides[get_dor] = lambda: runtime
     app.dependency_overrides[get_factory_run_store] = lambda: FactoryRunStore(sessions)
+    from api.dependencies import get_requirement_version_store
+    from infrastructure.persistence.requirement_version_store import RequirementVersionStore
+
+    app.dependency_overrides[get_requirement_version_store] = lambda: RequirementVersionStore(sessions)
     app.dependency_overrides[get_worker_identity_store] = lambda: WorkerIdentityStore(
         sessions
     )
