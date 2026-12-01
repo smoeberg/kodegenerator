@@ -580,6 +580,14 @@ class GatekeeperDaemon:
         result_id = str(uuid.uuid4())
         start_time = datetime.now(timezone.utc)
         
+        # Create audit entry for evaluation start, before the result refers to it
+        audit_start = self._create_audit_entry(
+            action="evaluate_start",
+            branch_name=branch_name,
+            status=GatekeeperStatus.PENDING,
+            details={"target": target, "result_id": result_id},
+        )
+        
         # Initialize result with defaults
         result = GatekeeperResult(
             result_id=result_id,
@@ -596,14 +604,6 @@ class GatekeeperDaemon:
         )
         
         errors = []
-        
-        # Create audit entry for evaluation start
-        audit_start = self._create_audit_entry(
-            action="evaluate_start",
-            branch_name=branch_name,
-            status=GatekeeperStatus.PENDING,
-            details={"target": target, "result_id": result_id},
-        )
         
         try:
             # Step 1: Check if branch exists
