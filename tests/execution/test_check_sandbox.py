@@ -93,10 +93,34 @@ def test_without_bubblewrap_the_check_fails_closed(monkeypatch, tmp_path) -> Non
     assert not marker.exists()  # never ran unsandboxed
 
 
-def test_off_runs_unsandboxed_and_says_so(monkeypatch, tmp_path) -> None:
+def test_off_runs_unsandboxed_only_in_explicit_development_or_test(
+    monkeypatch, tmp_path
+) -> None:
     monkeypatch.setenv("DOR_CHECK_SANDBOX", "off")
+    monkeypatch.setenv("DOR_ENV", "test")
     result = run_isolated("tests", [sys.executable, "-c", "print('hi')"], tmp_path, 60)
     assert (result["status"], result["sandbox"]) == ("passed", "none")
+
+
+@pytest.mark.parametrize("environment", ["production", "staging", ""])
+def test_off_is_rejected_outside_explicit_development_or_test(
+    monkeypatch, tmp_path, environment
+) -> None:
+    monkeypatch.setenv("DOR_CHECK_SANDBOX", "off")
+    if environment:
+        monkeypatch.setenv("DOR_ENV", environment)
+    else:
+        monkeypatch.delenv("DOR_ENV", raising=False)
+
+    marker = tmp_path / "ran"
+    with pytest.raises(CheckSandboxError, match="only when DOR_ENV is explicitly"):
+        run_isolated(
+            "tests",
+            [sys.executable, "-c", f"open({str(marker)!r}, 'w')"],
+            tmp_path,
+            60,
+        )
+    assert not marker.exists()
 
 
 @pytest.mark.skipif(
