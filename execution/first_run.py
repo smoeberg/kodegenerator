@@ -527,7 +527,11 @@ def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
     problems = check_config(config)
     if problems:
         raise FirstRunError("; ".join(problems))
-    backend = factory_backend(organization_id)
+    backend = factory_backend(organization_id, require_dor=True)
+    if backend.receipt_recorder is None:
+        raise FirstRunError(
+            "the first-run worker requires durable execution-receipt persistence"
+        )
     print(f"run log: {backend.describe()}", file=sys.stderr)
     workspaces = FactoryWorkspaceManager(repo)
     control = default_package_control(organization_id, workspaces)
@@ -557,6 +561,7 @@ def build_runner(repo: str, organization_id: str, config: Mapping[str, Any]):
         control,
         backend.milestones,
         events=backend.events,
+        receipt_recorder=backend.receipt_recorder,
         whole_controller=profile(
             "context_controller", "DOR_CONTEXT_CONTROLLER_BOT_PROFILE"
         ),
