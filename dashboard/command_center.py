@@ -7,7 +7,6 @@ unknown instead of being silently converted to healthy zero values.
 """
 from __future__ import annotations
 
-from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
