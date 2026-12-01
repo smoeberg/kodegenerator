@@ -477,7 +477,7 @@ class MilestoneRunner:
             },
         }
         new_top, problem, suite = self._rebased_and_tested(
-            top, main, state, actor_id=actor
+            top, main, state, actor_id=actor, stage="sprint_start"
         )
         record["suite"] = suite
         if problem:
@@ -554,6 +554,7 @@ class MilestoneRunner:
         state: Mapping[str, Any],
         *,
         actor_id: str,
+        stage: str,
     ) -> tuple[str, str | None, dict | None]:
         """Rebase ``top`` onto ``main`` in a throw-away worktree and run the suite there."""
         with self._workspaces.checkout(top) as path:
@@ -569,7 +570,7 @@ class MilestoneRunner:
                 ignore,
                 state,
                 actor_id=actor_id,
-                stage="milestone_start",
+                stage=stage,
             )
         if suite["status"] != "passed":
             return (
@@ -1122,7 +1123,7 @@ class MilestoneRunner:
             top_sha=top,
         )
         new_top, problem, suite = self._rebased_and_tested(
-            top, main, state, actor_id=actor_id
+            top, main, state, actor_id=actor_id, stage="milestone_finish"
         )
         log.emit(
             "milestone_suite",
