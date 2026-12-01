@@ -93,7 +93,7 @@ class EventBatch(BaseModel):
 
 class CommandRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: str = Field(pattern="^(start|run_sprint|review_sprint|finish|approve|merge)$")
+    kind: str = Field(pattern="^(start|run_sprint|review_sprint|finish|approve|merge|take_change)$")
     workflow_id: str | None = Field(default=None, max_length=128)
     review_mode: str | None = Field(default=None, pattern="^(daily|exceptions)$")
     sprint: int | None = Field(default=None, ge=1)
