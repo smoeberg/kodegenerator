@@ -151,7 +151,7 @@ class WorkerPipelineApi(SnapshotPipelineApi):
 
 
 def _workflow_of(command: Mapping[str, Any], runner: Any, default: str | None) -> str:
-    if command["kind"] == "start":
+    if command["kind"] in {"start", "take_change"}:
         return str(command["payload"]["workflow_id"])
     state = runner._store.get(command["milestone_id"])
     workflow_id = state.get("workflow_id") or default
@@ -243,6 +243,20 @@ def execute(
     if kind == "approve":
         state = runner.approve(milestone, approver=actor)
         return f"milestone {state['status']} af {actor}"
+    if kind == "take_change":
+        # Decision 49: the change pipeline's plan, verified like any other
+        # (approved baseline, approved contracts), applies at the next sprint start.
+        runner.take_plan(
+            milestone,
+            plan,
+            workflow_id=workflow_id,
+            requirements_fingerprint=source["binding"]["kravspec fingerprint (plan)"],
+            actor=actor,
+        )
+        return (
+            f"ændringen fra pipeline {workflow_id[:8]} er registreret i {milestone}; "
+            f"{len(plan.get('packages') or [])} pakker gælder fra næste sprintstart"
+        )
     if kind == "merge":
         main_sha = merge_to_main(runner, milestone)
         state = runner.mark_merged(
@@ -408,4 +422,5 @@ def _label(command: Mapping[str, Any]) -> str:
         "finish": "Afslut milestonen",
         "approve": "Godkend milestonen",
         "merge": "Flet til main",
+        "take_change": "Tag ændringen i brug",
     }.get(command.get("kind"), str(command.get("kind")))

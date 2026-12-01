@@ -389,6 +389,14 @@ class MilestoneRunner:
                 for p in plan["packages"]
             },
             "sprints": [],
+            # What each package was planned as, so a change can tell what moved.
+            "work_plan_packages": [
+                {
+                    "logical_task_id": p["logical_task_id"],
+                    **{k: p.get(k) for k in _PACKAGE_DEFINITION},
+                }
+                for p in plan["packages"]
+            ],
         }
         self._record(
             state,
@@ -429,6 +437,55 @@ class MilestoneRunner:
             actor,
             "Godkendt ændring af kravspec eller kontrakter registreret; gælder fra næste sprintstart",
             **pending,
+        )
+        return self._store.put(state)
+
+    def take_plan(
+        self,
+        milestone_id: str,
+        plan: Mapping[str, Any],
+        *,
+        workflow_id: str,
+        requirements_fingerprint: str,
+        actor: str,
+    ) -> dict[str, Any]:
+        """Record the work plan of an approved change; it applies at the next sprint start.
+
+        The change run (decision 49) compiles a new work plan for the same
+        milestone from the new requirements and contracts. Within a sprint
+        nothing changes; at the next sprint start the plan is applied package
+        by package (see ``apply_plan``).
+        """
+        if str(plan.get("milestone_id")) != milestone_id:
+            raise MilestoneError(
+                f"the plan is for milestone {plan.get('milestone_id')}, not {milestone_id}"
+            )
+        if not _SHA256.fullmatch(str(requirements_fingerprint or "")):
+            raise MilestoneError("a change names the new kravspec fingerprint (SHA-256)")
+        if plan.get("requirements_fingerprint") not in (None, requirements_fingerprint):
+            raise MilestoneError("the work plan was compiled from another kravspec version")
+        if not plan.get("contract_fingerprint") or not plan.get("fingerprint"):
+            raise MilestoneError("the work plan names neither its contracts nor itself")
+        if (plan.get("scaling_plan") or {}).get("status") not in {"approved", "awaiting_approval"}:
+            raise MilestoneError("the work plan has no scaling plan")
+        state = self._store.get(milestone_id)
+        self._require_running(state)
+        state["pending_input"] = {
+            "requirements_fingerprint": requirements_fingerprint,
+            "contract_fingerprint": plan["contract_fingerprint"],
+            "work_plan": dict(plan),
+            "workflow_id": workflow_id,
+        }
+        self._record(
+            state,
+            "input_change_recorded",
+            actor,
+            f"Ny arbejdsplan fra ændringsløbet registreret ({len(plan.get('packages') or [])} "
+            "pakker); gælder fra næste sprintstart",
+            requirements_fingerprint=requirements_fingerprint,
+            contract_fingerprint=plan["contract_fingerprint"],
+            work_plan_fingerprint=plan["fingerprint"],
+            workflow_id=workflow_id,
         )
         return self._store.put(state)
 
@@ -499,6 +556,29 @@ class MilestoneRunner:
         if pending:
             # Frozen within a sprint; a change takes effect here. Merged packages bound
             # to the old version go to the change process, they are not silently kept.
+            new_plan = pending.pop("work_plan", None)
+            if pending.get("workflow_id"):
+                state["workflow_id"] = pending.pop("workflow_id")
+            if new_plan is not None:
+                record["change"] = apply_plan(state, new_plan)
+                change = record["change"]
+                # The acknowledgement of the tasks and coding links (change run, step 6).
+                self._record(
+                    state,
+                    "input_change_applied",
+                    actor,
+                    "Ændringens arbejdsplan er taget i brug: "
+                    f"{len(change['kept'])} beholdt, {len(change['rebuilt'])} bygges om, "
+                    f"{len(change['added'])} nye, {len(change['cancelled'])} annulleret"
+                    + (
+                        f"; flettet kode i annullerede pakker skal fjernes: "
+                        f"{', '.join(change['cancelled_after_merge'])}"
+                        if change["cancelled_after_merge"]
+                        else ""
+                    ),
+                    sprint=sprint,
+                    **change,
+                )
             state.update(pending)
             record["frozen"] = {
                 "requirements_fingerprint": state["requirements_fingerprint"],
@@ -1734,6 +1814,87 @@ class MilestoneRunner:
     @staticmethod
     def _current_sprint(state: Mapping[str, Any]) -> dict[str, Any] | None:
         return state["sprints"][-1] if state["sprints"] else None
+
+
+#: What in a package's definition, if changed, means its delivered code no longer holds.
+_PACKAGE_DEFINITION = (
+    "description",
+    "task_type",
+    "requirement_ids",
+    "criterion_ids",
+    "dependency_ids",
+    "write_scope",
+)
+
+
+def apply_plan(state: dict[str, Any], plan: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Apply a change's work plan to a running milestone, package by package.
+
+    * a merged package whose definition is unchanged is **kept**: the change
+      run found it unaffected, and it is bound to the new input;
+    * a merged package whose definition changed is **rebuilt**: it is pending
+      again and is built anew on the new input (decision 35);
+    * a package that was not merged yet is pending with its new definition;
+    * a package new in the plan is **added**, pending;
+    * a package the plan no longer has is **cancelled**; if its code was
+      already merged, that is said, because removing it is work of its own.
+
+    The sprint plan is the new plan's; merged packages are not run again.
+    """
+    old = state["packages"]
+    new = {str(p["logical_task_id"]): p for p in plan["packages"]}
+    definitions = {
+        str(p["logical_task_id"]): {k: p.get(k) for k in _PACKAGE_DEFINITION}
+        for p in (state.get("work_plan_packages") or [])
+    }
+    outcome: dict[str, list[str]] = {
+        "kept": [],
+        "rebuilt": [],
+        "replanned": [],
+        "added": [],
+        "cancelled": [],
+        "cancelled_after_merge": [],
+    }
+    packages: dict[str, Any] = {}
+    for task_id, package in new.items():
+        definition = {k: package.get(k) for k in _PACKAGE_DEFINITION}
+        item = {
+            "status": "pending",
+            "sprint": package.get("sprint"),
+            "dependency_ids": list(package.get("dependency_ids") or []),
+            "task_type": package.get("task_type"),
+            "criterion_ids": list(package.get("criterion_ids") or []),
+        }
+        previous = old.get(task_id)
+        if previous is None:
+            outcome["added"].append(task_id)
+        elif previous["status"] == "merged" and definitions.get(task_id) == definition:
+            item = {**previous, **{k: item[k] for k in ("sprint", "dependency_ids")}}
+            item["kept_by_change"] = True
+            outcome["kept"].append(task_id)
+        elif previous["status"] == "merged":
+            item["rebuild_after_change"] = True
+            item["previous_merged_sha"] = previous.get("merged_sha")
+            outcome["rebuilt"].append(task_id)
+        else:
+            outcome["replanned"].append(task_id)
+        packages[task_id] = item
+    cancelled = dict(state.get("cancelled_packages") or {})
+    for task_id, previous in old.items():
+        if task_id in new:
+            continue
+        cancelled[task_id] = {**previous, "cancelled_by_change": True}
+        outcome["cancelled"].append(task_id)
+        if previous["status"] == "merged":
+            outcome["cancelled_after_merge"].append(task_id)
+    state["packages"] = packages
+    state["cancelled_packages"] = cancelled
+    state["sprint_plan"] = [dict(s) for s in plan["sprints"]]
+    state["work_plan_fingerprint"] = plan.get("fingerprint")
+    state["work_plan_packages"] = [
+        {"logical_task_id": t, **{k: p.get(k) for k in _PACKAGE_DEFINITION}} for t, p in new.items()
+    ]
+    return {k: sorted(v) for k, v in outcome.items()}
 
 
 def record_plan(state: Mapping[str, Any], sprint: int) -> list[str]:

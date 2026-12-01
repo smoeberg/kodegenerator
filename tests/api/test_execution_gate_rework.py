@@ -14,6 +14,7 @@ from domain.pipeline_transitions import get_pipeline_transitions
 from domain.task import TaskStatus
 from domain.workflow import Workflow
 from runtime.pipeline_orchestrator import PipelineOrchestrator
+from tests.kravspec_fixtures import SPEC, approved_context
 
 
 class MemoryStore:
@@ -56,7 +57,7 @@ def build_orchestrator(
         states=list(PipelineState),
         transitions=get_pipeline_transitions(),
         gates=get_pipeline_gates(),
-        context={"organization_id": "org-1"},
+        context=approved_context(SPEC, organization_id="org-1"),
         metadata={"organization_id": "org-1", "created_by": "owner"},
         created_at=now,
         updated_at=now,

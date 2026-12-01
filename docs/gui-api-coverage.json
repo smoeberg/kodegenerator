@@ -21,10 +21,10 @@
     }
   },
   "summary": {
-    "total": 143,
-    "covered": 87,
-    "planned": 15,
-    "internal": 41
+    "total": 149,
+    "covered": 91,
+    "planned": 16,
+    "internal": 42
   },
   "endpoints": [
     {
@@ -1027,6 +1027,48 @@
       "surface": "fabrik",
       "status": "covered",
       "capability": "Fabrik: projektets kravversioner og baseline"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: kravændringer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: kravændringer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests/{request_id}/decide",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: kravændringer"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/impact",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: konsekvenser af en kravændring"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/execution-receipts",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: execution receipts as evidence of test runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/execution-receipts",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Factory worker: execution receipts (written by the worker)"
     }
   ]
 }

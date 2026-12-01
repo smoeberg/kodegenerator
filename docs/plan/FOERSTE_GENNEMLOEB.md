@@ -42,7 +42,7 @@ Rådene og kontrollerne kalder deres modeller med nøglerne i DOR; kodeagenterne
 
 1. Vælg projektet, upload `docs/plan/kravspec/husregel-register.yaml`, og tryk **Opret kladde**. Kravvalidatoren viser straks blokeringer, advarsler og noter; husregel-kravspec'en har ingen blokeringer og to noter (status i dokumentet ignoreres; ingen datasektion). En kladde kan rettes og gemmes, til den er klar.
 2. **Indsend til styregruppen**: versionen låses.
-3. Som styregruppe: **Godkend som baseline** (kun muligt uden blokeringer) eller afvis. Den godkendte version er projektets baseline og ændres aldrig; en ændring er en ny version, og visningen siger, hvilke krav den tilføjer, ændrer eller fjerner.
+3. Som styregruppe: **Godkend som baseline** (kun muligt uden blokeringer) eller afvis. Ønsker om ændringer kommer som kravændringer, i DOR eller fra Redmine-trackeren «Kravændring», og står på samme fane; styregruppen tager dem ind i en ny kladde eller afviser dem. Den godkendte version er projektets baseline og ændres aldrig; en ændring er en ny version, og visningen siger, hvilke krav den tilføjer, ændrer eller fjerner.
 
 ## 5. Kravspec til kontrakter (GUI: Fabrik → Start pipeline)
 
@@ -54,6 +54,7 @@ Vælg projektet og tryk **Start pipeline**. Pipelinen bygger på projektets base
 2. **Kør sprint 1**, følg kørslen (slå "Følg live" til), og **Gennemse sprint 1**: godkend, godkend med rettelse (afvigelser bliver nyt arbejde) eller kassér (rul tilbage til sprintstart).
 3. Gentag for de næste sprints. GUI'en tilbyder kun det næste skridt, der giver mening, og kun én beslutning ad gangen; kun administratorer i organisationen kan beslutte.
 4. **Afslut milestonen**: genbasering på main, hele testsuiten, niveau 2 på helheden, systemarkitekt, produktejer, tjekliste og release.
+Godkender styregruppen en ny kravversion, mens milestonen kører, startes en ny pipeline på projektet (ændringspipelinen). Når dens kontrakter er godkendt, tilbyder Kørsel **Tag ændringen i brug**; den gælder fra næste sprintstart.
 5. **Godkend milestonen** og **Flet til main**: projektets `main` spoles frem til den godkendte milestone, `known-good/husregel-register-M1` sættes, og der tages backup (git bundle, tilstand, release-bevis).
 
 Redmine viser projektets krav, milestone og opgaver og opdateres efter hver beslutning og hvert femte minut; ændringer foretages i DOR, ikke i Redmine. Hver beslutning udføres af arbejderen med den, der besluttede, som aktør; udfaldet står under **Beslutninger** og i kørselsloggen. Kørselsloggen viser hvert skridt (se [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md)), og agentlogs (prompt, forløb, diff) åbnes fra hændelsen. Fabrikken holder selv projektets repository (et pr. DOR-projekt i `factory-data`) og skubber det til Forgejo efter hver beslutning; der flettes intet i Forgejo (beslutning 44).
