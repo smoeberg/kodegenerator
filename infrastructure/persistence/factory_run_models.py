@@ -181,3 +181,32 @@ class RequirementVersionModel(Base):
             "status",
         ),
     )
+
+
+class ChangeRequestModel(Base):
+    """A proposed change of a project's requirements, from DOR or Redmine.
+
+    Decided in DOR (decisions 44 and 49). ``reported`` is the last status
+    told back to the source (Redmine), so a change is reported once.
+    """
+
+    __tablename__ = "change_requests"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    external_ref: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    requirement_version: Mapped[int | None] = mapped_column(Integer)
+    requested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_by: Mapped[str | None] = mapped_column(String(128))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    reported: Mapped[str | None] = mapped_column(String(16))
+    __table_args__ = (
+        UniqueConstraint("organization_id", "source", "external_ref", name="uq_change_request_external"),
+        Index("ix_change_requests_project", "organization_id", "project_id", "status"),
+    )
