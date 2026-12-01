@@ -530,3 +530,36 @@ The active first-run path is not evidence-free. It already has:
 What is missing is a single typed, immutable execution receipt that binds those existing facts together. In particular, the current result is not a first-class record with a unique run ID, actual candidate tree digest, authenticated runner identity, normalized timeout/infrastructure outcome, output digest, evidence artifact reference and a P3-20 verification fingerprint.
 
 This refines the gap: #343 should not replace the current sandbox or duplicate milestone persistence. It should add a durable, candidate-bound evidence manifest at the boundary between `MilestoneRunner` and the existing factory persistence path, then connect that receipt to incident lifecycle and independent verification.
+
+
+## 18. Concrete check-sandbox evidence and fail-closed findings (verified follow-up)
+
+Two implementation-level details in the active first-run test path need explicit treatment.
+
+### 18.1 Sandbox identity is dropped from sprint event data
+
+- `execution.check_sandbox.run_isolated()` returns the sandbox adapter identity in the result key `sandbox` (or `none` / `unavailable` for the corresponding modes).
+- `execution.milestone.MilestoneRunner.run_sprint()` emits `suite_finished` with `isolation=suite.get("isolation")`.
+- The returned result uses `sandbox`, not `isolation`, so the emitted sprint event records `isolation: null` rather than the actual adapter identity.
+
+The suite result dictionary itself may still contain the `sandbox` key, and the final `finish()` review stores the suite dictionary. This finding is specifically about the sprint event's evidence projection; it should not be generalized into a claim that every copy of the sandbox identity is lost.
+
+Required regression test: run a sprint with a known sandbox adapter identity and assert that the durable `suite_finished` event contains that exact identity. Also test `none` and `unavailable` outcomes explicitly.
+
+### 18.2 Explicit sandbox bypass is not restricted in the inspected function
+
+`execution.check_sandbox.sandbox_mode()` defaults to `required` and accepts only `required` or `off`. The module documentation describes `off` as development/test-only, but the inspected implementation does not itself verify that the current DOR environment or runtime role is development/test before allowing `off`.
+
+This does not prove that deployment configuration never prevents the setting from being used in production. It does mean that the restriction is not enforced at this function boundary and must be demonstrated elsewhere before the design can call the sandbox unconditionally fail-closed.
+
+Required security action before implementation approval:
+- enforce `off` only when an explicit non-production environment is established by trusted runtime configuration;
+- reject `off` in production even if the environment variable is set;
+- test production-role and production-environment combinations, including malformed and empty values;
+- include the effective sandbox mode in the durable execution receipt and in the evidence gate.
+
+Until that guard is proven, the accurate statement is: **the default mode fails closed when Bubblewrap is unavailable, but an explicit configuration mode bypasses Bubblewrap and is not restricted by the inspected module itself.**
+
+### 18.3 Priority
+
+These findings do not authorize a runtime patch under this documentation-only PR. They should become separate, scoped implementation tasks after the architecture is approved. The sandbox-mode restriction is a security blocker; the event-key mismatch is an evidence-integrity/observability defect.
