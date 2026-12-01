@@ -10,8 +10,8 @@ markeret historisk af A4) og Færdiggørelsesplan v3.0 (arbejdsplan).
 |---|---|---|---|
 | 1 — Fundament | A0 → A2 (inkl. A1) | `feat/a0-reproducible-test-env`, `feat/a2-dead-code-cluster` | **Udsendt** |
 | 2 — Kvalitet | A3 → A4 (A4 først efter A2 er merged) | `feat/a3-ci-lint-gates`, `feat/a4-test-env-docs` | **Udsendt** |
-| 3 — Kravgrundlag | B1, B2/B2b, B3, B4 | `feat/b1-requirements-dialog`, `feat/b2-repo-requirements-draft`, `feat/b3-readiness-schema`, `feat/b4-change-prompts` | Kladde — udsendes når fase A er grøn |
-| 4 — Opdragskontrol | C1–C5 | `feat/c1-traceability-matrix`, `feat/c2-forward-control`, `feat/c3-backward-control`, `feat/c4-nfr-control`, `feat/c5-traceability-view` | Kladde — udsendes når fase B's afslutningskriterium er opfyldt |
+| 3 — Kravgrundlag | B1, B2/B2b, B3, B4 | kladdeleverandør (uden shell); projektchefen udfører og leverer | Kickoff klar: `KICKOFF_BOT3_BOT4.md` — udsendes når fase A er grøn |
+| 4 — Opdragskontrol | C1–C5 | reviewer (uden shell); projektchefen udfører og leverer | Kickoff klar: `KICKOFF_BOT3_BOT4.md` — udsendes når fase B's afslutningskriterium er opfyldt |
 
 ## Trufne beslutninger
 
@@ -23,6 +23,12 @@ markeret historisk af A4) og Færdiggørelsesplan v3.0 (arbejdsplan).
 Rækkefølge: **A0 → A2 → A4 → A3 → A6**, derefter B og C. Hver PR merges
 af Søren. Ingen bot ændrer en anden bots filer (se hvert prompt). A6 er
 ikke en bot-opgave (GitHub-indstillinger + Sørens login).
+
+Bemærk: Bot 1 og 2 strandede, fordi de ikke har shell og derfor ikke kan
+køre den obligatoriske preflight. Bot 3 og 4 udsendes derfor i Model 2:
+uden shell arbejder de som kladdeleverandør (Bot 3) hhv. reviewer (Bot 4),
+og projektchefen udfører, verificerer og leverer. Se
+`KICKOFF_BOT3_BOT4.md`.
 
 ## Fælles regler for alle bots (gentaget i hvert prompt)
 
