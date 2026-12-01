@@ -2,7 +2,6 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from infrastructure.persistence.factory_run_models import (
-    FactoryIncidentModel,
     FactoryIncidentTransitionModel,
 )
 from infrastructure.persistence.factory_run_store import FactoryRunStore
