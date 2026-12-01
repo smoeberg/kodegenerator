@@ -94,6 +94,8 @@ class TaskCouncil:
         catalog: RoleCatalog | None = None,
         max_revisions: int = 2,
     ) -> None:
+        self._models = (producer, architect)
+        self._options = {"catalog": catalog, "max_revisions": max_revisions}
         self._dialogue = RoleDialogue(
             TASK_DIALOGUE,
             producer,
@@ -111,11 +113,22 @@ class TaskCouncil:
         organization_id: str,
         actor_id: str,
         run_key: str,
+        change: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """``change``: the requirements change of a change pipeline (decision 49)."""
+        from execution.change_mode import change_input, change_spec, mode
+
         requirement_ids = sorted(
             {str(r.get("id")) for r in kravspec.get("requirements") or []}
         )
-        return self._dialogue.run(
+        prompt, recorded = mode("tasks", change)
+        dialogue, extra = self._dialogue, {}
+        if prompt is not None:
+            dialogue = RoleDialogue(
+                change_spec(TASK_DIALOGUE, "tasks", prompt), *self._models, **self._options
+            )
+            extra = change_input("tasks", change)
+        outcome = dialogue.run(
             {
                 "contracts": {
                     "modules": list(contracts.get("modules") or []),
@@ -125,12 +138,16 @@ class TaskCouncil:
                 },
                 "approved_architecture": dict(architecture),
                 "requirements": list(kravspec.get("requirements") or []),
+                **extra,
             },
             requirement_ids=requirement_ids,
             organization_id=organization_id,
             actor_id=actor_id,
             run_key=f"{run_key}:tasks",
         )
+        if recorded is not None:
+            outcome["change_mode"] = recorded
+        return outcome
 
 
 class TaskCouncilConfigurationError(RuntimeError):

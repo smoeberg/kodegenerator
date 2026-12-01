@@ -1,6 +1,6 @@
 # api/endpoints/pipeline.py
 
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -75,6 +75,35 @@ def _workflow_for_organization(
     return workflow
 
 
+def _previous_pipeline_change(
+    orchestrator: PipelineOrchestrator,
+    organization_id: str,
+    project_id: str,
+    requirements: Any,
+) -> dict[str, Any] | None:
+    """The change from the project's newest pipeline with approved contracts, if any.
+
+    Decision 49: a new pipeline on a project that already has contracts is a
+    change pipeline; its councils revise the previous artefacts.
+    """
+    from execution.change_mode import build_change
+
+    previous = sorted(
+        (
+            wf
+            for wf in orchestrator._workflows.values()
+            if (wf.context or {}).get("project_id") == project_id
+            and ((wf.metadata or {}).get("organization_id") or (wf.context or {}).get("organization_id"))
+            == organization_id
+            and ((wf.context or {}).get("contracts") or {}).get("council")
+        ),
+        key=lambda wf: wf.updated_at,
+    )
+    if not previous:
+        return None
+    return build_change(previous[-1].context, requirements, from_workflow=previous[-1].id)
+
+
 def _require_software_project(
     runtime: DORRuntime, organization_id: str, project_id: str
 ) -> str:
@@ -145,6 +174,11 @@ def start_pipeline(
         )
     try:
         orchestrator = _create_pipeline_orchestrator(runtime, organization_id)
+        change = (
+            _previous_pipeline_change(orchestrator, organization_id, request.project_id, baseline["spec"])
+            if baseline is not None
+            else None
+        )
         workflow_id = orchestrator.start_pipeline(
             requirements_yaml=requirements_yaml,
             organization_id=organization_id,
@@ -152,6 +186,7 @@ def start_pipeline(
             project_id=request.project_id,
             project_key=project_key,
             baseline=baseline,
+            change=change,
         )
         orchestrator.advance_pipeline(workflow_id)
         pipeline_status = orchestrator.get_pipeline_status(workflow_id)

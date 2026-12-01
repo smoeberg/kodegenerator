@@ -469,6 +469,7 @@ class ArchitectureExecutor:
                 organization_id=str(payload.get("organization_id") or ""),
                 actor_id=str(payload.get("actor_id") or "pipeline"),
                 run_key=str(payload.get("task_id") or payload.get("workflow_id")),
+                **_change_kwargs(payload),
             )
             # Agent jobs become job records in the orchestrator; they are not
             # part of the architecture artifact in the pipeline context.
@@ -608,6 +609,7 @@ class ContractsExecutor:
             organization_id=str(payload.get("organization_id") or ""),
             actor_id=str(payload.get("actor_id") or "pipeline"),
             run_key=str(payload.get("task_id") or payload.get("workflow_id")),
+            **_change_kwargs(payload),
         )
         agent_jobs = outcome.pop("agent_jobs")
         split, task_council = None, None
@@ -622,6 +624,7 @@ class ContractsExecutor:
                 organization_id=str(payload.get("organization_id") or ""),
                 actor_id=str(payload.get("actor_id") or "pipeline"),
                 run_key=str(payload.get("task_id") or payload.get("workflow_id")),
+                **_change_kwargs(payload),
             )
             agent_jobs = [*agent_jobs, *task_council.pop("agent_jobs")]
             split = (
@@ -651,6 +654,18 @@ class ContractsExecutor:
                 "council": outcome,
             },
         }
+
+
+def _change_kwargs(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """``change=`` for a council of a change pipeline (decision 49); nothing otherwise.
+
+    Councils that do not know change mode (a test double, an older council)
+    are called exactly as before.
+    """
+    from execution.change_mode import change_of
+
+    change = change_of(payload.get("context"))
+    return {"change": change} if change is not None else {}
 
 
 def _has_fact_check_findings(outcome: Mapping[str, Any]) -> bool:

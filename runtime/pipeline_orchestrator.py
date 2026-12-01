@@ -232,6 +232,7 @@ class PipelineOrchestrator:
         project_id: str | None = None,
         project_key: str | None = None,
         baseline: Mapping[str, Any] | None = None,
+        change: Mapping[str, Any] | None = None,
     ) -> str:
         """Create and start a pipeline from a requirements YAML document.
 
@@ -246,6 +247,9 @@ class PipelineOrchestrator:
         if project_id:
             workflow.context["project_id"] = project_id
             workflow.context["project_key"] = project_key or project_id
+        if change:
+            # A change pipeline (decision 49): the councils revise the previous artefacts.
+            workflow.context["change"] = dict(change)
         self._workflows[workflow.id] = workflow
         self._bind_requirements(workflow, workflow.context["requirements"])
         readiness = self._assess_requirements(workflow)
