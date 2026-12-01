@@ -18,6 +18,8 @@ from .factory_run_models import (
     FactoryCommandModel,
     FactoryEventModel,
     FactoryExecutionReceiptModel,
+    FactoryIncidentModel,
+    FactoryIncidentTransitionModel,
     FactoryMilestoneModel,
 )
 
@@ -387,6 +389,9 @@ class FactoryRunStore:
             if existing is not None:
                 if existing.manifest_sha256 != manifest_sha256:
                     raise FactoryRunConflict("execution id already has a different receipt")
+                self._ensure_failed_receipt_incident(
+                    session, organization_id, recorded_by, existing
+                )
                 return self._execution_receipt(existing)
             row = FactoryExecutionReceiptModel(
                 organization_id=organization_id,
@@ -403,7 +408,71 @@ class FactoryRunStore:
                 session.flush()
             except IntegrityError as exc:
                 raise FactoryRunConflict("execution receipt already exists") from exc
+            self._ensure_failed_receipt_incident(
+                session, organization_id, recorded_by, row
+            )
             return self._execution_receipt(row)
+
+    @staticmethod
+    def _ensure_failed_receipt_incident(
+        session, organization_id: str, actor: str, receipt: FactoryExecutionReceiptModel
+    ) -> None:
+        """Create the incident and first lifecycle transition atomically with its receipt."""
+        manifest = receipt.manifest
+        if manifest.get("status") != "failed":
+            return
+        existing = session.scalar(
+            select(FactoryIncidentModel).where(
+                FactoryIncidentModel.organization_id == organization_id,
+                FactoryIncidentModel.execution_id == receipt.execution_id,
+            )
+        )
+        if existing is not None:
+            if (
+                existing.receipt_id != receipt.receipt_id
+                or existing.receipt_manifest_sha256 != receipt.manifest_sha256
+            ):
+                raise FactoryRunConflict(
+                    "incident evidence does not match the failed execution receipt"
+                )
+            return
+
+        candidate = manifest["candidate"]
+        now = _now()
+        incident_id = hashlib.sha256(
+            f"{organization_id}\\0{receipt.execution_id}".encode("utf-8")
+        ).hexdigest()[:32]
+        incident = FactoryIncidentModel(
+            organization_id=organization_id,
+            incident_id=incident_id,
+            execution_id=receipt.execution_id,
+            receipt_id=receipt.receipt_id,
+            milestone_id=receipt.milestone_id,
+            candidate_commit_sha=candidate["commit_sha"],
+            candidate_tree_sha=candidate["tree_sha"],
+            receipt_manifest_sha256=receipt.manifest_sha256,
+            status="detected",
+            severity="error",
+            title="Factory execution failed",
+            revision=1,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(incident)
+        session.flush()
+        session.add(
+            FactoryIncidentTransitionModel(
+                organization_id=organization_id,
+                transition_id=uuid.uuid4().hex,
+                incident_id=incident_id,
+                version=1,
+                from_status=None,
+                to_status="detected",
+                actor=actor[:128],
+                reason="failed_execution_receipt",
+                occurred_at=now,
+            )
+        )
 
     @staticmethod
     def _execution_receipt(row: FactoryExecutionReceiptModel) -> dict[str, Any]:
@@ -433,6 +502,41 @@ class FactoryRunStore:
                 .limit(limit)
             ).all()
             return [self._execution_receipt(row) for row in rows]
+
+    def list_incidents(
+        self, organization_id: str, *, milestone_id: str | None = None,
+        limit: int = 200
+    ) -> list[dict[str, Any]]:
+        """List incident projections within the authenticated tenant."""
+        limit = max(1, min(int(limit), 500))
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            query = select(FactoryIncidentModel).where(
+                FactoryIncidentModel.organization_id == organization_id
+            )
+            if milestone_id:
+                query = query.where(FactoryIncidentModel.milestone_id == milestone_id)
+            rows = session.scalars(
+                query.order_by(FactoryIncidentModel.created_at.desc()).limit(limit)
+            ).all()
+            return [
+                {
+                    "incident_id": row.incident_id,
+                    "execution_id": row.execution_id,
+                    "receipt_id": row.receipt_id,
+                    "milestone_id": row.milestone_id,
+                    "candidate_commit_sha": row.candidate_commit_sha,
+                    "candidate_tree_sha": row.candidate_tree_sha,
+                    "receipt_manifest_sha256": row.receipt_manifest_sha256,
+                    "status": row.status,
+                    "severity": row.severity,
+                    "title": row.title,
+                    "revision": row.revision,
+                    "created_at": _iso(row.created_at),
+                    "updated_at": _iso(row.updated_at),
+                }
+                for row in rows
+            ]
 
     # ---------------------------------------------------------------- #
     # Agent logs
