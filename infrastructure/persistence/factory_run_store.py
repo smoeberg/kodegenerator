@@ -17,6 +17,7 @@ from .factory_run_models import (
     FactoryAgentLogModel,
     FactoryCommandModel,
     FactoryEventModel,
+    FactoryExecutionReceiptModel,
     FactoryMilestoneModel,
 )
 
@@ -257,6 +258,165 @@ class FactoryRunStore:
                 }
                 for r in session.scalars(query).all()
             ]
+
+    # ---------------------------------------------------------------- #
+    # Immutable execution receipts
+    # ---------------------------------------------------------------- #
+    def append_execution_receipt(
+        self,
+        organization_id: str,
+        recorded_by: str,
+        manifest: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Persist a runner manifest once; retries are idempotent, mutations conflict."""
+        document = json.loads(json.dumps(dict(manifest), sort_keys=True))
+        required = (
+            "receipt_id",
+            "execution_id",
+            "milestone_id",
+            "requested_actor_id",
+            "stage",
+            "candidate",
+            "runner",
+            "command",
+            "started_at",
+            "finished_at",
+            "timeout_seconds",
+            "status",
+            "output_sha256",
+            "output_bytes",
+        )
+        if any(key not in document for key in required):
+            raise FactoryRunError("execution receipt is missing required fields")
+        if document.get("schema_version") != 1:
+            raise FactoryRunError("unsupported execution receipt schema version")
+        for key in ("receipt_id", "execution_id", "milestone_id"):
+            value = document.get(key)
+            if not isinstance(value, str) or not value or len(value) > 128:
+                raise FactoryRunError(f"invalid execution receipt {key}")
+        candidate = document.get("candidate")
+        if not isinstance(candidate, dict) or any(
+            not isinstance(candidate.get(key), str)
+            or len(candidate[key]) != 40
+            or any(ch not in "0123456789abcdef" for ch in candidate[key])
+            for key in ("commit_sha", "tree_sha")
+        ):
+            raise FactoryRunError("execution receipt candidate must contain Git commit and tree SHAs")
+        for key in ("working_tree_sha256_before", "working_tree_sha256_after"):
+            value = candidate.get(key)
+            if not isinstance(value, str) or len(value) != 64 or any(
+                ch not in "0123456789abcdef" for ch in value
+            ):
+                raise FactoryRunError("execution receipt must bind working-tree digests")
+        if type(candidate.get("unchanged")) is not bool or candidate["unchanged"] != (
+            candidate["working_tree_sha256_before"]
+            == candidate["working_tree_sha256_after"]
+        ):
+            raise FactoryRunError("execution receipt working-tree state is inconsistent")
+        runner = document.get("runner")
+        if not isinstance(runner, dict) or not isinstance(runner.get("sandbox"), str):
+            raise FactoryRunError("execution receipt must identify its sandbox")
+        command = document.get("command")
+        if (
+            not isinstance(command, list)
+            or not command
+            or len(command) > 64
+            or any(not isinstance(part, str) or len(part) > 4096 for part in command)
+        ):
+            raise FactoryRunError("invalid execution receipt command")
+        timeout_seconds = document.get("timeout_seconds")
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 86400:
+            raise FactoryRunError("invalid execution timeout")
+        if document.get("status") not in {"passed", "failed"}:
+            raise FactoryRunError("execution receipt status must be passed or failed")
+        digest = document.get("output_sha256")
+        if not isinstance(digest, str) or len(digest) != 64 or any(
+            ch not in "0123456789abcdef" for ch in digest
+        ):
+            raise FactoryRunError("invalid execution output digest")
+        output_bytes = document.get("output_bytes")
+        if type(output_bytes) is not int or output_bytes < 0:
+            raise FactoryRunError("invalid execution output byte count")
+        encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+        if len(encoded) > MAX_EVENT_BYTES:
+            raise FactoryRunError("execution receipt manifest is too large")
+        try:
+            started_at = datetime.fromisoformat(str(document["started_at"]))
+            finished_at = datetime.fromisoformat(str(document["finished_at"]))
+        except ValueError as exc:
+            raise FactoryRunError("execution receipt timestamps must be ISO 8601") from exc
+        if (
+            started_at.tzinfo is None
+            or finished_at.tzinfo is None
+            or finished_at < started_at
+        ):
+            raise FactoryRunError("execution receipt timestamps are invalid")
+        manifest_sha256 = hashlib.sha256(encoded).hexdigest()
+        now = _now()
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            if session.get(
+                FactoryMilestoneModel,
+                (organization_id, document["milestone_id"]),
+            ) is None:
+                raise FactoryRunNotFound(
+                    f"no milestone {document['milestone_id']} for execution receipt"
+                )
+            existing = session.scalar(
+                select(FactoryExecutionReceiptModel).where(
+                    FactoryExecutionReceiptModel.organization_id == organization_id,
+                    FactoryExecutionReceiptModel.execution_id == document["execution_id"],
+                )
+            )
+            if existing is not None:
+                if existing.manifest_sha256 != manifest_sha256:
+                    raise FactoryRunConflict("execution id already has a different receipt")
+                return self._execution_receipt(existing)
+            row = FactoryExecutionReceiptModel(
+                organization_id=organization_id,
+                receipt_id=document["receipt_id"],
+                execution_id=document["execution_id"],
+                milestone_id=document["milestone_id"],
+                recorded_by=recorded_by[:128],
+                recorded_at=now,
+                manifest_sha256=manifest_sha256,
+                manifest=document,
+            )
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                raise FactoryRunConflict("execution receipt already exists") from exc
+            return self._execution_receipt(row)
+
+    @staticmethod
+    def _execution_receipt(row: FactoryExecutionReceiptModel) -> dict[str, Any]:
+        return {
+            "receipt_id": row.receipt_id,
+            "execution_id": row.execution_id,
+            "milestone_id": row.milestone_id,
+            "recorded_by": row.recorded_by,
+            "recorded_at": _iso(row.recorded_at),
+            "manifest_sha256": row.manifest_sha256,
+            "manifest": dict(row.manifest),
+        }
+
+    def list_execution_receipts(
+        self, organization_id: str, milestone_id: str, *, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 500))
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            rows = session.scalars(
+                select(FactoryExecutionReceiptModel)
+                .where(
+                    FactoryExecutionReceiptModel.organization_id == organization_id,
+                    FactoryExecutionReceiptModel.milestone_id == milestone_id,
+                )
+                .order_by(FactoryExecutionReceiptModel.recorded_at)
+                .limit(limit)
+            ).all()
+            return [self._execution_receipt(row) for row in rows]
 
     # ---------------------------------------------------------------- #
     # Agent logs
