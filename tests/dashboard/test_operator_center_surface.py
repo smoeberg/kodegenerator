@@ -96,7 +96,7 @@ def test_settings_unifies_supported_administration_surfaces():
     for label in ("Organisationer", "Brugere", "Projekter", "Redmine", "Implementation AI", "System"):
         assert label in source
     assert "render_redmine_integration(client)" in source
-    assert "render_multi_bot_control_plane(client, organization_id)" in source
+    assert "multi_bot_control_plane" not in source
 
 
 def test_legacy_capabilities_are_contextual_not_top_level():

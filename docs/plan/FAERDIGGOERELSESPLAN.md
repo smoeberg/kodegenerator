@@ -113,6 +113,8 @@ Der er fire parallelle spor: pipelinen (`/pipeline/start`), GUI-kæden (9 sider,
 44. Ansvarsdeling mellem DOR, Redmine og Forgejo (afsnittet "DOR, Redmine og Forgejo"). DOR ejer kravene, arkitekturen og opdelingen, producerer og kontrollerer, og er det eneste sted, hvor styregruppen beslutter og godkender. Redmine er en skrivebeskyttet visning af krav, milestones og opgaver; det eneste, der går fra Redmine til DOR, er kravændringssager, som DOR tager ind som anmodninger og behandler i ændringsløbet. Forgejo opbevarer koden: DOR skubber `main`, den kørende milestone-branch og `known-good`-tags efter hver beslutning, og der flettes ingen pull requests i Forgejo.
 45. Forgejo kører på samme vært som DOR, i Docker.
 46. Forgejo, Redmine-visningen, kravændringssagerne og ændringsløbet bygges før første gennemløb.
+47. Den manuelle Bot Catalog-flade (AI & Governance) er fjernet, så kataloget ikke har to redigeringssteder. AI-forbindelser, nøgler og modeller sættes op under Fabrik → Opsætning; roller defineres i fabrikkerne (beslutning 48).
+48. En fabrik er rolle-proces-logik som data: rollekatalog, proces, prompts og rollefordeling (beslutning 39). Fabrikker laves fra skabeloner under Fabrik → Fabrikker. Skabelonen Software kører i dag; en organisation kan definere sin egen fabrik med eget rollekatalog efter samme regler, og den kan køre, når den generelle procesmotor er bygget efter første gennemløb. Flere skabeloner (fx en marketingkampagne) kommer senere. Hvert DOR-projekt vælger sin fabrik; en pipeline startes på et projekt, og projektets milestones (`<nøgle>-M1`), repository i fabrikken og i Forgejo bærer projektets nøgle, som dannes af navnet, når fabrikken vælges, og derefter ligger fast.
 
 ## Arkitektur: styringslag over færdige agenter
 
@@ -428,8 +430,8 @@ Besluttet af styregruppen 1. december 2026 (beslutning 44–46). Én version af 
 
 Rækkefølge:
 
-1. **Forgejo** (bygget): adresse, ejer og adgangsnøgle under Administration → Forgejo, nøglen krypteret i DOR. Arbejderen opretter et privat repository pr. projekt og skubber efter hver kommando: `main` og `known-good/*` kun fremad (et afvist skub betyder, at nogen har ændret Forgejo i hånden, og det vises), milestone-branchen erstattet og ryddet, fordi den genbaseres hver sprintstart og slettes ved fletning. Et mislykket skub stopper ikke arbejdet; det står i kørselsloggen og i tjeklisten og prøves igen hvert femte minut.
-2. **Redmine-visning:** krav som sager i en kravtracker, milestones som versioner, arbejdspakker som sager med status fra kørselsloggen. DOR overskriver det, den ejer.
+1. **Forgejo** (bygget): adresse, ejer og adgangsnøgle under Administration → Forgejo, nøglen krypteret i DOR. Arbejderen opretter et privat repository pr. DOR-projekt og skubber efter hver kommando: `main` og `known-good/*` kun fremad (et afvist skub betyder, at nogen har ændret Forgejo i hånden, og det vises), milestone-branchen erstattet og ryddet, fordi den genbaseres hver sprintstart og slettes ved fletning. Et mislykket skub stopper ikke arbejdet; det står i kørselsloggen og i tjeklisten og prøves igen hvert femte minut.
+2. **Redmine-visning:** ét Redmine-projekt pr. DOR-projekt, oprettet af DOR; krav som sager i en kravtracker, milestones som versioner, arbejdspakker som sager med status fra kørselsloggen. DOR overskriver det, den ejer.
 3. **Kravændringssager:** sager i ændringstrackeren tages ind som anmodninger i DOR, og DOR kvitterer i sagen. Styregruppen beslutter i DOR.
 4. **Ændringsløbet** (afsnittet "Ændringsløb"): først med det kan en godkendt ændring indarbejdes i stedet for blot at stoppe milestonen.
 

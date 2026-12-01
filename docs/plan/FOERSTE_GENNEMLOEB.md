@@ -32,19 +32,24 @@ Indtil opsætningen er lavet, viser Overblik et link, og Fabrik viser opsætning
 
 Rådene og kontrollerne kalder deres modeller med nøglerne i DOR; kodeagenterne får deres nøgle fra DOR pr. job og kun i hukommelsen.
 
-## 3. Kravspec til kontrakter (GUI: Fabrik → Start pipeline)
+## 3. Projektet (GUI: Sager og Fabrik → Fabrikker)
 
-Upload `docs/plan/kravspec/husregel-register.yaml` og start pipelinen. Arkitekturrådet, kontraktrådet og opgaveproducenten kører med rollefordelingen; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan) under **Godkendelsesindbakke**. Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
+1. Opret projektet som sag: Sager → **Opret ny sag**, navn fx *Husregel-register*.
+2. Under Fabrik → **Fabrikker**: vælg fabrikken *Software* til projektet. Projektet får da en fast nøgle ud fra navnet (`husregel-register`), som navngiver dets milestones (`husregel-register-M1`) og repository (også i Forgejo). Nøglen ændres ikke, hvis projektet omdøbes.
 
-## 4. Milestonen (GUI: Fabrik → Kørsel)
+## 4. Kravspec til kontrakter (GUI: Fabrik → Start pipeline)
 
-1. **Start milestone M1** står ved pipelinen med godkendte kontrakter. Vælg gennemsyn (hver sprint, eller kun sprints med undtagelser).
+Vælg projektet, upload `docs/plan/kravspec/husregel-register.yaml` og start pipelinen. Kun projekter, der bruger en fabrik, som kan køre, kan vælges. Arkitekturrådet, kontraktrådet og opgaveproducenten kører med rollefordelingen; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan) under **Godkendelsesindbakke**. Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
+
+## 5. Milestonen (GUI: Fabrik → Kørsel)
+
+1. **Start milestone husregel-register-M1** står ved pipelinen med godkendte kontrakter. Vælg gennemsyn (hver sprint, eller kun sprints med undtagelser).
 2. **Kør sprint 1**, følg kørslen (slå "Følg live" til), og **Gennemse sprint 1**: godkend, godkend med rettelse (afvigelser bliver nyt arbejde) eller kassér (rul tilbage til sprintstart).
 3. Gentag for de næste sprints. GUI'en tilbyder kun det næste skridt, der giver mening, og kun én beslutning ad gangen; kun administratorer i organisationen kan beslutte.
 4. **Afslut milestonen**: genbasering på main, hele testsuiten, niveau 2 på helheden, systemarkitekt, produktejer, tjekliste og release.
-5. **Godkend milestonen** og **Flet til main**: projektets `main` spoles frem til den godkendte milestone, `known-good/M1` sættes, og der tages backup (git bundle, tilstand, release-bevis).
+5. **Godkend milestonen** og **Flet til main**: projektets `main` spoles frem til den godkendte milestone, `known-good/husregel-register-M1` sættes, og der tages backup (git bundle, tilstand, release-bevis).
 
-Hver beslutning udføres af arbejderen med den, der besluttede, som aktør; udfaldet står under **Beslutninger** og i kørselsloggen. Kørselsloggen viser hvert skridt (se [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md)), og agentlogs (prompt, forløb, diff) åbnes fra hændelsen. Fabrikken holder selv projektets repository (et pr. organisation og projekt i `factory-data`) og skubber det til Forgejo efter hver beslutning; der flettes intet i Forgejo (beslutning 44).
+Hver beslutning udføres af arbejderen med den, der besluttede, som aktør; udfaldet står under **Beslutninger** og i kørselsloggen. Kørselsloggen viser hvert skridt (se [`docs/FACTORY_RUN_LOG.md`](../FACTORY_RUN_LOG.md)), og agentlogs (prompt, forløb, diff) åbnes fra hændelsen. Fabrikken holder selv projektets repository (et pr. DOR-projekt i `factory-data`) og skubber det til Forgejo efter hver beslutning; der flettes intet i Forgejo (beslutning 44).
 
 ## Tillæg: kommandolinjen og arbejder på værten
 
@@ -133,6 +138,6 @@ Fabrikkens filer er delt pr. organisation: milestone-tilstand i `$DOR_MILESTONE_
 
 Rapporten (statistikken under Fabrik → Kørsel → Afslutning og `first_run report`) siger for hvert led, om det kørte automatisk, blev udført af et menneske eller blev sprunget over, og tæller kontrakt- og kontrolfund, integrationsfejl, testkørsler, rework, genopbygninger og menneskelige indgreb. Et bestået første gennemløb betyder kun det, rapporten viser. Hypotesen, der skal afprøves, er: to uafhængige kodeagenter med de samme godkendte kontrakter producerer ændringer, der integreres og består den samlede kontrol.
 
-## 5. Hvad der måles
+## 6. Hvad der måles
 
 Statistikken står i milestonens tilstand og i release-beviset: pr. rolle og producent, pr. promptversion og pr. koder og opgavetype. Den er grundlaget for at afgøre, om rådene gøres obligatoriske og skabelonsporet fjernes.

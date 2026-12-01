@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -273,3 +274,52 @@ def test_a_push_that_raises_does_not_stop_the_worker(stack) -> None:
     org.mirror = boom
     factory_worker._mirror(org)
     assert org.forgejo["ok"] is False and "git is missing" in org.forgejo["detail"]
+
+
+def test_each_project_gets_its_own_runner_and_repository(stack, tmp_path, monkeypatch) -> None:
+    """Decision 48: a pipeline on a DOR project runs in that project's repository."""
+    from types import SimpleNamespace
+
+    from execution import factory_backend, factory_worker, first_run
+
+    runtime, store = stack
+    monkeypatch.setattr(factory_worker, "PROJECTS_ROOT", tmp_path / "projects")
+    monkeypatch.setattr(factory_worker, "check_ready", lambda *a: None)
+    states = {
+        "husregel-M1": {"milestone_id": "husregel-M1", "workflow_id": "wf-h"},
+        "M1": {"milestone_id": "M1", "workflow_id": "wf-old"},
+    }
+    monkeypatch.setattr(
+        factory_backend,
+        "factory_backend",
+        lambda org: SimpleNamespace(events=Recorder(), milestones=SimpleNamespace(get=states.get)),
+    )
+    built = []
+    monkeypatch.setattr(
+        first_run,
+        "build_runner",
+        lambda repo, org, config: built.append(repo) or (f"runner:{repo}", "coder"),
+    )
+    contexts = {"wf-h": {"project_id": "uuid-1", "project_key": "husregel"}, "wf-old": {}}
+    monkeypatch.setattr(
+        factory_worker,
+        "pipeline_snapshot",
+        lambda dor, org, wf: {"pipeline": {"context": contexts[wf]}, "gates": []},
+    )
+    monkeypatch.setattr(first_run, "verified_pipeline", lambda reader, wf: {"wf": wf})
+    ran = []
+    monkeypatch.setattr(
+        factory_worker,
+        "execute",
+        lambda command, **kw: ran.append((kw["runner"], kw["workflow_id"])) or "ok",
+    )
+    org = factory_worker.OrganizationWorker(runtime, store, "org-a", "w")
+    assert built == []  # nothing is built before a command needs it
+    org.run({"kind": "run_sprint", "milestone_id": "husregel-M1", "payload": {}})
+    org.run({"kind": "run_sprint", "milestone_id": "husregel-M1", "payload": {}})
+    org.run({"kind": "run_sprint", "milestone_id": "M1", "payload": {}})
+    root = tmp_path / "projects" / "org-a"
+    assert [Path(r).name for r in built] == ["husregel", org.default_project]
+    assert ran[0] == (f"runner:{root / 'husregel'}", "wf-h") and ran[0] == ran[1]
+    assert ran[2][1] == "wf-old"
+    assert set(org.repositories()) == {"husregel", org.default_project}

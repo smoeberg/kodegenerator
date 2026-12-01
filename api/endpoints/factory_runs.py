@@ -642,3 +642,150 @@ def apply_setup(
         organization_id, SETTING_KEY, record, updated_by=board.name
     )
     return record
+
+
+# --------------------------------------------------------------------- #
+# Factories and projects (decision 48)
+# --------------------------------------------------------------------- #
+
+
+class CustomFactoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    catalog_yaml: str = Field(min_length=1, max_length=200_000)
+
+
+class AssignFactoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    factory_id: str = Field(min_length=1, max_length=64)
+
+
+def _known_factories(dor: DORRuntime, organization_id: str) -> list[dict[str, Any]]:
+    from execution.factories import factories
+    from execution.factory_setup import SETTING_KEY
+    from services.runtime_settings import RuntimeSettingsStore
+
+    settings = RuntimeSettingsStore(dor.database)
+    return factories(
+        settings,
+        organization_id,
+        software_applied=settings.get(organization_id, SETTING_KEY) is not None,
+    )
+
+
+@router.get("/factories")
+def list_factories(
+    organization_id: str,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """The templates, the organization's factories and a starting catalog."""
+    from execution.factories import CUSTOM_SKELETON, TEMPLATES
+
+    return {
+        "templates": [{"template": k, **v} for k, v in TEMPLATES.items()],
+        "factories": _known_factories(dor, organization_id),
+        "custom_skeleton": CUSTOM_SKELETON,
+    }
+
+
+@router.put("/factories/{factory_id}")
+def save_factory(
+    organization_id: str,
+    factory_id: str,
+    request: CustomFactoryRequest,
+    board: Caller = Depends(_admin_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """Create or change an organization's own factory; its catalog must hold."""
+    from execution.factories import FactoryError, save_custom
+    from services.runtime_settings import RuntimeSettingsStore
+
+    try:
+        saved = save_custom(
+            RuntimeSettingsStore(dor.database),
+            organization_id,
+            factory_id=factory_id,
+            name=request.name,
+            catalog_yaml=request.catalog_yaml,
+            actor=board.name,
+        )
+    except FactoryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": "factory_invalid", "message": str(exc)},
+        ) from exc
+    return {"factory_id": factory_id.strip().lower(), **saved}
+
+
+def _projects(dor: DORRuntime, organization_id: str) -> list[dict[str, Any]]:
+    from sqlalchemy import select
+
+    from infrastructure.persistence.models import ProjectModel
+
+    with dor.database.session(organization_id) as session:
+        rows = session.execute(
+            select(ProjectModel.id, ProjectModel.name, ProjectModel.status)
+            .where(ProjectModel.organization_id == organization_id)
+            .order_by(ProjectModel.name, ProjectModel.id)
+        ).all()
+    return [{"project_id": r[0], "name": r[1], "status": r[2]} for r in rows]
+
+
+@router.get("/projects")
+def list_factory_projects(
+    organization_id: str,
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+) -> list[dict[str, Any]]:
+    """DOR's projects with their factory, milestone prefix and repository name."""
+    from execution.factories import project_factories, project_keys
+    from services.runtime_settings import RuntimeSettingsStore
+
+    store = RuntimeSettingsStore(dor.database)
+    links = project_factories(store, organization_id)
+    keys = project_keys(store, organization_id)
+    return [
+        {
+            **project,
+            "factory_id": links.get(project["project_id"]),
+            # Fixed when the factory is first chosen; names milestones and repositories.
+            "key": keys.get(project["project_id"]),
+        }
+        for project in _projects(dor, organization_id)
+    ]
+
+
+@router.put("/projects/{project_id}/factory")
+def assign_project_factory(
+    organization_id: str,
+    project_id: str,
+    request: AssignFactoryRequest,
+    board: Caller = Depends(_admin_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """Choose the factory a DOR project is produced in."""
+    from execution.factories import FactoryError, assign
+    from services.runtime_settings import RuntimeSettingsStore
+
+    project = next(
+        (p for p in _projects(dor, organization_id) if p["project_id"] == project_id), None
+    )
+    if project is None:
+        raise HTTPException(status_code=404, detail={"error": "project_not_found"})
+    try:
+        link = assign(
+            RuntimeSettingsStore(dor.database),
+            organization_id,
+            project_id,
+            request.factory_id,
+            known={f["factory_id"] for f in _known_factories(dor, organization_id)},
+            actor=board.name,
+            name=project["name"],
+        )
+    except FactoryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": "factory_unknown", "message": str(exc)},
+        ) from exc
+    return {"project_id": project_id, **link}

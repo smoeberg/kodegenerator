@@ -75,6 +75,33 @@ def _workflow_for_organization(
     return workflow
 
 
+def _require_software_project(
+    runtime: DORRuntime, organization_id: str, project_id: str
+) -> str:
+    """The project's key, if it exists here and is produced in the software factory."""
+    from execution.factories import SOFTWARE, project_factories, project_keys
+    from infrastructure.persistence.models import ProjectModel
+    from services.runtime_settings import RuntimeSettingsStore
+
+    with runtime.database.session(organization_id) as session:
+        project = session.get(ProjectModel, project_id)
+    if project is None or project.organization_id != organization_id:
+        raise HTTPException(status_code=404, detail="Project not found")
+    settings = RuntimeSettingsStore(runtime.database)
+    factory = project_factories(settings, organization_id).get(project_id)
+    if factory != SOFTWARE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Projektet er ikke knyttet til softwarefabrikken; vælg fabrik under "
+                "Fabrik → Fabrikker"
+                if factory is None
+                else f"Fabrikken {factory!r} kan ikke køre endnu"
+            ),
+        )
+    return project_keys(settings, organization_id)[project_id]
+
+
 @router.post("/start", response_model=PipelineStatusResponse)
 def start_pipeline(
     request: StartPipelineRequest,
@@ -84,12 +111,19 @@ def start_pipeline(
 ) -> PipelineStatusResponse:
     """Start a new software factory pipeline from requirements YAML."""
     _pipeline_context(runtime, current_user, organization_id)
+    project_key = (
+        _require_software_project(runtime, organization_id, request.project_id)
+        if request.project_id
+        else None
+    )
     try:
         orchestrator = _create_pipeline_orchestrator(runtime, organization_id)
         workflow_id = orchestrator.start_pipeline(
             requirements_yaml=request.requirements_yaml,
             organization_id=organization_id,
             created_by=current_user.username,
+            project_id=request.project_id,
+            project_key=project_key,
         )
         orchestrator.advance_pipeline(workflow_id)
         pipeline_status = orchestrator.get_pipeline_status(workflow_id)

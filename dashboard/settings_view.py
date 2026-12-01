@@ -8,7 +8,6 @@ import streamlit as st
 
 from dashboard.api_client import DORAPIClient, DORAPIError
 from dashboard.editable_forms import render_editable_forms
-from dashboard.multi_bot_control_plane import render_multi_bot_control_plane
 from dashboard.redmine_integration import render_redmine_integration
 
 HealthState = Literal["healthy", "unhealthy", "unknown"]
@@ -368,7 +367,7 @@ def render_settings(client: DORAPIClient) -> None:
         '<div class="subtitle">Organisation, brugere, projekter, integrationer og systemstatus i den samme Operator GUI.</div>',
         unsafe_allow_html=True,
     )
-    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Formularer", "Redmine", "System", "AI & Governance", "Fabriksopsætning", "Forgejo"])
+    tabs = st.tabs(["Organisationer", "Brugere", "Projekter", "Formularer", "Redmine", "System", "Fabriksopsætning", "Forgejo"])
     with tabs[0]:
         _render_organization_settings(client)
     with tabs[1]:
@@ -382,13 +381,10 @@ def render_settings(client: DORAPIClient) -> None:
     with tabs[5]:
         _render_system_settings(client)
     with tabs[6]:
-        organization_id = str(st.session_state.get("organization_id") or "").strip()
-        render_multi_bot_control_plane(client, organization_id)
-    with tabs[7]:
         from dashboard.factory_setup_view import render_factory_setup
 
         render_factory_setup(client, str(st.session_state.get("organization_id") or "").strip())
-    with tabs[8]:
+    with tabs[7]:
         from dashboard.forgejo_integration import render_forgejo_integration
 
         render_forgejo_integration(client)
