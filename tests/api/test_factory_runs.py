@@ -87,6 +87,10 @@ def setup(tmp_path, monkeypatch):
     from infrastructure.persistence.requirement_version_store import RequirementVersionStore
 
     app.dependency_overrides[get_requirement_version_store] = lambda: RequirementVersionStore(sessions)
+    from api.dependencies import get_change_request_store
+    from infrastructure.persistence.change_request_store import ChangeRequestStore
+
+    app.dependency_overrides[get_change_request_store] = lambda: ChangeRequestStore(sessions)
     app.dependency_overrides[get_worker_identity_store] = lambda: WorkerIdentityStore(
         sessions
     )

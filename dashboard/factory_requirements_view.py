@@ -41,6 +41,101 @@ def version_rows(versions: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+REQUEST_STATUS = {
+    "received": "modtaget",
+    "in_version": "i kravversion",
+    "approved": "indarbejdet",
+    "rejected": "afvist",
+}
+
+
+def request_rows(requests: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": r["request_id"],
+            "titel": r["title"],
+            "kilde": "Redmine #" + str(r["external_ref"]) if r["source"] == "redmine" else "DOR",
+            "status": REQUEST_STATUS.get(r["status"], r["status"])
+            + (f" {r['requirement_version']}" if r.get("requirement_version") else ""),
+            "bedt om af": r["requested_by"],
+            "beslutning": r.get("decision_note") or "—",
+        }
+        for r in requests
+    ]
+
+
+def render_change_requests(client: Any, organization_id: str, project_id: str) -> None:
+    import streamlit as st
+
+    from dashboard.api_client import DORAPIError
+
+    base = f"/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests"
+    st.markdown("#### Kravændringer")
+    st.caption(
+        "Ønsker om ændring af kravene, fra DOR eller fra Redmine-trackeren «Kravændring». "
+        "Styregruppen tager en ændring ind i projektets kladde (lavet ud fra baselinen) eller "
+        "afviser den med en begrundelse. Den afgøres endeligt med kravversionen."
+    )
+    try:
+        requests = client.get(base)
+    except DORAPIError as exc:
+        st.error(f"Kravændringerne kunne ikke hentes: {exc}")
+        return
+    if requests:
+        st.dataframe(request_rows(requests), hide_index=True, use_container_width=True)
+    waiting = [r for r in requests if r["status"] == "received"]
+    if waiting:
+        chosen = st.selectbox(
+            "Afgør en modtaget ændring",
+            waiting,
+            format_func=lambda r: f"{r['request_id']}: {r['title']}",
+            key=f"cr_pick_{project_id}",
+        )
+        if chosen.get("description"):
+            st.caption(chosen["description"])
+        note = st.text_input("Begrundelse (skal udfyldes ved afvisning)", key=f"cr_note_{project_id}")
+        take, reject = st.columns(2)
+        for column, label, decision in (
+            (take, "📥 Tag ind i kravversion", "take_in"),
+            (reject, "❌ Afvis", "rejected"),
+        ):
+            if column.button(label, key=f"cr_{decision}_{project_id}"):
+                try:
+                    client.post(
+                        f"{base}/{chosen['request_id']}/decide",
+                        json={"decision": decision, "note": note},
+                    )
+                except DORAPIError as exc:
+                    st.error(f"Beslutningen blev ikke registreret: {exc}")
+                else:
+                    st.rerun()
+    with st.expander("Bed om en ændring"):
+        with st.form(f"cr_new_{project_id}"):
+            title = st.text_input("Hvad skal ændres?")
+            description = st.text_area("Begrundelse og detaljer")
+            sent = st.form_submit_button("Send ændringsønsket")
+        if sent:
+            try:
+                client.post(base, json={"title": title, "description": description})
+            except DORAPIError as exc:
+                st.error(f"Ændringsønsket blev ikke sendt: {exc}")
+            else:
+                st.rerun()
+
+
+def impact_rows(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "krav": item["requirement"],
+            "ændring": item["change"],
+            "moduler": ", ".join(item["modules"]) or "—",
+            "kriterier": ", ".join(item["criteria"]) or "—",
+            "pakker": ", ".join(f"{p['package']} ({p['status']})" for p in item["packages"]) or "—",
+        }
+        for item in report.get("requirements") or []
+    ]
+
+
 def diff_text(diff: Mapping[str, list[str]] | None) -> str:
     if not diff:
         return ""
@@ -94,6 +189,8 @@ def render_requirements(client: Any, organization_id: str) -> None:
         st.warning("Projektet har ingen godkendt baseline endnu; der kan ikke startes en pipeline.")
     if versions:
         st.dataframe(version_rows(versions), hide_index=True, use_container_width=True)
+    render_change_requests(client, organization_id, project["project_id"])
+    st.markdown("#### Åben kravversion")
 
     open_version = next((v for v in versions if v["status"] in ("draft", "submitted")), None)
     if open_version is None:
@@ -125,6 +222,18 @@ def render_requirements(client: Any, organization_id: str) -> None:
     )
     if version.get("diff"):
         st.caption("Forskel: " + diff_text(version["diff"]))
+    if version.get("based_on"):
+        try:
+            consequences = client.get(f"{base}/{version['version']}/impact")
+        except DORAPIError as exc:
+            st.error(f"Konsekvenserne kunne ikke beregnes: {exc}")
+        else:
+            st.markdown("**Konsekvenser**")
+            for line in consequences.get("summary") or []:
+                st.markdown(f"- {line}")
+            if consequences.get("requirements"):
+                with st.expander("Pr. krav"):
+                    st.dataframe(impact_rows(consequences), hide_index=True, use_container_width=True)
     ready = render_readiness(st, version.get("readiness"))
     if version["status"] == "draft":
         text = st.text_area(

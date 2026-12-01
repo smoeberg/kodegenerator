@@ -1,5 +1,5 @@
 {
-  "count": 143,
+  "count": 147,
   "endpoints": [
     {
       "method": "GET",
@@ -828,6 +828,33 @@
       ]
     },
     {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_change_requests",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "create_change_request",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "decide_change_request",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests/{request_id}/decide",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
       "method": "PUT",
       "module": "api.endpoints.factory_runs",
       "name": "assign_project_factory",
@@ -877,6 +904,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "decide_requirement_version",
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/decide",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "requirement_version_impact",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/impact",
       "tags": [
         "factory_runs"
       ]

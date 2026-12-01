@@ -248,21 +248,30 @@ class OrganizationWorker:
         """Bring the projects' Redmine view up to date, if Redmine is set up."""
         from services.redmine_projection import project_all
 
-        result = project_all(self._dor, self._run_store, self.organization_id)
+        from api.dependencies import get_change_request_store
+
+        result = project_all(
+            self._dor,
+            self._run_store,
+            self.organization_id,
+            change_requests=get_change_request_store(),
+        )
         self.redmine = result
         if result is None:
             return None
         changed = {
             key: counts
             for key, counts in result["projects"].items()
-            if counts["created"] or counts["updated"]
+            if counts["created"] or counts["updated"] or counts.get("received")
         }
         if changed:
             self.events.emit(
                 "redmine_synced",
                 "Redmine opdateret: "
                 + "; ".join(
-                    f"{key} ({c['created']} oprettet, {c['updated']} ændret)"
+                    f"{key} ({c['created']} oprettet, {c['updated']} ændret"
+                    + (f", {c['received']} kravændring(er) modtaget" if c.get("received") else "")
+                    + ")"
                     for key, c in changed.items()
                 ),
                 milestone_id="factory",
