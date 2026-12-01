@@ -186,6 +186,16 @@ def get_factory_run_store():
     )
 
 
+def get_requirement_version_store():
+    from infrastructure.persistence.requirement_version_store import (
+        RequirementVersionStore,
+    )
+
+    return RequirementVersionStore(
+        _shared_session_factory(os.getenv("DATABASE_URL", "sqlite:///./dor_runtime.db"))
+    )
+
+
 def get_worker_identity_store():
     from services.worker_identity import WorkerIdentityStore
 

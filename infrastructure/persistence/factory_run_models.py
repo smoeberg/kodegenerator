@@ -104,3 +104,39 @@ class FactoryCommandModel(Base):
             "requested_at",
         ),
     )
+
+
+class RequirementVersionModel(Base):
+    """A version of a DOR project's requirements: a draft or an approved baseline.
+
+    Decision 49. An approved version is never changed; a change is a new
+    version based on it. The board's decision is recorded on the version.
+    """
+
+    __tablename__ = "requirement_versions"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    based_on: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    change_request: Mapped[str | None] = mapped_column(String(128))
+    spec: Mapped[dict] = mapped_column(JSON, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    readiness: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    submitted_by: Mapped[str | None] = mapped_column(String(128))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[str | None] = mapped_column(String(128))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (
+        Index(
+            "ix_requirement_versions_status",
+            "organization_id",
+            "project_id",
+            "status",
+        ),
+    )

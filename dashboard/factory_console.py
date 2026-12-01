@@ -152,11 +152,13 @@ def start_pipeline(
     kravspec_yaml: str,
     project_id: str | None = None,
 ) -> dict[str, Any]:
-    if not kravspec_yaml.strip():
-        raise FactoryConsoleError("Kravspec er tom")
-    body: dict[str, Any] = {"requirements_yaml": kravspec_yaml}
     if project_id:
-        body["project_id"] = project_id
+        # Decision 49: a project's pipeline builds on its approved baseline.
+        body: dict[str, Any] = {"project_id": project_id}
+    elif not kravspec_yaml.strip():
+        raise FactoryConsoleError("Kravspec er tom")
+    else:
+        body = {"requirements_yaml": kravspec_yaml}
     payload = _call(
         "Pipelinen kunne ikke startes",
         client.post,
@@ -438,16 +440,29 @@ def render_factory_page(client: Any, organization_id: str) -> None:
         st.warning("Fabrikken er ikke sat op endnu. Det gøres her, én gang.")
         render_factory_setup(client, organization_id)
         return
-    run_tab, overview_tab, inbox_tab, config_tab, factories_tab, setup_tab = st.tabs(
+    (
+        run_tab,
+        overview_tab,
+        inbox_tab,
+        requirements_tab,
+        config_tab,
+        factories_tab,
+        setup_tab,
+    ) = st.tabs(
         [
             "▶️ Kørsel",
             "📋 Pipelines",
             "📥 Godkendelsesindbakke",
+            "📜 Krav",
             "🚀 Start pipeline",
             "🏭 Fabrikker",
             "⚙️ Opsætning",
         ]
     )
+    with requirements_tab:
+        from dashboard.factory_requirements_view import render_requirements
+
+        render_requirements(client, organization_id)
     with setup_tab:
         render_factory_setup(client, organization_id)
     with factories_tab:
@@ -721,7 +736,7 @@ def _decide(
 def _render_configuration(
     st, client, organization_id: str, pipelines: list[PipelineRow]
 ) -> None:
-    st.subheader("Start en pipeline fra en kravspec")
+    st.subheader("Start en pipeline på et projekt")
     from dashboard.factory_factories_view import startable_projects
 
     try:
@@ -746,20 +761,13 @@ def _render_configuration(
         format_func=lambda p: f"{p.get('name') or p['project_id']} ({p['project_id']})",
         key="factory_start_project",
     )
-    uploaded = st.file_uploader(
-        "Kravspec (YAML)", type=["yaml", "yml"], key="factory_kravspec_file"
+    st.caption(
+        "Pipelinen bygger på projektets godkendte kravbaseline (Fabrik → Krav). "
+        "Styregruppens godkendelse af baselinen er krav-gatens godkendelse."
     )
-    text = st.text_area(
-        "…eller indsæt kravspec",
-        value=uploaded.getvalue().decode("utf-8") if uploaded is not None else "",
-        height=200,
-        key="factory_kravspec_text",
-    )
-    if st.button("Start pipeline", key="factory_start"):
+    if st.button("Start pipeline", key="factory_start", type="primary"):
         try:
-            started = start_pipeline(
-                client, organization_id, text, project_id=project["project_id"]
-            )
+            started = start_pipeline(client, organization_id, "", project_id=project["project_id"])
         except FactoryConsoleError as exc:
             st.error(str(exc))
         else:

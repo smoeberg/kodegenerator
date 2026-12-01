@@ -38,11 +38,17 @@ Rådene og kontrollerne kalder deres modeller med nøglerne i DOR; kodeagenterne
 1. Opret projektet som sag: Sager → **Opret ny sag**, navn fx *Husregel-register*.
 2. Under Fabrik → **Fabrikker**: vælg fabrikken *Software* til projektet. Projektet får da en fast nøgle ud fra navnet (`husregel-register`), som navngiver dets milestones (`husregel-register-M1`) og repository (også i Forgejo). Nøglen ændres ikke, hvis projektet omdøbes.
 
-## 4. Kravspec til kontrakter (GUI: Fabrik → Start pipeline)
+## 4. Kravbaseline (GUI: Fabrik → Krav)
 
-Vælg projektet, upload `docs/plan/kravspec/husregel-register.yaml` og start pipelinen. Under **Godkendelsesindbakke** viser krav-gaten kravvalidatorens resultat: blokeringer, advarsler og noter. Godkend er kun muligt, når der ingen blokeringer er, og godkendelsen gælder netop den viste version. Husregel-kravspec'en har ingen blokeringer og to noter (status i dokumentet ignoreres; ingen datasektion). Kun projekter, der bruger en fabrik, som kan køre, kan vælges. Arkitekturrådet, kontraktrådet og opgaveproducenten kører med rollefordelingen; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan) under **Godkendelsesindbakke**. Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
+1. Vælg projektet, upload `docs/plan/kravspec/husregel-register.yaml`, og tryk **Opret kladde**. Kravvalidatoren viser straks blokeringer, advarsler og noter; husregel-kravspec'en har ingen blokeringer og to noter (status i dokumentet ignoreres; ingen datasektion). En kladde kan rettes og gemmes, til den er klar.
+2. **Indsend til styregruppen**: versionen låses.
+3. Som styregruppe: **Godkend som baseline** (kun muligt uden blokeringer) eller afvis. Den godkendte version er projektets baseline og ændres aldrig; en ændring er en ny version, og visningen siger, hvilke krav den tilføjer, ændrer eller fjerner.
 
-## 5. Milestonen (GUI: Fabrik → Kørsel)
+## 5. Kravspec til kontrakter (GUI: Fabrik → Start pipeline)
+
+Vælg projektet og tryk **Start pipeline**. Pipelinen bygger på projektets baseline, og styregruppens godkendelse af baselinen er krav-gatens godkendelse; den spørges ikke om igen. Kun projekter med en fabrik, der kan køre, og en godkendt baseline kan startes. Arkitekturrådet, kontraktrådet og opgaveproducenten kører med rollefordelingen; styregruppen godkender ved arkitektur-gaten og kontrakt-gaten (med arbejdsplan og skaleringsplan) under **Godkendelsesindbakke**. Pipelinen skal stå i `contracts_approved`; går den videre i skabelonsporet, afviser milestonen den.
+
+## 6. Milestonen (GUI: Fabrik → Kørsel)
 
 1. **Start milestone husregel-register-M1** står ved pipelinen med godkendte kontrakter. Vælg gennemsyn (hver sprint, eller kun sprints med undtagelser).
 2. **Kør sprint 1**, følg kørslen (slå "Følg live" til), og **Gennemse sprint 1**: godkend, godkend med rettelse (afvigelser bliver nyt arbejde) eller kassér (rul tilbage til sprintstart).
@@ -139,6 +145,6 @@ Fabrikkens filer er delt pr. organisation: milestone-tilstand i `$DOR_MILESTONE_
 
 Rapporten (statistikken under Fabrik → Kørsel → Afslutning og `first_run report`) siger for hvert led, om det kørte automatisk, blev udført af et menneske eller blev sprunget over, og tæller kontrakt- og kontrolfund, integrationsfejl, testkørsler, rework, genopbygninger og menneskelige indgreb. Et bestået første gennemløb betyder kun det, rapporten viser. Hypotesen, der skal afprøves, er: to uafhængige kodeagenter med de samme godkendte kontrakter producerer ændringer, der integreres og består den samlede kontrol.
 
-## 6. Hvad der måles
+## 7. Hvad der måles
 
 Statistikken står i milestonens tilstand og i release-beviset: pr. rolle og producent, pr. promptversion og pr. koder og opgavetype. Den er grundlaget for at afgøre, om rådene gøres obligatoriske og skabelonsporet fjernes.

@@ -116,14 +116,42 @@ def start_pipeline(
         if request.project_id
         else None
     )
+    baseline = None
+    requirements_yaml = request.requirements_yaml
+    if request.project_id:
+        # Decision 49: a project's pipeline builds on its approved baseline.
+        import yaml
+
+        from api.dependencies import get_requirement_version_store
+
+        baseline = get_requirement_version_store().baseline(
+            organization_id, request.project_id
+        )
+        if baseline is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Projektet har ingen godkendt kravbaseline; godkend en kravversion "
+                    "under Fabrik → Krav"
+                ),
+            )
+        requirements_yaml = yaml.safe_dump(
+            baseline["spec"], allow_unicode=True, sort_keys=False
+        )
+    elif not (requirements_yaml or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="requirements_yaml mangler",
+        )
     try:
         orchestrator = _create_pipeline_orchestrator(runtime, organization_id)
         workflow_id = orchestrator.start_pipeline(
-            requirements_yaml=request.requirements_yaml,
+            requirements_yaml=requirements_yaml,
             organization_id=organization_id,
             created_by=current_user.username,
             project_id=request.project_id,
             project_key=project_key,
+            baseline=baseline,
         )
         orchestrator.advance_pipeline(workflow_id)
         pipeline_status = orchestrator.get_pipeline_status(workflow_id)
