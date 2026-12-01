@@ -1,4 +1,4 @@
-from dashboard.command_center import summarize_executions
+from dashboard.command_center import incident_table_rows, summarize_executions
 
 
 def test_summary_counts_only_canonical_execution_rows():
@@ -55,3 +55,28 @@ def test_negative_and_malformed_task_counts_are_unknown():
         {"current_state": "released", "action_required": "none", "task_open": "?"}
     ]
     assert summarize_executions(rows)["open_tasks"] is None
+
+
+def test_incident_table_exposes_candidate_and_execution_provenance():
+    rows = incident_table_rows([
+        {
+            "incident_id": "incident-1",
+            "status": "detected",
+            "severity": "error",
+            "milestone_id": "milestone-1",
+            "execution_id": "execution-1",
+            "candidate_commit_sha": "a" * 40,
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "receipt_manifest_sha256": "b" * 64,
+            "manifest": {"private": "must not be rendered"},
+        }
+    ])
+    assert rows == [{
+        "Incident": "incident-1",
+        "Status": "detected",
+        "Alvor": "error",
+        "Milestone": "milestone-1",
+        "Execution": "execution-1",
+        "Kandidat": "a" * 12,
+        "Oprettet": "2026-12-01T10:00:00+00:00",
+    }]
