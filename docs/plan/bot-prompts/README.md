@@ -10,7 +10,7 @@ markeret historisk af A4) og Færdiggørelsesplan v3.0 (arbejdsplan).
 |---|---|---|---|
 | 1 — Fundament | A0 → A2 (inkl. A1) | `feat/a0-reproducible-test-env`, `feat/a2-dead-code-cluster` | **Udsendt** |
 | 2 — Kvalitet | A3 → A4 (A4 først efter A2 er merged) | `feat/a3-ci-lint-gates`, `feat/a4-test-env-docs` | **Udsendt** |
-| 3 — Kravgrundlag | B1, B2/B2b, B3, B4 | kladdeleverandør (uden shell); projektchefen udfører og leverer | Kickoff klar: `KICKOFF_BOT3_BOT4.md` — udsendes når fase A er grøn |
+| 3 — Kravgrundlag | B1, B2/B2b, B3, B4 + D0 (AEI-kravkladde) | kladdeleverandør (uden shell); projektchefen udfører og leverer | **Udsendt** 2026-12-02 — identitetslæsning bekræftet |
 | 4 — Opdragskontrol | C1–C5 | reviewer (uden shell); projektchefen udfører og leverer | Kickoff klar: `KICKOFF_BOT3_BOT4.md` — udsendes når fase B's afslutningskriterium er opfyldt |
 
 ## Trufne beslutninger
