@@ -10,6 +10,9 @@ on:
   # issue (see the incident job below).
   schedule:
     - cron: "0 5 * * *"
+  # Manual trigger of the daily guard (full suite, both Python versions) so
+  # the guard can be verified on demand instead of waiting for the cron.
+  workflow_dispatch:
 
 permissions:
   contents: read
