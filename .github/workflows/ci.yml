@@ -51,8 +51,12 @@ jobs:
             core.setOutput('docs_only', docsOnly ? 'true' : 'false');
 
   test:
+    # This job must always run and always report its matrix check name
+    # (test (3.12) on PRs): a skipped matrix job reports the check as plain
+    # "test", which can never satisfy the required check "test (3.12)" and
+    # would hang documentation-only PRs on Expected. The heavy steps are
+    # skipped instead; merge-gate runs the full suite on every PR.
     needs: [changes]
-    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -64,13 +68,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Skip full suite for documentation-only pull requests
+        if: needs.changes.outputs.docs_only == 'true'
+        run: |
+          echo "Documentation-only pull request: the heavy steps are skipped."
+          echo "The full test suite still runs in merge-gate on every PR, and"
+          echo "this job reports test (${GITHUB_MATRIX_VERSION}) so the"
+          echo "required check is never left on Expected."
+        env:
+          GITHUB_MATRIX_VERSION: ${{ matrix.python-version }}
+
       - name: Set up Python
+        if: needs.changes.outputs.docs_only == 'false'
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Prepare Bubblewrap user namespaces
+        if: needs.changes.outputs.docs_only == 'false'
         run: |
           set -euo pipefail
           if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
@@ -82,6 +98,7 @@ jobs:
           fi
 
       - name: Verify Bubblewrap runtime
+        if: needs.changes.outputs.docs_only == 'false'
         run: |
           set -euo pipefail
           if command -v bwrap >/dev/null 2>&1; then
@@ -95,14 +112,17 @@ jobs:
           bwrap --unshare-net --ro-bind / / /bin/true
 
       - name: Install dependencies
+        if: needs.changes.outputs.docs_only == 'false'
         run: |
           python -m pip install --upgrade pip
           pip install --require-hashes -r requirements.lock
 
       - name: Compile Python sources
+        if: needs.changes.outputs.docs_only == 'false'
         run: python -m compileall -q .
 
       - name: Verify Alembic has exactly one canonical head
+        if: needs.changes.outputs.docs_only == 'false'
         run: |
           set -euo pipefail
           heads="$(alembic heads)"
@@ -112,6 +132,7 @@ jobs:
           test "$(printf '%s\n' "$heads" | grep -Ec '\(head\)$')" -eq 1
 
       - name: Verify clean database migration
+        if: needs.changes.outputs.docs_only == 'false'
         env:
           DATABASE_URL: sqlite:///./dor_runtime.db
         run: |
@@ -121,6 +142,7 @@ jobs:
           test -f dor_runtime.db
 
       - name: Run complete test suite with coverage
+        if: needs.changes.outputs.docs_only == 'false'
         env:
           DATABASE_URL: sqlite:///./dor_runtime.db
           DOR_JWT_SECRET_KEY: ci-only-test-secret-change-me
@@ -138,7 +160,7 @@ jobs:
           --cov-report=xml:coverage.xml
 
       - name: Upload coverage report
-        if: matrix.python-version == '3.12'
+        if: needs.changes.outputs.docs_only == 'false' && matrix.python-version == '3.12'
         # The report is informational; the test and coverage threshold steps
         # decide the job. A full artifact storage quota must not fail CI.
         continue-on-error: true
@@ -150,6 +172,7 @@ jobs:
           retention-days: 7
 
       - name: API startup and health smoke test
+        if: needs.changes.outputs.docs_only == 'false'
         env:
           DATABASE_URL: sqlite:///./dor_runtime.db
           DOR_JWT_SECRET_KEY: ci-only-test-secret-change-me
