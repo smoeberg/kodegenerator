@@ -155,7 +155,7 @@ execution/task_council.py:128: error: Argument 3 to "RoleDialogue" has incompati
 execution/task_council.py:128: error: Argument 3 to "RoleDialogue" has incompatible type "**dict[str, int | RoleCatalog | None]"; expected "RoleCatalog | None"  [arg-type]
 execution/task_council.py:128: error: Argument 3 to "RoleDialogue" has incompatible type "**dict[str, int | RoleCatalog | None]"; expected "int"  [arg-type]
 execution/task_council.py:130: error: Argument 2 to "change_input" has incompatible type "Mapping[str, Any] | None"; expected "Mapping[str, Any]"  [arg-type]
-execution/worker_adapter.py:334: error: Need type annotation for "stream" (hint: "stream: list[<type>] = ...")  [var-annotated]
+execution/worker_adapter.py:335: error: Need type annotation for "stream" (hint: "stream: list[<type>] = ...")  [var-annotated]
 generation/requirement_analysis.py:11: error: Library stubs not installed for "yaml"  [import-untyped]
 generation/scaffold_engine.py:104: error: Incompatible types in assignment (expression has type "tuple[ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile]", variable has type "tuple[ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile]")  [assignment]
 infrastructure/persistence/artifact_acceptance_store.py:102: error: No overload variant of "list" matches argument type "object"  [call-overload]
