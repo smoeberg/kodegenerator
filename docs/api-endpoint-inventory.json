@@ -1,5 +1,5 @@
 {
-  "count": 149,
+  "count": 150,
   "endpoints": [
     {
       "method": "GET",
@@ -751,6 +751,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "save_factory",
       "path": "/api/v1/factory/organizations/{organization_id}/factories/{factory_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_forgejo_pr_status",
+      "path": "/api/v1/factory/organizations/{organization_id}/forgejo/pr-status",
       "tags": [
         "factory_runs"
       ]

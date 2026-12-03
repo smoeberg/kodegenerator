@@ -674,6 +674,46 @@ def get_setup(
     }
 
 
+@router.get("/forgejo/pr-status")
+def get_forgejo_pr_status(
+    organization_id: str,
+    repo: str = Query(min_length=1, max_length=200),
+    number: int = Query(ge=1),
+    _: Caller = Depends(_reader),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """Read one Forgejo pull request back into the board (D1, GAP-14/42).
+
+    The stored Forgejo integration supplies URL, owner and the encrypted
+    token; the token never appears in the response, only in request
+    headers to Forgejo. This endpoint reads — it never merges.
+    """
+    from services.forgejo_pr_status import (
+        ForgejoStatusError,
+        fetch_pull_request_status_from_settings,
+    )
+
+    try:
+        pr = fetch_pull_request_status_from_settings(
+            dor.database, organization_id, repo, number
+        )
+    except ForgejoStatusError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    return {
+        "number": pr.number,
+        "state": pr.state,
+        "merged": pr.merged,
+        "title": pr.title,
+        "head_sha": pr.head_sha,
+        "url": pr.url,
+        "checks": [
+            {"context": c.context, "state": c.state, "target_url": c.target_url}
+            for c in pr.checks
+        ],
+        "all_checks_passed": pr.all_checks_passed(),
+    }
+
+
 @router.put("/setup")
 def apply_setup(
     organization_id: str,

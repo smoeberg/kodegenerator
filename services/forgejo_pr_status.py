@@ -140,3 +140,34 @@ def fetch_pull_request_status(
         url=str(pr.get("html_url") or ""),
         checks=tuple(checks),
     )
+
+
+def fetch_pull_request_status_from_settings(
+    database: Any,
+    organization_id: str,
+    repo: str,
+    number: int,
+    *,
+    transport: Transport | None = None,
+) -> PullRequestStatus:
+    """Read one pull request back using the stored Forgejo integration.
+
+    The URL, owner and (encrypted-at-rest) token come from
+    ``services.forgejo.load`` so the GUI transport never handles secrets
+    itself. The token is never returned to callers; it only travels as a
+    request header and is redacted from every error.
+    """
+    from services.forgejo import load as load_forgejo_settings
+
+    config = load_forgejo_settings(database, organization_id)
+    if not config or not config.get("url") or not config.get("owner"):
+        raise ForgejoStatusError("forgejo integration is not configured")
+    token = str(config.get("token") or "") or None
+    return fetch_pull_request_status(
+        str(config["url"]),
+        str(config["owner"]),
+        repo,
+        number,
+        token=token,
+        transport=transport,
+    )
