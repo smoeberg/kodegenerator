@@ -483,6 +483,7 @@ def test_a_milestone_from_main_to_known_good(factory, plan, tmp_path) -> None:
         "coder_started",
         "coder_finished",
         "tests_finished",
+        "handoff_sealed",
         "control_stage",
         "decision",
         "integration_started",

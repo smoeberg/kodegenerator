@@ -41,6 +41,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from domain.factory_work import WriteScope
+from domain.handoff import HandoffContract, HandoffEvidence
 from domain.prompt_registry import prompt
 from domain.role_process import (
     RoleAssignment,
@@ -997,6 +998,31 @@ class PackageLine:
                     exit_code=tests.get("exit_code"),
                     duration_seconds=tests.get("duration_seconds"),
                     reason=tests.get("reason"),
+                )
+            if result.status == "delivered" and result.head_sha:
+                # GAP-30: the handoff to the next role is an explicit, sealed
+                # contract — the evidence it points at, never a narrative.
+                handoff = HandoffContract(
+                    handoff_id=f"{task_id}:a{attempt}",
+                    from_role="coder",
+                    to_role="controller",
+                    package_id=task_id,
+                    inputs=(HandoffEvidence("commit", base_sha),),
+                    outputs=(
+                        HandoffEvidence("commit", result.head_sha),
+                        HandoffEvidence(
+                            "agent_log",
+                            result.log_reference,
+                            result.status,
+                        ),
+                    ),
+                )
+                events.emit(
+                    "handoff_sealed",
+                    f"Forsøg {attempt}: handoff coder → controller forseglet"
+                    f" ({handoff.fingerprint()[:12]})",
+                    attempt=attempt,
+                    handoff=handoff.as_dict(),
                 )
             control = None
             if result.status == "delivered":
