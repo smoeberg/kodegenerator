@@ -72,11 +72,13 @@ def _redact(text: str, token: str | None) -> str:
 
 
 def _default_transport(method: str, url: str, token: str | None) -> tuple[int, Any]:
+    if not url.startswith(("http://", "https://")):
+        raise ForgejoStatusError("forgejo url must use http or https")
     request = urllib.request.Request(url, method=method)
     if token:
         request.add_header("Authorization", f"token {token}")
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with urllib.request.urlopen(request, timeout=15) as response:  # nosec B310 - URL is explicitly restricted to HTTP(S).
             return response.status, json.loads(response.read().decode("utf-8"))
     except Exception as exc:  # noqa: BLE001 - redacted, wrapped below
         raise ForgejoStatusError(_redact(f"forgejo request failed: {exc}", token)) from exc

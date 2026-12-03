@@ -144,3 +144,8 @@ def test_non_200_pull_request_response_raises() -> None:
         fetch_pull_request_status(
             "https://forge.example", "org", "dor", 12, transport=transport
         )
+
+
+def test_rejects_non_http_url() -> None:
+    with pytest.raises(ForgejoStatusError, match="http or https"):
+        fetch_pull_request_status("file:///etc", "org", "dor", 3)
