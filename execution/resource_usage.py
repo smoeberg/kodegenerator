@@ -11,6 +11,7 @@ guessed.
 
 from __future__ import annotations
 
+import os
 import resource
 from collections.abc import Mapping
 from pathlib import Path
@@ -52,9 +53,9 @@ def disk_usage(path: Path) -> dict[str, Any]:
     files = 0
     if not path.is_dir():
         return {}
-    for current, _dirs, names in path.walk():
+    for current, _dirs, names in os.walk(path):
         for name in names:
-            entry = current / name
+            entry = Path(current) / name
             try:
                 if entry.is_symlink():
                     continue
