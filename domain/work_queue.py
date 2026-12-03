@@ -30,6 +30,7 @@ class WorkUnitState(Enum):
     REJECTED = auto()
     APPROVED = auto()
     FAILED = auto()
+    CANCELLED = auto()
 
 
 @dataclass(frozen=True)
