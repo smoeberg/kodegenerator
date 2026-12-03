@@ -690,6 +690,42 @@ def test_the_test_step_reports_what_ran_and_how_long(tmp_path, plan) -> None:
     assert "12.3 s" in event["message"]
 
 
+def test_a_delivered_attempt_seals_an_explicit_handoff(tmp_path, plan) -> None:
+    root, base, pipeline, _, _ = line(tmp_path, ScriptedCoder(GOOD_RULES), [APPROVE], [APPROVE])
+    collector = EventCollector()
+    outcome = deliver_with_events(pipeline, plan, base, events=collector)
+
+    assert outcome["status"] == "passed", outcome["reason"]
+    handoffs = [e for e in collector.events if e["kind"] == "handoff_sealed"]
+    assert len(handoffs) == 1
+    event = handoffs[0]
+    contract = event["data"]["handoff"]
+    assert contract["from_role"] == "coder"
+    assert contract["to_role"] == "controller"
+    assert contract["package_id"] == "module-rules"
+    assert contract["inputs"] == [{"kind": "commit", "reference": base}]
+    assert (
+        contract["outputs"][0]["kind"],
+        contract["outputs"][0]["reference"],
+    ) == ("commit", outcome["head_sha"])
+    assert contract["outputs"][1]["kind"] == "agent_log"
+    assert contract["outputs"][1]["reference"].startswith("sha256:")
+    assert contract["fingerprint"] and len(contract["fingerprint"]) == 64
+    assert contract["fingerprint"][:12] in event["message"]
+    assert event["data"]["attempt"] == 1
+
+
+def test_a_failed_attempt_never_seals_a_handoff(tmp_path, plan) -> None:
+    root, base, pipeline, _, _ = line(
+        tmp_path, ScriptedCoder(None, None), [APPROVE], [APPROVE]
+    )
+    collector = EventCollector()
+    outcome = deliver_with_events(pipeline, plan, base, events=collector)
+
+    assert outcome["status"] != "passed"
+    assert not [e for e in collector.events if e["kind"] == "handoff_sealed"]
+
+
 def test_a_failing_test_step_is_a_warning_on_the_timeline(tmp_path, plan) -> None:
     root, base, pipeline, _, _ = line(
         tmp_path, ScriptedCoder(GOOD_RULES, GOOD_RULES), [APPROVE] * 2, [APPROVE] * 2
