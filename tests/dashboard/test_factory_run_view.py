@@ -14,16 +14,40 @@ from dashboard.factory_run_view import (
     control_matrix,
     event_rows,
     fetch_events,
+    fetch_run_timeline,
     findings_of,
     milestone_review_rows,
     overview,
     package_rows,
     references_in,
+    run_timeline_rows,
     sprint_rows,
 )
 from execution.factory_events import record
 
 REF = "sha256:" + hashlib.sha256(b"log").hexdigest()
+
+ATTEMPTS = [
+    {
+        "package": "module-rules",
+        "sprint": 2,
+        "attempt": 2,
+        "attempt_kind": "rework",
+        "agent": "codex",
+        "model": "gpt-x",
+        "started_at": "2026-12-01T10:00:00",
+        "status": "delivered",
+        "reason": None,
+        "branch": "feat/module-rules",
+        "head_sha": "abc123def4567890",
+        "log_reference": REF,
+        "coder_seconds": 312.5,
+        "tests": {"status": "passed", "argv": ["make", "test"], "duration_seconds": 97.3},
+        "decision": "approved",
+        "decision_reason": "looked good",
+        "finished_at": "2026-12-01T10:07:00",
+    }
+]
 
 STATE = {
     "milestone_id": "M1",
@@ -210,6 +234,74 @@ def test_control_matrix_and_findings_follow_each_attempt() -> None:
     ]
 
 
+def test_run_timeline_rows_show_each_bot_attempt_end_to_end() -> None:
+    attempts = [
+        {
+            "package": "module-rules",
+            "sprint": 2,
+            "attempt": 2,
+            "attempt_kind": "rework",
+            "agent": "codex",
+            "model": "gpt-x",
+            "started_at": "2026-12-01T10:00:00",
+            "status": "delivered",
+            "reason": None,
+            "branch": "feat/module-rules",
+            "head_sha": "abc123def4567890",
+            "log_reference": REF,
+            "coder_seconds": 312.5,
+            "tests": {
+                "status": "passed",
+                "argv": ["make", "test"],
+                "duration_seconds": 97.3,
+            },
+            "decision": "approved",
+            "decision_reason": "looked good",
+            "finished_at": "2026-12-01T10:07:00",
+        },
+        {
+            "package": "module-rules",
+            "sprint": 2,
+            "attempt": 3,
+            "attempt_kind": "first",
+            "agent": "claude-code",
+            "model": "claude-x",
+            "started_at": "2026-12-01T10:08:00",
+            "status": None,
+            "reason": None,
+            "branch": None,
+            "head_sha": None,
+            "log_reference": None,
+            "coder_seconds": None,
+            "tests": None,
+            "decision": None,
+            "decision_reason": None,
+            "finished_at": None,
+        },
+    ]
+
+    rows = run_timeline_rows(attempts)
+
+    assert rows[0] == {
+        "pakke": "module-rules",
+        "sprint": 2,
+        "forsøg": 2,
+        "slags": "rework",
+        "agent": "codex · gpt-x",
+        "status": "✅ delivered",
+        "tests": "passed",
+        "tests sek": 97.3,
+        "kode sek": 312.5,
+        "branch": "feat/module-rules",
+        "head": "abc123def456",
+        "afgørelse": "approved",
+        "årsag": "looked good",
+    }
+    assert rows[1]["status"] == "⏳ åben"
+    assert rows[1]["tests"] == ""
+    assert rows[1]["afgørelse"] == ""
+
+
 def test_events_point_at_their_agent_logs() -> None:
     by_id = {e["event_id"]: e for e in events()}
     assert references_in(by_id[3]) == [REF]
@@ -248,6 +340,19 @@ def test_fetch_events_pages_until_the_log_is_read() -> None:
     )
 
 
+def test_run_timeline_is_read_in_one_request() -> None:
+    client = FakeClient(pages=[{"milestone_id": "M1", "attempts": [{"attempt": 1}]}])
+
+    got = fetch_run_timeline(client, "org-a", "M1")
+
+    assert got == [{"attempt": 1}]
+    assert client.calls[0] == (
+        "/api/v1/factory/organizations/org-a/milestones/M1/run-timeline",
+        None,
+    )
+    assert fetch_run_timeline(FakeClient(pages=[{}]), "org-a", "M1") == []
+
+
 def test_agent_log_view_shows_prompt_stream_and_diff() -> None:
     entry = {
         "role": "coder",
@@ -276,7 +381,7 @@ def test_agent_log_view_shows_prompt_stream_and_diff() -> None:
 def test_the_page_renders_a_run(monkeypatch) -> None:
     from streamlit.testing.v1 import AppTest
 
-    payload = json.dumps({"state": STATE, "events": events()})
+    payload = json.dumps({"state": STATE, "events": events(), "attempts": ATTEMPTS})
 
     def page(payload: str) -> None:
         import json
@@ -299,6 +404,8 @@ def test_the_page_renders_a_run(monkeypatch) -> None:
                     }
                 if path.endswith("/events"):
                     return {"events": data["events"], "last_id": 8}
+                if path.endswith("/run-timeline"):
+                    return {"milestone_id": "M1", "attempts": data["attempts"]}
                 return data["state"]
 
         render_factory_run(Client(), "org-a")
@@ -308,6 +415,7 @@ def test_the_page_renders_a_run(monkeypatch) -> None:
     assert [m.label for m in app.metric][:2] == ["Status", "Pakker flettet"]
     assert app.metric[1].value == "1/2"
     assert any("Seneste hændelse #8" in c.value for c in app.caption)
+    assert any("Hver række er ét botforsøg" in c.value for c in app.caption)
 
 
 def test_the_board_is_offered_the_next_decision_and_nothing_while_waiting() -> None:

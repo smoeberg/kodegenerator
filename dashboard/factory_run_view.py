@@ -16,6 +16,7 @@ LEVEL_ICONS = {"debug": "·", "info": "ℹ️", "warning": "⚠️", "error": "�
 STATUS_ICONS = {
     "merged": "✅",
     "passed": "✅",
+    "delivered": "✅",
     "approved": "✅",
     "corrected": "✅",
     "pending": "⏳",
@@ -90,6 +91,17 @@ def fetch_events(
             break
         cursor = int(page.get("last_id") or batch[-1]["event_id"])
     return events
+
+
+def fetch_run_timeline(
+    client: Any, organization_id: str, milestone_id: str
+) -> list[dict[str, Any]]:
+    return list(
+        client.get(
+            f"{_base(organization_id)}/milestones/{milestone_id}/run-timeline"
+        ).get("attempts")
+        or []
+    )
 
 
 def agent_log(client: Any, organization_id: str, reference: str) -> dict[str, Any]:
@@ -420,6 +432,34 @@ def command_rows(commands: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def run_timeline_rows(attempts: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for a in attempts:
+        tests = a.get("tests") or {}
+        test_status = tests.get("status")
+        reason = a.get("reason") or tests.get("reason") or a.get("decision_reason") or ""
+        agent = a.get("agent")
+        model = a.get("model")
+        rows.append(
+            {
+                "pakke": a.get("package"),
+                "sprint": a.get("sprint"),
+                "forsøg": a.get("attempt"),
+                "slags": a.get("attempt_kind") or "",
+                "agent": " · ".join(str(v) for v in (agent, model) if v),
+                "status": _icon(a.get("status")) if a.get("status") else "⏳ åben",
+                "tests": test_status or "",
+                "tests sek": tests.get("duration_seconds"),
+                "kode sek": a.get("coder_seconds"),
+                "branch": a.get("branch") or "",
+                "head": (a.get("head_sha") or "")[:12],
+                "afgørelse": a.get("decision") or "",
+                "årsag": reason,
+            }
+        )
+    return rows
+
+
 # --------------------------------------------------------------------- #
 # Drawing
 # --------------------------------------------------------------------- #
@@ -455,15 +495,18 @@ def render_factory_run(client: Any, organization_id: str) -> None:
             state = milestone_state(client, organization_id, milestone_id)
             events = fetch_events(client, organization_id, milestone_id)
             commands = list_commands(client, organization_id, milestone_id)
+            timeline = fetch_run_timeline(client, organization_id, milestone_id)
         except DORAPIError as exc:
             st.error(f"Kørslen kunne ikke hentes: {exc}")
             return
-        _render_body(st, client, organization_id, state, events, commands)
+        _render_body(st, client, organization_id, state, events, commands, timeline)
 
     body()
 
 
-def _render_body(st, client, organization_id, state, events, commands=()) -> None:
+def _render_body(
+    st, client, organization_id, state, events, commands=(), timeline=()
+) -> None:
     summary = overview(state)
     cols = st.columns(5)
     cols[0].metric("Status", summary["status"] or "—")
@@ -492,11 +535,12 @@ def _render_body(st, client, organization_id, state, events, commands=()) -> Non
 
     _render_decisions(st, client, organization_id, state, list(commands))
 
-    log_tab, packages_tab, control_tab, findings_tab, milestone_tab, commands_tab = (
+    log_tab, packages_tab, attempts_tab, control_tab, findings_tab, milestone_tab, commands_tab = (
         st.tabs(
             [
                 "Kørselslog",
                 "Sprints og pakker",
+                "Botforsøg",
                 "Kontroller",
                 "Fund",
                 "Afslutning",
@@ -504,6 +548,16 @@ def _render_body(st, client, organization_id, state, events, commands=()) -> Non
             ]
         )
     )
+    with attempts_tab:
+        st.caption(
+            "Hver række er ét botforsøg: hvad der kørte, hvor længe, med hvilket "
+            "testresultat, på hvilken branch — og afgørelsen."
+        )
+        rows = run_timeline_rows(timeline)
+        if rows:
+            st.dataframe(rows, hide_index=True, use_container_width=True)
+        else:
+            st.info("Ingen botforsøg registreret endnu.")
     with commands_tab:
         if commands:
             st.dataframe(
