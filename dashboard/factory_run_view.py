@@ -432,6 +432,28 @@ def command_rows(commands: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def command_feed_rows(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    from execution.command_feed import command_feed
+
+    rows = []
+    for row in command_feed(events):
+        rows.append(
+            {
+                "slags": {"agent": "Agent", "test": "Test", "suite": "Testsuite"}.get(
+                    row["kind"], row["kind"]
+                ),
+                "kommando": row["command"] or "—",
+                "agent": row["agent"] or "",
+                "status": _icon(row["status"]) if row["status"] != "running" else "▶️ running",
+                "startet": (row["started_at"] or "")[:19],
+                "færdig": (row["finished_at"] or "")[:19],
+                "sek": row["duration_seconds"],
+                "exit": row["exit_code"] if row["exit_code"] is not None else "",
+            }
+        )
+    return rows
+
+
 def run_timeline_rows(attempts: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     rows = []
     for a in attempts:
@@ -535,12 +557,13 @@ def _render_body(
 
     _render_decisions(st, client, organization_id, state, list(commands))
 
-    log_tab, packages_tab, attempts_tab, control_tab, findings_tab, milestone_tab, commands_tab = (
+    log_tab, packages_tab, attempts_tab, feed_tab, control_tab, findings_tab, milestone_tab, commands_tab = (
         st.tabs(
             [
                 "Kørselslog",
                 "Sprints og pakker",
                 "Botforsøg",
+                "Kommandofeed",
                 "Kontroller",
                 "Fund",
                 "Afslutning",
@@ -572,6 +595,16 @@ def _render_body(
         st.dataframe(sprint_rows(state), hide_index=True, use_container_width=True)
         st.subheader("Pakker")
         st.dataframe(package_rows(state), hide_index=True, use_container_width=True)
+    with feed_tab:
+        st.caption(
+            "Hver række er én udført kommando i denne kørsel — agenten, testkommandoen og "
+            "testsuiten — med start, varighed og exit. En kommando uden afslutning vises som running."
+        )
+        rows = command_feed_rows(events)
+        if rows:
+            st.dataframe(rows, hide_index=True, use_container_width=True)
+        else:
+            st.info("Ingen kommandoer udført endnu.")
     with control_tab:
         st.caption(
             "Hver række er ét forsøg på en pakke: hvilke kontrolled der bestod, i rækkefølge."

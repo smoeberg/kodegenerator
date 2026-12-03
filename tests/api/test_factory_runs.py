@@ -920,6 +920,118 @@ def test_run_timeline_shows_an_open_attempt_when_the_run_crashes(setup) -> None:
     assert row["branch"] is None and row["log_reference"] is None
 
 
+# --------------------------------------------------------------------- #
+# Command feed: one executed command per row (D1: GAP-35/37)
+# --------------------------------------------------------------------- #
+def test_command_feed_lists_agent_test_and_suite_rows(setup) -> None:
+    from execution.factory_events import record
+
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    store = ApiMilestoneStore(api)
+    store.create({"milestone_id": "M11", "status": "running", "packages": {}})
+    api.send_events(
+        [
+            record(
+                "coder_started",
+                "Forsøg 1 (initial): claude-code",
+                milestone_id="M11",
+                package="module-a",
+                attempt=1,
+                attempt_kind="initial",
+                agent="claude-code",
+            ),
+            record(
+                "coder_finished",
+                "Forsøg 1: delivered, 12,0 s",
+                milestone_id="M11",
+                package="module-a",
+                attempt=1,
+                status="delivered",
+                job={"seconds": 12.0},
+            ),
+            record(
+                "tests_finished",
+                "Forsøg 1: tests passed (8.4 s)",
+                milestone_id="M11",
+                package="module-a",
+                attempt=1,
+                status="passed",
+                argv=["make", "test"],
+                exit_code=0,
+                duration_seconds=8.4,
+            ),
+            record(
+                "suite_started",
+                "Hele testsuiten kører",
+                milestone_id="M11",
+                head_sha="a" * 40,
+            ),
+            record(
+                "suite_finished",
+                "Hele testsuiten: passed (exit 0)",
+                milestone_id="M11",
+                status="passed",
+                exit_code=0,
+            ),
+        ]
+    )
+    reader = {"Authorization": "Bearer token-carol"}
+    feed = client.get(
+        f"{base()}/milestones/M11/command-feed", headers=reader
+    ).json()["commands"]
+
+    assert [(row["kind"], row["status"]) for row in feed] == [
+        ("agent", "delivered"),
+        ("test", "passed"),
+        ("suite", "passed"),
+    ]
+    assert feed[1]["command"] == "make test"
+    assert feed[1]["duration_seconds"] == 8.4
+    assert feed[1]["agent"] == "claude-code"
+
+
+def test_command_feed_shows_a_hung_command_as_running(setup) -> None:
+    from execution.factory_events import record
+
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    store = ApiMilestoneStore(api)
+    store.create({"milestone_id": "M12", "status": "running", "packages": {}})
+    api.send_events(
+        [
+            record(
+                "coder_started",
+                "Forsøg 1 (initial): claude-code",
+                milestone_id="M12",
+                package="module-a",
+                attempt=1,
+                attempt_kind="initial",
+                agent="claude-code",
+            ),
+        ]
+    )
+    reader = {"Authorization": "Bearer token-carol"}
+    feed = client.get(
+        f"{base()}/milestones/M12/command-feed", headers=reader
+    ).json()["commands"]
+
+    assert len(feed) == 1
+    assert feed[0]["status"] == "running"
+    assert feed[0]["finished_at"] is None
+
+
+def test_command_feed_requires_membership(setup) -> None:
+    client, _ = setup
+    response = client.get(
+        f"{base('org-b')}/milestones/M1/command-feed",
+        headers={"Authorization": "Bearer token-carol"},
+    )
+    assert response.status_code == 403
+
+
 def test_run_timeline_requires_membership(setup) -> None:
     client, _ = setup
     register(client)

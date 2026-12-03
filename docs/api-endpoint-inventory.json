@@ -1,5 +1,5 @@
 {
-  "count": 151,
+  "count": 152,
   "endpoints": [
     {
       "method": "GET",
@@ -796,6 +796,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "put_milestone",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_command_feed",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/command-feed",
       "tags": [
         "factory_runs"
       ]
