@@ -972,6 +972,32 @@ class PackageLine:
                 log_reference=result.log_reference,
                 job=job,
             )
+            tests = result.agent_job.get("tests")
+            if tests:
+                # The board follows the test step as its own timeline entry
+                # (GAP-35/37): what ran, how long it took, what it decided.
+                tests_status = tests.get("status")
+                events.emit(
+                    "tests_finished",
+                    f"Fors\u00f8g {attempt}: tests {tests_status}"
+                    + (
+                        f" ({tests.get('duration_seconds')} s)"
+                        if tests.get("duration_seconds") is not None
+                        else f" ({tests.get('reason')})"
+                        if tests.get("reason")
+                        else ""
+                    ),
+                    level="info"
+                    if tests_status in ("passed", "not_run")
+                    else "warning",
+                    attempt=attempt,
+                    status=tests_status,
+                    argv=tests.get("argv") or [],
+                    source=tests.get("source"),
+                    exit_code=tests.get("exit_code"),
+                    duration_seconds=tests.get("duration_seconds"),
+                    reason=tests.get("reason"),
+                )
             control = None
             if result.status == "delivered":
                 control = self._control.check(
