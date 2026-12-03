@@ -25,6 +25,7 @@ def test_required_work_unit_states_exist() -> None:
         "REJECTED",
         "APPROVED",
         "FAILED",
+        "CANCELLED",
     }
 
 
