@@ -21,8 +21,8 @@
     }
   },
   "summary": {
-    "total": 149,
-    "covered": 91,
+    "total": 150,
+    "covered": 92,
     "planned": 16,
     "internal": 42
   },
@@ -957,6 +957,13 @@
       "surface": "fabrik",
       "status": "covered",
       "capability": "Fabrik: fabrikker og skabeloner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/forgejo/pr-status",
+      "surface": "fabrik",
+      "status": "covered",
+      "capability": "Fabrik: Forgejo PR-status læst tilbage til bestillingen"
     },
     {
       "method": "GET",
