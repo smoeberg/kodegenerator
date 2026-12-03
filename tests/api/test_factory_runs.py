@@ -722,3 +722,62 @@ def test_start_merge_and_take_change_can_be_ordered(setup) -> None:
     assert change["payload"] == {"workflow_id": "wf-2"}
     with pytest.raises(FactoryRunNotFound):
         store.request_command("org-a", "M10", "take_change", {"workflow_id": "wf-2"}, "alice")
+
+
+# --------------------------------------------------------------------- #
+# Forgejo PR read-back (D1: GAP-14/42)
+# --------------------------------------------------------------------- #
+def test_forgejo_pr_status_requires_configured_integration(setup) -> None:
+    client, _ = setup
+    response = client.get(
+        f"{base()}/forgejo/pr-status",
+        params={"repo": "dor", "number": 7},
+        headers={"Authorization": "Bearer token-alice"},
+    )
+    assert response.status_code == 502
+    assert "not configured" in response.json()["detail"]
+
+
+def test_forgejo_pr_status_returns_normalized_state_without_secrets(
+    setup, monkeypatch
+) -> None:
+    import services.forgejo_pr_status
+    from services.forgejo_pr_status import CheckStatus, PullRequestStatus
+
+    monkeypatch.setattr(
+        services.forgejo_pr_status,
+        "fetch_pull_request_status_from_settings",
+        lambda *args, **kwargs: PullRequestStatus(
+            number=7,
+            state="open",
+            merged=False,
+            title="feat: dialog",
+            head_sha="a" * 40,
+            url="https://forge.example/org/dor/pulls/7",
+            checks=(CheckStatus(context="test", state="success"),),
+        ),
+    )
+    client, _ = setup
+    response = client.get(
+        f"{base()}/forgejo/pr-status",
+        params={"repo": "dor", "number": 7},
+        headers={"Authorization": "Bearer token-alice"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["number"] == 7 and body["state"] == "open"
+    assert body["all_checks_passed"] is True
+    assert body["checks"] == [
+        {"context": "test", "state": "success", "target_url": ""}
+    ]
+    assert "token" not in body
+
+
+def test_forgejo_pr_status_requires_membership(setup) -> None:
+    client, _ = setup
+    response = client.get(
+        f"{base('org-b')}/forgejo/pr-status",
+        params={"repo": "dor", "number": 7},
+        headers={"Authorization": "Bearer token-carol"},
+    )
+    assert response.status_code == 403

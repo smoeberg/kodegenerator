@@ -386,10 +386,18 @@ class WorkerAdapter:
         log_store: FileAgentLogStore,
         *,
         runner: Callable[..., AgentRun] = run_agent,
+        test_runner: Callable[[Path], Mapping[str, Any] | None] | None = None,
     ) -> None:
         self._workspaces = workspaces
         self._logs = log_store
         self._runner = runner
+        self._test_runner = test_runner or self._default_test_runner
+
+    @staticmethod
+    def _default_test_runner(root: Path) -> dict[str, Any] | None:
+        from services.test_runner import run_tests_as_dict
+
+        return run_tests_as_dict(root)
 
     def run(
         self,
@@ -440,6 +448,7 @@ class WorkerAdapter:
         started = _now()
         run: AgentRun | None = None
         status, reason, attestation, diff = "failed", None, None, ""
+        tests: Mapping[str, Any] | None = None
         try:
             run = self._runner(
                 command,
@@ -457,6 +466,12 @@ class WorkerAdapter:
                 status, reason, attestation, diff = self._collect(
                     workspace, scope, package, base_sha
                 )
+                if status == "delivered":
+                    tests = self._gate_on_tests(workspace.path)
+                    if tests["status"] not in ("passed", "not_run"):
+                        status = "failed"
+                        detail = tests.get("reason") or f"exit {tests.get('exit_code')}"
+                        reason = f"tests {tests['status']}: {detail}"
         except WorkerAdapterError as exc:
             reason = str(exc)
         finally:
@@ -486,6 +501,7 @@ class WorkerAdapter:
                     "stderr": run.stderr if run else "",
                     "exit_code": run.exit_code if run else None,
                     "diff": diff,
+                    "tests": dict(tests) if tests else None,
                     "status": status,
                     "reason": reason,
                     "started_at": started.isoformat(),
@@ -528,8 +544,23 @@ class WorkerAdapter:
                     "reason": reason,
                     "attempt": attempt,
                 },
+                "tests": dict(tests) if tests else None,
             },
         )
+
+    def _gate_on_tests(self, root: Path) -> Mapping[str, Any]:
+        """Run the project's own tests in the workspace (GAP-18/24).
+
+        Fail-closed: no discovered command is recorded as ``not_run`` —
+        never as a pass. A failing or timed-out run rejects the delivery.
+        """
+        try:
+            outcome = self._test_runner(root)
+        except Exception as exc:  # noqa: BLE001 - a broken runner must not mark a delivery green
+            return {"status": "error", "reason": str(exc)}
+        if outcome is None:
+            return {"status": "not_run", "reason": "no test command discovered"}
+        return outcome
 
     def _collect(
         self, workspace, scope: WriteScope, package: Mapping[str, Any], base_sha: str

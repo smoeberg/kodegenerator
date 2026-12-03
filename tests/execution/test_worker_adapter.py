@@ -416,3 +416,86 @@ def test_agent_logs_are_kept_per_organization(tmp_path) -> None:
     for bad in ("", "../org-1", "org/1", ".hidden"):
         with pytest.raises(TenantPathError):
             FileAgentLogStore(tmp_path, bad)
+
+
+# --------------------------------------------------------------------- #
+# Test gating (D1: GAP-18/24)
+# --------------------------------------------------------------------- #
+def _runner_with(status: str, exit_code: int | None):
+    return lambda root: {
+        "argv": ["make", "test"],
+        "source": "Makefile: test target",
+        "status": status,
+        "exit_code": exit_code,
+        "duration_seconds": 1.5,
+        "output_tail": "3 passed",
+    }
+
+
+def test_failing_test_run_rejects_the_delivery(setup, plan) -> None:
+    _, base, bin_dir, store, adapter = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+    adapter._test_runner = _runner_with("failed", 1)
+    result = run(adapter, plan, base)
+
+    assert result.status == "failed"
+    assert result.reason and result.reason.startswith("tests failed")
+    assert "exit 1" in result.reason
+    assert result.branch is None
+    log = store.get(result.log_reference)
+    assert log["status"] == "failed"
+    assert log["tests"]["status"] == "failed"
+    assert result.agent_job["tests"]["status"] == "failed"
+
+
+def test_timed_out_test_run_rejects_the_delivery(setup, plan) -> None:
+    _, base, bin_dir, _, adapter = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+    adapter._test_runner = _runner_with("timed_out", None)
+    result = run(adapter, plan, base)
+
+    assert result.status == "failed"
+    assert result.reason and result.reason.startswith("tests timed_out")
+
+
+def test_broken_test_runner_is_an_error_not_a_pass(setup, plan) -> None:
+    _, base, bin_dir, store, adapter = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+
+    def broken(root):
+        raise RuntimeError("venv missing")
+
+    adapter._test_runner = broken
+    result = run(adapter, plan, base)
+
+    assert result.status == "failed"
+    assert result.reason and result.reason.startswith("tests error")
+    assert "venv missing" in result.reason
+    assert store.get(result.log_reference)["tests"]["status"] == "error"
+
+
+def test_passing_test_run_is_recorded_with_the_delivery(setup, plan) -> None:
+    _, base, bin_dir, store, adapter = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+    adapter._test_runner = _runner_with("passed", 0)
+    result = run(adapter, plan, base)
+
+    assert result.status == "delivered", result.reason
+    log = store.get(result.log_reference)
+    assert log["tests"]["status"] == "passed"
+    assert log["tests"]["argv"] == ["make", "test"]
+    assert result.agent_job["tests"]["duration_seconds"] == 1.5
+
+
+def test_no_test_command_is_recorded_as_not_run_never_a_pass(setup, plan) -> None:
+    root, base, bin_dir, store, _ = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+    adapter = WorkerAdapter(FactoryWorkspaceManager(root), store)
+    result = run(adapter, plan, base)
+
+    assert result.status == "delivered", result.reason
+    log = store.get(result.log_reference)
+    assert log["tests"] == {
+        "status": "not_run",
+        "reason": "no test command discovered",
+    }

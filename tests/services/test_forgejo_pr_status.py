@@ -149,3 +149,55 @@ def test_non_200_pull_request_response_raises() -> None:
 def test_rejects_non_http_url() -> None:
     with pytest.raises(ForgejoStatusError, match="http or https"):
         fetch_pull_request_status("file:///etc", "org", "dor", 3)
+
+
+def test_settings_based_fetch_uses_stored_config(monkeypatch) -> None:
+    import services.forgejo
+    from services.forgejo_pr_status import fetch_pull_request_status_from_settings
+
+    captured: list[tuple[str, str | None]] = []
+
+    def transport(method: str, url: str, token: str | None):
+        captured.append((url, token))
+        return (
+            200,
+            {
+                "number": 9,
+                "state": "open",
+                "merged": False,
+                "title": "feat: read-back",
+                "html_url": "https://forge.example/org/dor/pulls/9",
+                "head": {"sha": "c" * 40},
+            },
+        )
+
+    monkeypatch.setattr(
+        services.forgejo,
+        "load",
+        lambda database, organization_id: {
+            "url": "https://forge.example",
+            "owner": "org",
+            "token": "stored-secret",
+        },
+    )
+    status = fetch_pull_request_status_from_settings(
+        object(), "org-a", "dor", 9, transport=transport
+    )
+    assert status.number == 9 and status.state == "open"
+    urls = [url for url, _ in captured]
+    assert any(url.endswith("/org/dor/pulls/9") for url in urls)
+    assert all(token == "stored-secret" for _, token in captured)
+
+
+def test_settings_based_fetch_requires_configuration(monkeypatch) -> None:
+    import services.forgejo
+    from services.forgejo_pr_status import (
+        ForgejoStatusError,
+        fetch_pull_request_status_from_settings,
+    )
+
+    monkeypatch.setattr(
+        services.forgejo, "load", lambda database, organization_id: None
+    )
+    with pytest.raises(ForgejoStatusError, match="not configured"):
+        fetch_pull_request_status_from_settings(object(), "org-a", "dor", 9)
