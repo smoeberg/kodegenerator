@@ -3,7 +3,8 @@
 > **HISTORISK DOKUMENT (markeret 1. december 2026).** Denne plan (v14) er
 > erstattet som styrende implementeringsplan af *DOR – Færdiggørelsesplan
 > v3.0* (1. december 2026, fase A–H med bølgeplan, leverance-PR'er og
-> beslutningsark). Læs ikke denne plan som aktuel status: dens faseinddeling
+> beslutningsark) — ligger nu i repoet som
+> `docs/plan/FAERDIGGOERELSESPLAN_V3.md`. Læs ikke denne plan som aktuel status: dens faseinddeling
 > og beslutningsnumre er forældede. Arkiveret her, så repoet ikke præsenterer
 > udviklingsagenter for to modstridende versioner af planen.
 
