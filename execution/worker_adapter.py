@@ -40,6 +40,7 @@ from typing import Any
 from domain.factory_work import WriteScope
 from domain.prompt_registry import prompt as prompt_for
 from services.agent_log_store import FileAgentLogStore
+from services.error_classification import classify_test_failure
 from services.factory_workspace import FactoryWorkspaceError, FactoryWorkspaceManager
 
 CODER_ROLE = "coder"
@@ -471,7 +472,8 @@ class WorkerAdapter:
                     if tests["status"] not in ("passed", "not_run"):
                         status = "failed"
                         detail = tests.get("reason") or f"exit {tests.get('exit_code')}"
-                        reason = f"tests {tests['status']}: {detail}"
+                        origin = classify_test_failure(tests).origin.name.lower()
+                        reason = f"tests {tests['status']} [{origin}]: {detail}"
         except WorkerAdapterError as exc:
             reason = str(exc)
         finally:
