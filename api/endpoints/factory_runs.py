@@ -454,6 +454,7 @@ def get_run_timeline(
                 "head_sha": None,
                 "log_reference": None,
                 "coder_seconds": None,
+                "resources": None,
                 "tests": None,
                 "decision": None,
                 "decision_reason": None,
@@ -472,6 +473,7 @@ def get_run_timeline(
                 head_sha=data.get("head_sha"),
                 log_reference=data.get("log_reference"),
                 coder_seconds=job.get("seconds"),
+                resources=job.get("resources"),
                 tests=job.get("tests"),
                 finished_at=event.get("at"),
             )

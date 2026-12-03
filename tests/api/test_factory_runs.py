@@ -823,6 +823,13 @@ def test_run_timeline_groups_one_attempt_per_row_with_tests_and_decision(setup) 
                     "started_at": "2026-12-03T10:00:00+00:00",
                     "finished_at": "2026-12-03T10:00:12+00:00",
                     "seconds": 12.0,
+                    "resources": {
+                        "execution_id": "wf-9",
+                        "cpu_seconds": 4.31,
+                        "max_rss_kb": 1048576,
+                        "disk_bytes": 52428800,
+                        "disk_files": 312,
+                    },
                     "tests": {
                         "argv": ["make", "test"],
                         "source": "Makefile: test target",
@@ -868,6 +875,13 @@ def test_run_timeline_groups_one_attempt_per_row_with_tests_and_decision(setup) 
     assert row["status"] == "delivered"
     assert row["branch"] == "factory/module-a-a1"
     assert row["coder_seconds"] == 12.0
+    assert row["resources"] == {
+        "execution_id": "wf-9",
+        "cpu_seconds": 4.31,
+        "max_rss_kb": 1048576,
+        "disk_bytes": 52428800,
+        "disk_files": 312,
+    }
     assert row["tests"] == {
         "argv": ["make", "test"],
         "source": "Makefile: test target",

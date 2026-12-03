@@ -245,6 +245,23 @@ def test_delivered_package_is_committed_attested_and_logged(setup, plan) -> None
     assert len(log["stream"]) == 2
 
 
+def test_a_run_captures_its_own_resources_tied_to_the_run_id(setup, plan) -> None:
+    """GAP-38: CPU and peak RSS of the agent's child, the workspace footprint
+    on disk — all tied to the execution id, no estimates."""
+    _, base, bin_dir, _, adapter = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+    result = run(adapter, plan, base)
+
+    assert result.status == "delivered", result.reason
+    resources = result.agent_job["resources"]
+    assert resources["execution_id"] == "wf-1"
+    assert resources["cpu_seconds"] >= 0.0
+    assert resources["max_rss_kb"] >= 0.0
+    # The fake agent left two files in the worktree before it was removed.
+    assert resources["disk_files"] >= 2
+    assert resources["disk_bytes"] > 0
+
+
 def test_writing_outside_the_scope_rejects_the_delivery(setup, plan) -> None:
     _, base, bin_dir, store, adapter = setup
     fake_agent(

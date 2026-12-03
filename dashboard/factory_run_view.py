@@ -454,6 +454,14 @@ def command_feed_rows(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any
     return rows
 
 
+def _mb(value: Any, source: str = "kib") -> float | None:
+    """KiB or bytes to MB, one decimal; nothing observed stays blank."""
+    if value is None:
+        return None
+    scale = 1024 if source == "kib" else 1024 * 1024
+    return round(float(value) / scale, 1)
+
+
 def run_timeline_rows(attempts: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     rows = []
     for a in attempts:
@@ -473,6 +481,11 @@ def run_timeline_rows(attempts: Iterable[Mapping[str, Any]]) -> list[dict[str, A
                 "tests": test_status or "",
                 "tests sek": tests.get("duration_seconds"),
                 "kode sek": a.get("coder_seconds"),
+                "cpu sek": (a.get("resources") or {}).get("cpu_seconds"),
+                "maks ram MB": _mb((a.get("resources") or {}).get("max_rss_kb")),
+                "disk MB": _mb(
+                    (a.get("resources") or {}).get("disk_bytes"), source="bytes"
+                ),
                 "branch": a.get("branch") or "",
                 "head": (a.get("head_sha") or "")[:12],
                 "afgørelse": a.get("decision") or "",

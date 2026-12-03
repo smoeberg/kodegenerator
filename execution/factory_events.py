@@ -196,6 +196,7 @@ def job_summary(job: Mapping[str, Any] | None) -> dict[str, Any]:
         "started_at": job.get("started_at"),
         "finished_at": job.get("finished_at"),
         "usage": job.get("usage"),
+        "resources": job.get("resources"),
         "status": provenance.get("status") or job.get("status"),
         "reason": provenance.get("reason"),
         "log_reference": provenance.get("log_reference") or job.get("log_reference"),
