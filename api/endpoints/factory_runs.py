@@ -497,6 +497,27 @@ def get_run_timeline(
     return {"milestone_id": milestone_id, "attempts": attempts}
 
 
+@router.get("/milestones/{milestone_id}/command-feed")
+def get_command_feed(
+    organization_id: str,
+    milestone_id: str,
+    limit: int = Query(default=2000, ge=1, le=2000),
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """One row per executed command in this run (D1, GAP-35/37).
+
+    A pure read-model over the recorded events: the coder agent, the
+    workspace test command and the integrated milestone suite, each with
+    start, finish, duration and exit. An event without its closing
+    counterpart is reported as running, so a hung command stays visible.
+    """
+    from execution.command_feed import command_feed
+
+    events = store.list_events(organization_id, milestone_id, limit=limit)
+    return {"milestone_id": milestone_id, "commands": command_feed(events)}
+
+
 # --------------------------------------------------------------------- #
 # Immutable execution evidence
 # --------------------------------------------------------------------- #
