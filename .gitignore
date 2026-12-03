@@ -35,3 +35,6 @@ coverage.xml
 
 # Mypy baseline gate cache
 .mypy-gate-cache/
+
+# Persistent bot workspaces (D1)
+var/bot-workspaces/
