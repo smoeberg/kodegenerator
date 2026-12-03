@@ -781,3 +781,150 @@ def test_forgejo_pr_status_requires_membership(setup) -> None:
         headers={"Authorization": "Bearer token-carol"},
     )
     assert response.status_code == 403
+
+
+# --------------------------------------------------------------------- #
+# Run timeline: one bot attempt per row (D1: GAP-34/40/41/42)
+# --------------------------------------------------------------------- #
+def test_run_timeline_groups_one_attempt_per_row_with_tests_and_decision(setup) -> None:
+    from execution.factory_events import record
+
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    store = ApiMilestoneStore(api)
+    store.create({"milestone_id": "M9", "status": "running", "packages": {}})
+    api.send_events(
+        [
+            record("package_started", "start", milestone_id="M9", package="module-a"),
+            record(
+                "coder_started",
+                "Forsøg 1 (initial): claude-code",
+                milestone_id="M9",
+                package="module-a",
+                attempt=1,
+                attempt_kind="initial",
+                agent="claude-code",
+                model=None,
+            ),
+            record(
+                "coder_finished",
+                "Forsøg 1: delivered, 12,0 s",
+                milestone_id="M9",
+                package="module-a",
+                attempt=1,
+                status="delivered",
+                reason=None,
+                branch="factory/module-a-a1",
+                head_sha="a" * 40,
+                log_reference="sha256:" + "1" * 64,
+                job={
+                    "role": "coder",
+                    "started_at": "2026-12-03T10:00:00+00:00",
+                    "finished_at": "2026-12-03T10:00:12+00:00",
+                    "seconds": 12.0,
+                    "tests": {
+                        "argv": ["make", "test"],
+                        "source": "Makefile: test target",
+                        "status": "passed",
+                        "exit_code": 0,
+                        "duration_seconds": 8.4,
+                    },
+                },
+            ),
+            record(
+                "tests_finished",
+                "Forsøg 1: tests passed (8.4 s)",
+                milestone_id="M9",
+                package="module-a",
+                attempt=1,
+                status="passed",
+                argv=["make", "test"],
+                source="Makefile: test target",
+                exit_code=0,
+                duration_seconds=8.4,
+            ),
+            record(
+                "decision",
+                "Forsøg 1: passed",
+                milestone_id="M9",
+                package="module-a",
+                attempt=1,
+                decision="passed",
+                reason="all controls passed",
+            ),
+        ]
+    )
+    reader = {"Authorization": "Bearer token-carol"}
+    timeline = client.get(
+        f"{base()}/milestones/M9/run-timeline", headers=reader
+    ).json()
+    attempts = timeline["attempts"]
+    assert len(attempts) == 1
+    row = attempts[0]
+    assert row["package"] == "module-a"
+    assert row["attempt"] == 1 and row["attempt_kind"] == "initial"
+    assert row["agent"] == "claude-code" and row["model"] is None
+    assert row["status"] == "delivered"
+    assert row["branch"] == "factory/module-a-a1"
+    assert row["coder_seconds"] == 12.0
+    assert row["tests"] == {
+        "argv": ["make", "test"],
+        "source": "Makefile: test target",
+        "status": "passed",
+        "exit_code": 0,
+        "duration_seconds": 8.4,
+    }
+    assert row["decision"] == "passed" and row["decision_reason"] == "all controls passed"
+    assert row["finished_at"]
+
+
+def test_run_timeline_shows_an_open_attempt_when_the_run_crashes(setup) -> None:
+    from execution.factory_events import record
+
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    store = ApiMilestoneStore(api)
+    store.create({"milestone_id": "M10", "status": "running", "packages": {}})
+    api.send_events(
+        [
+            record(
+                "coder_started",
+                "Forsøg 1 (initial): claude-code",
+                milestone_id="M10",
+                attempt=1,
+                attempt_kind="initial",
+                agent="claude-code",
+            ),
+            record(
+                "coder_finished",
+                "Forsøg 1: failed (agent exited with code 1)",
+                milestone_id="M10",
+                attempt=1,
+                level="warning",
+                status="failed",
+                reason="agent exited with code 1",
+            ),
+        ]
+    )
+    reader = {"Authorization": "Bearer token-carol"}
+    timeline = client.get(
+        f"{base()}/milestones/M10/run-timeline", headers=reader
+    ).json()
+    attempts = timeline["attempts"]
+    assert len(attempts) == 1
+    row = attempts[0]
+    assert row["status"] == "failed" and row["reason"] == "agent exited with code 1"
+    assert row["tests"] is None and row["decision"] is None
+    assert row["branch"] is None and row["log_reference"] is None
+
+
+def test_run_timeline_requires_membership(setup) -> None:
+    client, _ = setup
+    register(client)
+    response = client.get(
+        f"{base('org-b')}/milestones/M1/run-timeline",
+        headers={"Authorization": "Bearer token-carol"},
+    )
+    assert response.status_code == 403
