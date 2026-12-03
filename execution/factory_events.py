@@ -199,6 +199,7 @@ def job_summary(job: Mapping[str, Any] | None) -> dict[str, Any]:
         "status": provenance.get("status") or job.get("status"),
         "reason": provenance.get("reason"),
         "log_reference": provenance.get("log_reference") or job.get("log_reference"),
+        "tests": job.get("tests"),
     }
     try:
         start = datetime.fromisoformat(str(summary["started_at"]))

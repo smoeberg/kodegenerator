@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from execution.factory_events import record
 from execution.package_control import (
     AgentChoice,
     PackageControl,
@@ -620,3 +621,103 @@ def test_the_control_itself_rechecks_the_test_designers_producer(tmp_path) -> No
         )
         is None
     )
+
+
+# --------------------------------------------------------------------- #
+# The test step on the board timeline (D1: GAP-35/37)
+# --------------------------------------------------------------------- #
+class EventCollector:
+    """Records events the way the board's event sink does."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    def emit(self, kind: str, message: str, *, level: str = "info", **data: Any) -> None:
+        self.events.append(record(kind, message, level=level, **data))
+
+    def bind(self, **context: Any) -> "EventCollector":
+        return self
+
+
+def deliver_with_events(pipeline, plan, base, task_id="module-rules", events=None):
+    return pipeline.deliver(
+        package(plan, task_id),
+        contracts(),
+        KRAVSPEC,
+        coder=AgentChoice("claude-code", "sk-a"),
+        base_sha=base,
+        execution_id="wf-1",
+        organization_id="org-1",
+        actor_id="pm",
+        events=events,
+    )
+
+
+def test_the_test_step_appears_on_the_timeline_as_not_run(tmp_path, plan) -> None:
+    root, base, pipeline, _, _ = line(tmp_path, ScriptedCoder(GOOD_RULES), [APPROVE], [APPROVE])
+    collector = EventCollector()
+    outcome = deliver_with_events(pipeline, plan, base, events=collector)
+
+    assert outcome["status"] == "passed", outcome["reason"]
+    test_events = [e for e in collector.events if e["kind"] == "tests_finished"]
+    assert len(test_events) == 1
+    event = test_events[0]
+    assert event["data"]["status"] == "not_run"
+    assert event["data"]["reason"] == "no test command discovered"
+    assert event["level"] == "info"
+
+
+def test_the_test_step_reports_what_ran_and_how_long(tmp_path, plan) -> None:
+    root, base, pipeline, _, _ = line(tmp_path, ScriptedCoder(GOOD_RULES), [APPROVE], [APPROVE])
+    pipeline._adapter._test_runner = lambda root: {
+        "argv": ["make", "test"],
+        "source": "Makefile: test target",
+        "status": "passed",
+        "exit_code": 0,
+        "duration_seconds": 12.3,
+        "output_tail": "5 passed",
+    }
+    collector = EventCollector()
+    outcome = deliver_with_events(pipeline, plan, base, events=collector)
+
+    assert outcome["status"] == "passed", outcome["reason"]
+    event = next(e for e in collector.events if e["kind"] == "tests_finished")
+    assert event["data"]["status"] == "passed"
+    assert event["data"]["argv"] == ["make", "test"]
+    assert event["data"]["source"] == "Makefile: test target"
+    assert event["data"]["duration_seconds"] == 12.3
+    assert event["level"] == "info"
+    assert "12.3 s" in event["message"]
+
+
+def test_a_failing_test_step_is_a_warning_on_the_timeline(tmp_path, plan) -> None:
+    root, base, pipeline, _, _ = line(
+        tmp_path, ScriptedCoder(GOOD_RULES, GOOD_RULES), [APPROVE] * 2, [APPROVE] * 2
+    )
+    pipeline._adapter._test_runner = lambda root: {
+        "argv": ["make", "test"],
+        "source": "Makefile: test target",
+        "status": "failed",
+        "exit_code": 1,
+        "duration_seconds": 4.0,
+        "output_tail": "1 failed",
+    }
+    collector = EventCollector()
+    outcome = deliver_with_events(pipeline, plan, base, events=collector)
+
+    assert outcome["status"] == "escalated"
+    test_events = [e for e in collector.events if e["kind"] == "tests_finished"]
+    assert len(test_events) == 2  # both attempts ran the tests
+    assert all(e["data"]["status"] == "failed" for e in test_events)
+    assert all(e["data"]["exit_code"] == 1 for e in test_events)
+    assert all(e["level"] == "warning" for e in test_events)
+
+
+def test_no_test_step_event_when_the_agent_never_delivered(tmp_path, plan) -> None:
+    root, base, pipeline, _, _ = line(
+        tmp_path, ScriptedCoder(None, None), [APPROVE], [APPROVE]
+    )
+    collector = EventCollector()
+    deliver_with_events(pipeline, plan, base, events=collector)
+
+    assert all(e["kind"] != "tests_finished" for e in collector.events)
