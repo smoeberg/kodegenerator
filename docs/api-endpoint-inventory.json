@@ -1,5 +1,5 @@
 {
-  "count": 150,
+  "count": 151,
   "endpoints": [
     {
       "method": "GET",
@@ -832,6 +832,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "list_execution_receipts",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/execution-receipts",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_run_timeline",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/run-timeline",
       "tags": [
         "factory_runs"
       ]

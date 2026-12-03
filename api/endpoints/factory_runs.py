@@ -417,6 +417,86 @@ def list_events(
     return {"events": events, "last_id": events[-1]["event_id"] if events else after_id}
 
 
+@router.get("/milestones/{milestone_id}/run-timeline")
+def get_run_timeline(
+    organization_id: str,
+    milestone_id: str,
+    limit: int = Query(default=2000, ge=1, le=2000),
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """One bot attempt per row: what ran, when, with which result, on which
+    branch (D1, GAP-34/40/41/42).
+
+    A pure read-model over the recorded events \u2014 nothing is recomputed or
+    interpreted here. An attempt without a closing decision is returned as
+    an open attempt, so a crashed run is still visible.
+    """
+    events = store.list_events(organization_id, milestone_id, limit=limit)
+    attempts: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for event in events:
+        data = event.get("data") or {}
+        kind = event.get("kind")
+        attempt = data.get("attempt")
+        if kind == "coder_started":
+            current = {
+                "package": event.get("package"),
+                "sprint": event.get("sprint"),
+                "attempt": attempt,
+                "attempt_kind": data.get("attempt_kind"),
+                "agent": data.get("agent"),
+                "model": data.get("model"),
+                "started_at": event.get("at"),
+                "status": None,
+                "reason": None,
+                "branch": None,
+                "head_sha": None,
+                "log_reference": None,
+                "coder_seconds": None,
+                "tests": None,
+                "decision": None,
+                "decision_reason": None,
+                "finished_at": None,
+            }
+            attempts.append(current)
+            continue
+        if current is None or attempt != current.get("attempt"):
+            continue
+        if kind == "coder_finished":
+            job = data.get("job") or {}
+            current.update(
+                status=data.get("status"),
+                reason=data.get("reason"),
+                branch=data.get("branch"),
+                head_sha=data.get("head_sha"),
+                log_reference=data.get("log_reference"),
+                coder_seconds=job.get("seconds"),
+                tests=job.get("tests"),
+                finished_at=event.get("at"),
+            )
+        elif kind == "tests_finished":
+            current["tests"] = {
+                key: data.get(key)
+                for key in (
+                    "status",
+                    "argv",
+                    "source",
+                    "exit_code",
+                    "duration_seconds",
+                    "reason",
+                )
+                if data.get(key) is not None
+            }
+            current["finished_at"] = event.get("at")
+        elif kind == "decision":
+            current["decision"] = data.get("decision")
+            current["decision_reason"] = data.get("reason")
+            current["finished_at"] = event.get("at")
+            current = None
+    return {"milestone_id": milestone_id, "attempts": attempts}
+
+
 # --------------------------------------------------------------------- #
 # Immutable execution evidence
 # --------------------------------------------------------------------- #
