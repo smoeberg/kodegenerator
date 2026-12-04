@@ -532,16 +532,30 @@ def test_a_conflicting_or_red_main_is_an_exception_before_the_sprint(
     start(runner, plan)
     foundation_sprint(runner, plan)
     before = top(root)
-    commit(
+    moved = commit(
         root,
         {"contracts/rules.py": "class Other:\n    pass\n"},
         "conflicting change on main",
     )
     state = runner.start_sprint("M1", 2, actor="pm")
-    assert (
-        state["sprints"][-1]["status"] == "exception"
-        and "conflicts" in state["sprints"][-1]["reason"]
-    )
+    record = state["sprints"][-1]
+    assert record["status"] == "exception" and "conflicts" in record["reason"]
+    # GAP-15: the bare string carries the conflicted paths now.
+    assert "contracts/rules.py" in record["reason"]
+    # The structured conflict report: what collided, the affected
+    # packages from the write scopes, the rebase strategy.
+    conflict = record["conflict"]
+    assert conflict["kind"] == "rebase" and conflict["files"] == ["contracts/rules.py"]
+    assert conflict["affected_packages"] == ["contract-foundation"]
+    assert conflict["remediation"]["strategy"] == "rebuild_on_new_base"
+    assert conflict["remediation"]["new_base"] == moved
+    assert conflict["remediation"]["packages"] == ["contract-foundation"]
+    # The orchestrator's read model returns the registered report.
+    assert runner.conflict_plan("M1") == conflict
+    # The conflict is on the record as its own event.
+    assert [
+        e for e in state["events"] if e["kind"] == "integration_conflict"
+    ], state["events"]
     assert top(root) == before
 
     git(root, "reset", "-q", "--hard", "HEAD~1")
