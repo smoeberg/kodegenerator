@@ -82,10 +82,10 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 | ID | Funktion | Status | Eksisterende komponent / filref | Konkret opgave |
 |---|---|---|---|---|
 | GAP-34 | Execution status | VERIFIED | `api/endpoints/execution_overview.py`, `execution.py` | — |
-| GAP-35 | Command monitoring | PARTIAL | `infrastructure/persistence/command_repository.py`; tool-evidens i `patch_adapter.py` | Live kommandofeed pr. kørsel (kørende/kørsel/exit pr. kommando) |
+| GAP-35 | Command monitoring | VERIFIED | `execution/command_feed.py` (read-model over milestone-events); `api/endpoints/factory_runs.py` (`GET …/command-feed`); GUI Kommandofeed-fane | — |
 | GAP-36 | Live logs | VERIFIED | `api/endpoints/execution_realtime.py` (autentificeret websocket-stream) | — |
-| GAP-37 | Duration | PARTIAL | `sandbox_tool_runner.py:47-48` (wall/cpu time pr. tool) | Varighed pr. procestrin samlet i kørselsrecord + GUI-visning |
-| GAP-38 | Resource monitoring | PARTIAL | `monitoring/metrics.py` + `prometheus.yml` + `alert_rules.yml`; `resource_governor.py` | CPU/RAM/disk pr. bot-kørsel fanget og knyttet til kørsels-ID |
+| GAP-37 | Duration | VERIFIED | `execution/command_feed.py` (varighed pr. agent-, test- og suitekommando); run-timeline (`kode sek`, `tests sek`) i GUI | — |
+| GAP-38 | Resource monitoring | VERIFIED | `execution/resource_usage.py` (getrusage-delta + disk-walk); `execution/worker_adapter.py` (resources i agent_job, knyttet til execution_id); run-timeline-endpoint + GUI-kolonner (cpu/ram/disk) | — |
 | GAP-39 | Error classification | PARTIAL | `docs/TEST_ENV_DIFF.md` (metode: miljø vs. ægte — bevist i A0); `monitoring/` | Systematisk klassifikator (miljø/kode/agent) i produktkoden, ikke kun i driftsnoter |
 | GAP-40 | Process history | VERIFIED | `factory_run_store.py` (milepæle, events, agentlogs); `llm_replay_store.py` | — |
 | GAP-41 | Execution evidence | VERIFIED | Alembic `041_factory_execution_receipts`; `delivery_certificate.py`; `agent_log_store.py` (sha256) | — |

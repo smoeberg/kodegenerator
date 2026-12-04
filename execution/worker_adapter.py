@@ -39,6 +39,7 @@ from typing import Any
 
 from domain.factory_work import WriteScope
 from domain.prompt_registry import prompt as prompt_for
+from execution.resource_usage import child_rusage, disk_usage, resources_between
 from services.agent_log_store import FileAgentLogStore
 from services.error_classification import classify_test_failure
 from services.factory_workspace import FactoryWorkspaceError, FactoryWorkspaceManager
@@ -240,6 +241,7 @@ class AgentRun:
     timed_out: bool = False
     session_id: str | None = None
     usage: dict[str, Any] = field(default_factory=dict)
+    resources: dict[str, Any] = field(default_factory=dict)
 
 
 def parse_stream(tool: str, lines: Sequence[str]) -> tuple[str | None, dict[str, Any]]:
@@ -319,6 +321,7 @@ def run_agent(
             part.replace("{model}", model) for part in command.model_argv
         ]
     started = time.monotonic()
+    rusage_before = child_rusage()
     with tempfile.TemporaryDirectory(prefix="dor-worker-home-") as temporary_home:
         env = scrubbed_environment(command, api_key, home or temporary_home)
         try:
@@ -341,6 +344,7 @@ def run_agent(
                 str(exc.stderr or ""),
                 time.monotonic() - started,
                 timed_out=True,
+                resources=resources_between(rusage_before, child_rusage()),
             )
         except FileNotFoundError as exc:
             raise WorkerAdapterError(f"agent executable not found: {argv[0]}") from exc
@@ -353,6 +357,7 @@ def run_agent(
         time.monotonic() - started,
         session_id=session_id,
         usage=usage,
+        resources=resources_between(rusage_before, child_rusage()),
     )
 
 
@@ -511,7 +516,9 @@ class WorkerAdapter:
                 }
             )
             # The worktree goes; a delivered branch stays for the controls and
-            # the merge, a failed one is rolled back.
+            # the merge, a failed one is rolled back. Its footprint is read
+            # while it still exists (GAP-38): what this attempt left on disk.
+            disk = disk_usage(workspace.path)
             self._workspaces.cleanup(workspace, discard_branch=status != "delivered")
 
         attestation = attestation or {}
@@ -538,6 +545,11 @@ class WorkerAdapter:
                 "started_at": started.isoformat(),
                 "finished_at": finished.isoformat(),
                 "usage": dict(run.usage) if run else {},
+                "resources": {
+                    "execution_id": execution_id,
+                    **(run.resources if run else {}),
+                    **disk,
+                },
                 "provenance": {
                     "prompt_fingerprint": prompt_fingerprint,
                     "log_reference": reference,
