@@ -96,7 +96,7 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 | ID | Funktion | Status | Eksisterende komponent / filref | Konkret opgave |
 |---|---|---|---|---|
 | GAP-43 | Container isolation | VERIFIED | Bubblewrap-sandbox (`sandbox_tool_runner.py`, `process.py`); CI verificerer bwrap (`ci.yml`, `merge_gate.yml`) | — |
-| GAP-44 | Secrets management | PARTIAL | `services/jwt_keyring.py`; `DOR_ENCRYPTION_KEY` (fernet); nøglematerial-eksklusion i `.gitignore` | Central secrets-service til bot-tokens (GitHub/Forgejo) — ikke env-per-proces |
+| GAP-44 | Secrets management | VERIFIED | `services/secrets.py` (`SecretsService`: forgejo/github/provider, hash-chained adgangs-audit, production fail-closed uden env-fallback); tokens krypteret i runtime settings (fernet); `GITHUB_TOKEN`/`GH_TOKEN` file-backed i produktion (`runtime_secrets.py`); GitHub-administration via `/api/v1/integrations/github/*` | — |
 | GAP-45 | Least privilege | PARTIAL | Sandbox-allowlists; netværks-allowlist; token-scopes ad hoc | Eksplicit privilegiumodel pr. bot (hvilke tools/netværk/paths) registreret i bot_catalog |
 | GAP-46 | Network policy | VERIFIED | `phase6/execution/sandbox.py:88-118` (`network_allowlist`, wildcard afvist); bwrap `--unshare-net` | — |
 | GAP-47 | Filesystem restrictions | VERIFIED | `phase6/execution/filesystem.py` (policy-primitiver); `patch_adapter.py:221`; bwrap ro-bind `/` read-only | — |

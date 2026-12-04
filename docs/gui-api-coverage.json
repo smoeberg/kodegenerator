@@ -21,8 +21,8 @@
     }
   },
   "summary": {
-    "total": 152,
-    "covered": 94,
+    "total": 155,
+    "covered": 97,
     "planned": 16,
     "internal": 42
   },
@@ -621,6 +621,27 @@
       "surface": "administration",
       "status": "covered",
       "capability": "Forgejo configuration"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/integrations/github/config",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "GitHub integration: konfiguration uden token til GUI'en"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/integrations/github/config",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "GitHub integration: token krypteret, aldrig vist tilbage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/github/test",
+      "surface": "administration",
+      "status": "covered",
+      "capability": "GitHub integration: afgrænsget forbindelsestest"
     },
     {
       "method": "POST",

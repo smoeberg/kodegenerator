@@ -29,6 +29,8 @@ FILE_BACKED_SECRET_NAMES = frozenset(
         "DOR_JWT_SIGNING_KEYS",
         "DOR_PIPELINE_DATABASE_URL",
         "DOR_WORKER_CREDENTIAL",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
         "OPENAI_API_KEY",
         "POSTGRES_PASSWORD",
         "REDMINE_API_KEY",
