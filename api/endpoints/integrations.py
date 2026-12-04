@@ -501,3 +501,170 @@ def test_forgejo_connection(
     )
     config = _forgejo(dor, organization_id)
     return check(config["url"], config["owner"], config["token"])
+
+
+class GithubConfigRequest(BaseModel):
+    """GitHub integration (GAP-44): the secondary code store behind Forgejo."""
+
+    organization_id: str = Field(min_length=1, max_length=128)
+    url: str = Field(min_length=1, max_length=2048)
+    owner: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_.-]+$")
+    token: str | None = Field(default=None, max_length=4096)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        from services.forgejo import clean_url
+
+        return clean_url(value)
+
+    @field_validator("organization_id", "owner")
+    @classmethod
+    def strip_required(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Værdien er påkrævet")
+        return value
+
+
+class GithubConfigResponse(BaseModel):
+    organization_id: str
+    url: str
+    owner: str
+    token_configured: bool
+    updated_by: str | None = None
+    updated_at: datetime | None = None
+
+
+def _github_public(organization_id: str, status_map: dict[str, Any]) -> GithubConfigResponse:
+    return GithubConfigResponse(
+        organization_id=organization_id,
+        url=status_map.get("url") or "",
+        owner=status_map.get("owner") or "",
+        token_configured=bool(status_map.get("has_token")),
+        updated_by=status_map.get("updated_by"),
+        updated_at=status_map.get("updated_at"),
+    )
+
+
+def _secrets(dor: DORRuntime):
+    from services.secrets import SecretsService
+
+    return SecretsService(dor.database)
+
+
+@router.get("/github/config", response_model=GithubConfigResponse)
+def get_github_config(
+    organization_id: str,
+    current_user: User = Depends(get_current_active_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> GithubConfigResponse:
+    """GitHub address and owner; whether a token is stored, never the token."""
+    _membership(
+        dor,
+        username=current_user.username,
+        organization_id=organization_id,
+        require_admin=False,
+    )
+    return _github_public(organization_id, _secrets(dor).github_status(organization_id))
+
+
+@router.put("/github/config", response_model=GithubConfigResponse)
+def put_github_config(
+    request: GithubConfigRequest,
+    current_user: User = Depends(get_current_active_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> GithubConfigResponse:
+    """Store the GitHub settings; the token is encrypted and never echoed back."""
+    _membership(
+        dor,
+        username=current_user.username,
+        organization_id=request.organization_id,
+        require_admin=True,
+    )
+    try:
+        new_status = _secrets(dor).store_github(
+            request.organization_id,
+            url=request.url,
+            owner=request.owner,
+            token=(request.token or "").strip() or "",
+            updated_by=current_user.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": "invalid_github_config", "message": str(exc)},
+        ) from exc
+    except SettingsEncryptionUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": "settings_encryption_not_configured",
+                "message": "Systemet mangler sin krypteringsnøgle til hemmelige indstillinger.",
+            },
+        ) from exc
+    return _github_public(request.organization_id, new_status)
+
+
+@router.post("/github/test")
+def test_github_connection(
+    organization_id: str,
+    current_user: User = Depends(get_current_active_user),
+    dor: DORRuntime = Depends(get_dor),
+) -> dict[str, Any]:
+    """Sign in with the stored token; bounded result, the token never leaves."""
+    import requests
+
+    from services.secrets import SecretsError
+
+    _membership(
+        dor,
+        username=current_user.username,
+        organization_id=organization_id,
+        require_admin=True,
+    )
+    try:
+        resolved = _secrets(dor).resolve(
+            organization_id,
+            "github",
+            actor_id=current_user.username,
+        )
+    except SecretsError as exc:
+        return {"integration": "github", "configured": False, "verified": False, "error": str(exc)}
+    result: dict[str, Any] = {
+        "integration": "github",
+        "configured": True,
+        "reachable": False,
+        "verified": False,
+        "user": None,
+        "error": None,
+    }
+    api_base = resolved.url.rstrip("/")
+    if "github.com" in api_base:
+        api_base = "https://api.github.com"
+    try:
+        response = requests.get(
+            f"{api_base}/user",
+            headers={"Authorization": f"Bearer {resolved.token}"},
+            timeout=(3.05, 10.0),
+        )
+    except requests.Timeout:
+        result["error"] = "timeout"
+        return result
+    except requests.RequestException:
+        result["error"] = "connection_error"
+        return result
+    result["reachable"] = True
+    if response.status_code in {401, 403}:
+        result["error"] = "authentication_failed"
+        return result
+    if response.status_code != 200:
+        result["error"] = f"http_{response.status_code}"
+        return result
+    try:
+        result["user"] = str(response.json().get("login") or "") or None
+    except ValueError:
+        result["error"] = "invalid_response"
+        return result
+    result["verified"] = True
+    return result
