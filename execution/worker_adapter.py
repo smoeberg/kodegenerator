@@ -39,6 +39,7 @@ from typing import Any
 
 from domain.factory_work import WriteScope
 from domain.prompt_registry import prompt as prompt_for
+from execution.regression_report import regression_report
 from execution.resource_usage import child_rusage, disk_usage, resources_between
 from services.agent_log_store import FileAgentLogStore
 from services.error_classification import classify_test_failure
@@ -479,6 +480,16 @@ class WorkerAdapter:
                         detail = tests.get("reason") or f"exit {tests.get('exit_code')}"
                         origin = classify_test_failure(tests).origin.name.lower()
                         reason = f"tests {tests['status']} [{origin}]: {detail}"
+                        # GAP-21: the same suite on the untouched base
+                        # attributes the failure - regression carried by
+                        # the patch, inherited from the base, or
+                        # unavailable (which is never a pass).
+                        tests = {
+                            **tests,
+                            "regression": regression_report(
+                                self._baseline_run(base_sha), dict(tests)
+                            ),
+                        }
         except WorkerAdapterError as exc:
             reason = str(exc)
         finally:
@@ -575,6 +586,21 @@ class WorkerAdapter:
         if outcome is None:
             return {"status": "not_run", "reason": "no test command discovered"}
         return outcome
+
+    def _baseline_run(self, base_sha: str) -> dict[str, Any] | None:
+        """The discovered suite on the untouched base, in a throw-away checkout.
+
+        Only run when a delivery failed its gate (GAP-21): a passing
+        patch has no regression to attribute. A baseline that cannot be
+        produced is ``None`` - the comparison then reports
+        ``unavailable``, and the gate stays fail-closed either way.
+        """
+        try:
+            with self._workspaces.checkout(base_sha) as path:
+                outcome = self._test_runner(path)
+        except Exception:  # noqa: BLE001 - the baseline must never break the gate
+            return None
+        return dict(outcome) if outcome else None
 
     def _collect(
         self, workspace, scope: WriteScope, package: Mapping[str, Any], base_sha: str

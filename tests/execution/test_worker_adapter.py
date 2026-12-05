@@ -504,6 +504,91 @@ def test_passing_test_run_is_recorded_with_the_delivery(setup, plan) -> None:
     assert result.agent_job["tests"]["duration_seconds"] == 1.5
 
 
+def test_a_failing_delivery_carries_the_regression_attribution(
+    setup, plan
+) -> None:
+    """GAP-21: the gate failure says whether the patch broke the tests."""
+    _, base, bin_dir, store, adapter = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+    calls: list[Path] = []
+
+    def runner(root):
+        calls.append(Path(root))
+        tail = (
+            "FAILED tests/rules/test_new.py::test_broke - AssertionError\n"
+            if len(calls) == 1
+            else "FAILED tests/rules/test_old.py::test_was_red - AssertionError\n"
+        )
+        return {
+            "argv": ["make", "test"],
+            "source": "Makefile: test target",
+            "status": "failed",
+            "exit_code": 1,
+            "duration_seconds": 1.5,
+            "output_tail": tail,
+        }
+
+    adapter._test_runner = runner
+    result = run(adapter, plan, base)
+
+    assert result.status == "failed"
+    # The baseline ran in its own throw-away checkout, after the gate.
+    assert len(calls) == 2 and calls[0] != calls[1]
+    log = store.get(result.log_reference)
+    report = log["tests"]["regression"]
+    assert report["classification"] == "regression"
+    assert report["regression"] is True
+    assert report["newly_failing"] == ["tests/rules/test_new.py::test_broke"]
+    assert report["still_failing"] == []
+    assert result.agent_job["tests"]["regression"]["classification"] == "regression"
+
+
+def test_a_failing_delivery_that_inherits_the_red_base_is_not_a_regression(
+    setup, plan
+) -> None:
+    _, base, bin_dir, store, adapter = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+    tail = "FAILED tests/rules/test_old.py::test_was_red - AssertionError\n"
+    seen: list[Path] = []
+
+    def runner(root):
+        seen.append(Path(root))
+        return {
+            "argv": ["make", "test"],
+            "source": "Makefile: test target",
+            "status": "failed",
+            "exit_code": 1,
+            "duration_seconds": 1.5,
+            "output_tail": tail,
+        }
+
+    adapter._test_runner = runner
+    result = run(adapter, plan, base)
+
+    assert result.status == "failed"
+    report = store.get(result.log_reference)["tests"]["regression"]
+    assert report["classification"] == "inherited"
+    assert report["regression"] is False
+    assert report["still_failing"] == ["tests/rules/test_old.py::test_was_red"]
+
+
+def test_a_passing_gate_never_runs_a_baseline(setup, plan) -> None:
+    _, base, bin_dir, store, adapter = setup
+    fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
+    calls: list[Path] = []
+
+    def runner(root):
+        calls.append(Path(root))
+        return _runner_with("passed", 0)(root)
+
+    adapter._test_runner = runner
+    result = run(adapter, plan, base)
+
+    assert result.status == "delivered", result.reason
+    assert len(calls) == 1
+    assert store.get(result.log_reference)["tests"].get("regression") is None
+
+
 def test_no_test_command_is_recorded_as_not_run_never_a_pass(setup, plan) -> None:
     root, base, bin_dir, store, _ = setup
     fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
