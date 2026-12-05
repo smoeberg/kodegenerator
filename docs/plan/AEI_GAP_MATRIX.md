@@ -47,7 +47,7 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 | GAP-12 | Push | VERIFIED | `git_pr_publisher.py:205` `push_branch` | — |
 | GAP-13 | Pull request | VERIFIED | `git_pr_publisher.py:234` `GitPRPublisher` (automatisk PR, fail-closed) | — |
 | GAP-14 | PR-status | PARTIAL | `GitHubAPIClientMixin` (i `git_pr_publisher.py`); `dashboard/forgejo_integration.py` | Læsning af checks/reviews/CI-resultater tilbage ind i kørselsrecorden |
-| GAP-15 | Konflikthåndtering | PARTIAL | Fail-closed fejler ved push/PR-konflikt | Registrér konflikt → rapportér til orchestrator → rebase-strategi/ny base |
+| GAP-15 | Konflikthåndtering | VERIFIED | `execution/conflict_report.py` (konflikt indsamles i worktree før abort; berørte pakker fra write scopes; `rebuild_on_new_base`-strategi); `execution/milestone.py` (`integration_conflict`-event, `conflict_plan()` read-model) | — |
 | GAP-16 | Merge-restriktion | VERIFIED | `git_pr_publisher.py` ("publisher never merges"); ruleset på `main` (required checks, human merge) | — |
 
 ## 3. Test og kvalitetssikring
@@ -58,7 +58,7 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 | GAP-18 | Test execution | VERIFIED | sandbox tool runner (`ToolKind.TEST`); `merge_gate.yml` (fuld suite) | — |
 | GAP-19 | CI-paritet | VERIFIED | `make test-ci` (A0): `.venv-test-ci`, hash-pinned lock, git-isolering; `docs/TEST_ENVIRONMENT.md`, `docs/TEST_ENV_DIFF.md` | — |
 | GAP-20 | Testresultater | VERIFIED | `services/agent_log_store.py` (uforanderlig, sha256 content-addressed: prompt, stream, diff, test-output); `factory_run_store.py` | — |
-| GAP-21 | Regression | PARTIAL | Resultater gemmes pr. kørsel (agent_log_store) | Før/efter-sammenligning: samme tests før patch vs. efter patch med diff-rapport |
+| GAP-21 | Regression | VERIFIED | `execution/regression_report.py` (samme suite på urørt base vs. efter patch; klassifikation regression/arvet/utilgængelig — aldrig en pass); `execution/worker_adapter.py` (doven baseline kun ved gate-fejl); rapport i agent_job/agent-log og `tests_finished`-event | — |
 | GAP-22 | Coverage | VERIFIED | Branch coverage gate (`phase7.yml`); `.coveragerc` | — |
 | GAP-23 | Static analysis | VERIFIED | Ruff baseline gate + mypy warning mode (A3, `docs/CI_GATES.md`); bandit + pip-audit (`ci.yml` security) | — |
 | GAP-24 | Merge gate | VERIFIED | `scripts/ci_merge_gate.py` + `.github/workflows/merge_gate.yml`; required checks på `main` (ruleset 28548263) | — |

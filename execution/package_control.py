@@ -998,6 +998,7 @@ class PackageLine:
                     exit_code=tests.get("exit_code"),
                     duration_seconds=tests.get("duration_seconds"),
                     reason=tests.get("reason"),
+                    regression=tests.get("regression"),
                 )
             if result.status == "delivered" and result.head_sha:
                 # GAP-30: the handoff to the next role is an explicit, sealed
