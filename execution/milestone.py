@@ -62,6 +62,7 @@ from domain.role_process import (
     validate_assignment,
 )
 from execution.factory_events import NullSink, finding_summary, job_summary, tail
+from execution.conflict_report import build_report, collect_rebase_conflict
 from execution.package_control import (
     CONTEXT_CONTROLLER_ROLE,
     CRITERION_PATTERN,
@@ -533,12 +534,14 @@ class MilestoneRunner:
                 "contract_fingerprint": state["contract_fingerprint"],
             },
         }
-        new_top, problem, suite = self._rebased_and_tested(
+        new_top, problem, suite, conflict = self._rebased_and_tested(
             top, main, state, actor_id=actor, stage="sprint_start"
         )
         record["suite"] = suite
         if problem:
             record.update(status="exception", reason=problem)
+            if conflict:
+                record["conflict"] = conflict
             state["sprints"].append(record)
             self._record(
                 state,
@@ -549,6 +552,19 @@ class MilestoneRunner:
                 reason=problem,
                 exceptions=[problem],
             )
+            if conflict:
+                # The orchestrator gets the full conflict report: what
+                # collided, which packages are affected, the strategy (GAP-15).
+                self._record(
+                    state,
+                    "integration_conflict",
+                    actor,
+                    "Konflikt ved genbasering på main: "
+                    + ", ".join(conflict["files"] or ["(ingen filer)"]),
+                    sprint=sprint,
+                    conflict=conflict,
+                    exceptions=[problem],
+                )
             return self._store.put(state)
         if new_top != top:
             self._workspaces.update_ref(f"refs/heads/{state['branch']}", new_top, top)
@@ -635,14 +651,33 @@ class MilestoneRunner:
         *,
         actor_id: str,
         stage: str,
-    ) -> tuple[str, str | None, dict | None]:
-        """Rebase ``top`` onto ``main`` in a throw-away worktree and run the suite there."""
+    ) -> tuple[str, str | None, dict | None, dict | None]:
+        """Rebase ``top`` onto ``main`` in a throw-away worktree and run the suite there.
+
+        On a rebase conflict the report is collected while the worktree
+        still holds the conflict: the conflicted paths, the packages whose
+        write scope they touch and the rebase strategy (GAP-15).
+        """
         with self._workspaces.checkout(top) as path:
             if not self._workspaces.is_ancestor(main, top):
                 rebased = _git(path, "rebase", main, check=False)
                 if rebased.returncode:
+                    conflict = build_report(
+                        collect_rebase_conflict(path, onto_sha=main, top_sha=top),
+                        state,
+                    )
                     _git(path, "rebase", "--abort", check=False)
-                    return top, f"rebase onto main {main[:12]} conflicts", None
+                    return (
+                        top,
+                        f"rebase onto main {main[:12]} conflicts"
+                        + (
+                            f" i {', '.join(conflict['files'][:5])}"
+                            if conflict["files"]
+                            else ""
+                        ),
+                        None,
+                        conflict,
+                    )
             new_top = _git(path, "rev-parse", "HEAD").stdout.strip()
             ignore = self._unbuilt_contract_tests(state, new_top)
             suite = self._run_suite_with_receipt(
@@ -657,8 +692,9 @@ class MilestoneRunner:
                 top,
                 f"the full suite fails after rebasing onto main {main[:12]}",
                 suite,
+                None,
             )
-        return new_top, None, suite
+        return new_top, None, suite, None
 
     def _run_suite_with_receipt(
         self,
@@ -1210,7 +1246,7 @@ class MilestoneRunner:
             main_sha=main,
             top_sha=top,
         )
-        new_top, problem, suite = self._rebased_and_tested(
+        new_top, problem, suite, conflict = self._rebased_and_tested(
             top, main, state, actor_id=actor_id, stage="milestone_finish"
         )
         log.emit(
@@ -1221,9 +1257,20 @@ class MilestoneRunner:
             suite={k: v for k, v in (suite or {}).items() if k != "output"},
             output=tail((suite or {}).get("output")),
         )
+        if conflict:
+            log.emit(
+                "integration_conflict",
+                "Konflikt ved genbasering på main: "
+                + ", ".join(conflict["files"] or ["(ingen filer)"]),
+                level="warning",
+                stage="milestone_finish",
+                conflict=conflict,
+            )
         review: dict[str, Any] = {"main_sha": main, "suite": suite, "at": _now()}
         if problem:
             review.update(status="exception", reason=problem)
+            if conflict:
+                review["conflict"] = conflict
         else:
             if new_top != top:
                 self._workspaces.update_ref(
@@ -1256,6 +1303,23 @@ class MilestoneRunner:
             exceptions=[review.get("reason")] if review["status"] != "passed" else [],
         )
         return self._store.put(state)
+
+    def conflict_plan(self, milestone_id: str) -> dict[str, Any] | None:
+        """The orchestrator's view of the last integration conflict (GAP-15).
+
+        The report from ``_rebased_and_tested`` as it was registered: the
+        conflicted paths, the packages whose write scope they touch and
+        the rebase strategy with the new base. ``None`` when the milestone
+        has no registered conflict.
+        """
+        state = self._store.get(milestone_id)
+        for record in reversed(state.get("sprints") or []):
+            if record.get("conflict"):
+                return dict(record["conflict"])
+        review = state.get("milestone_review") or {}
+        if review.get("conflict"):
+            return dict(review["conflict"])
+        return None
 
     def _milestone_stages(
         self,
