@@ -28,12 +28,12 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 
 | ID | Funktion | Status | Eksisterende komponent / filref | Konkret opgave (hvis PARTIAL/MISSING) |
 |---|---|---|---|---|
-| GAP-01 | Isoleret workspace | PARTIAL | `services/git_pr_publisher.py:57` `GitWorktreeManager.create_worktree`/`create_detached_worktree`; `phase4/implementation_agent/patch_adapter.py` (isolated sandbox apply) | Bot-ejet, genanvendeligt workspace pr. bot pr. opgave (i dag: engangs-worktree pr. leverance) |
+| GAP-01 | Isoleret workspace | VERIFIED | `services/bot_workspace.py` (`BotWorkspaceManager.ensure`/`release`: vedvarende worktree pr. (bot, projekt), genanvendt mellem leverancer, fail-closed validering); `services/git_pr_publisher.py:57`; `phase4/implementation_agent/patch_adapter.py` (isolated sandbox apply) | — |
 | GAP-02 | Shell | PARTIAL | `phase4/implementation_agent/sandbox_tool_runner.py` (bridge til Phase 6-sandbox); `phase6/execution/process.py` (kører spec med limits) | Generel (men policy-styret) kommandokørsel ud over registrerede `TrustedToolSpec`s |
 | GAP-03 | Git | VERIFIED | `git_pr_publisher.py` (fetch/branch/commit/push, signing); `patch_adapter.py` (isolated git context) | — |
 | GAP-04 | Runtime | PARTIAL | Python forudinstallert i sandboxflowet | Node/Rust-provisionering pr. projektprofil i sandbox-spec |
 | GAP-05 | Afhængigheder | PARTIAL | `requirements.lock` (hash-pinned) bruges i CI; `make test-ci` (A0) | Dependencies-install-trin inde i sandboxen før testkørsel |
-| GAP-06 | Persistence | PARTIAL | `phase4/brain_persistence/store.py`; `services/agent_log_store.py` (context+logs overlever); worktree gør ikke | Bot-workspace der kan genoptages mellem kørsler (mount eller worktree-reuse-pr.-opgave) |
+| GAP-06 | Persistence | VERIFIED | `services/bot_workspace.py` (workspace overlever mellem kørsler og genoptages via fetch/reset/clean til eksakt base-sha); `phase4/brain_persistence/store.py`; `services/agent_log_store.py` | — |
 | GAP-07 | Cleanup | VERIFIED | `git_pr_publisher.py:118` `cleanup_worktree(force)` | — |
 | GAP-08 | Ressourcekontrol | VERIFIED | `phase6/execution/process.py:293-296` (RLIMIT_CPU/AS/NPROC + wall-time); `services/resource_governor.py` (rate limits LLM/system) | — |
 
@@ -46,7 +46,7 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 | GAP-11 | Commit | VERIFIED | `git_pr_publisher.py:160` `stage_and_commit` + commit-signing; `infrastructure/persistence/worker_identity_models.py` | — |
 | GAP-12 | Push | VERIFIED | `git_pr_publisher.py:205` `push_branch` | — |
 | GAP-13 | Pull request | VERIFIED | `git_pr_publisher.py:234` `GitPRPublisher` (automatisk PR, fail-closed) | — |
-| GAP-14 | PR-status | PARTIAL | `GitHubAPIClientMixin` (i `git_pr_publisher.py`); `dashboard/forgejo_integration.py` | Læsning af checks/reviews/CI-resultater tilbage ind i kørselsrecorden |
+| GAP-14 | PR-status | VERIFIED | `services/forgejo_pr_status.py` (checks/reviews/CI-resultater læst ind i kørselsrecorden); endpoint `api/endpoints/factory_runs.py` (`GET /forgejo/pr-status`); `GitHubAPIClientMixin` (i `git_pr_publisher.py`) | — |
 | GAP-15 | Konflikthåndtering | VERIFIED | `execution/conflict_report.py` (konflikt indsamles i worktree før abort; berørte pakker fra write scopes; `rebuild_on_new_base`-strategi); `execution/milestone.py` (`integration_conflict`-event, `conflict_plan()` read-model) | — |
 | GAP-16 | Merge-restriktion | VERIFIED | `git_pr_publisher.py` ("publisher never merges"); ruleset på `main` (required checks, human merge) | — |
 
@@ -54,7 +54,7 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 
 | ID | Funktion | Status | Eksisterende komponent / filref | Konkret opgave |
 |---|---|---|---|---|
-| GAP-17 | Test discovery | PARTIAL | `patch_adapter.py:579` (pytest som `TrustedToolSpec`, hardcoded); `Makefile`/`pytest.ini` | Dynamisk testkommando-discovery pr. projekt (Makefile/pyproject/CI-parsing) |
+| GAP-17 | Test discovery | VERIFIED | `services/test_discovery.py` (dynamisk testkommando-discovery pr. projekt); `patch_adapter.py:579` (pytest som `TrustedToolSpec`); `Makefile`/`pytest.ini` | — |
 | GAP-18 | Test execution | VERIFIED | sandbox tool runner (`ToolKind.TEST`); `merge_gate.yml` (fuld suite) | — |
 | GAP-19 | CI-paritet | VERIFIED | `make test-ci` (A0): `.venv-test-ci`, hash-pinned lock, git-isolering; `docs/TEST_ENVIRONMENT.md`, `docs/TEST_ENV_DIFF.md` | — |
 | GAP-20 | Testresultater | VERIFIED | `services/agent_log_store.py` (uforanderlig, sha256 content-addressed: prompt, stream, diff, test-output); `factory_run_store.py` | — |
@@ -68,13 +68,13 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 | ID | Funktion | Status | Eksisterende komponent / filref | Konkret opgave |
 |---|---|---|---|---|
 | GAP-25 | Agent assignment | VERIFIED | `infrastructure/runtime/work_queue.py` (`claim_next_ready(worker_id, capabilities)`); `bot_catalog_store.py` | — |
-| GAP-26 | Workspace isolation | PARTIAL | OS-sandbox pr. eksekvering (`phase6/execution`); adskilte worktrees | Bot-affinitet: workspace-pr.-bot så samtidige bots ikke deler state |
-| GAP-27 | File ownership | PARTIAL | `patch_adapter.py:221` (ekskluderede kataloger + patch-path-scoping); prompt-niveau-regler i bot-prompts | Ejerskabsregistrering pr. bot i `bot_catalog` + håndhævelse i patch-apply (fail-closed) |
-| GAP-28 | Branch ownership | PARTIAL | Work-queue lease pr. work unit; branch-regler på prompt-niveau | Branch-claim i work_queue: én aktiv branch pr. bot pr. opgave, valideret ved push |
+| GAP-26 | Workspace isolation | VERIFIED | `services/bot_workspace.py` (ét workspace pr. (bot, projekt) — samtidige bots deler ikke state); OS-sandbox pr. eksekvering (`phase6/execution`) | — |
+| GAP-27 | File ownership | VERIFIED | `BotOwnershipPolicy` i `phase4/agent_registry/bot_profiles.py` (allowed/denied paths med prefix-semantik; denied vinder; tom policy admiterer intet) persistert i `bot_catalog` (`bot_catalog_models.py`, migration 042, store round-trip) | — |
+| GAP-28 | Branch ownership | VERIFIED | `services/branch_claims.py` (`BranchClaimRegistry`: én aktiv claim pr. work unit, kryds-bot-konflikt, branch-prefix, TTL med injicerbart ur, push-validering); work-queue lease pr. work unit | — |
 | GAP-29 | Context persistence | VERIFIED | `phase4/brain_persistence/store.py`; `agent_log_store.py`; `phase4/execution/durable_ledger.py` | — |
-| GAP-30 | Handoff | PARTIAL | `phase4/delivery_certificate.py` (handoff governed apply → verification); `pipeline_state_store.py`; council | Eksplicit bot-til-bot handoff-kontrakt (input/output-evidens) |
+| GAP-30 | Handoff | VERIFIED | `domain/handoff.py` (eksplicit bot-til-bot handoff-kontrakt med forseglet evidens) wiret i `execution/package_control.py`; `phase4/delivery_certificate.py`; `pipeline_state_store.py` | — |
 | GAP-31 | Retry | VERIFIED | `infrastructure/runtime/work_queue_lease.py` (WQ-105: lease renewal, expiry recovery, fenced submission); `durable_ledger.py` (EMPTY→PENDING→SUCCEEDED/FAILED/ABANDONED) | — |
-| GAP-32 | Stop controls | PARTIAL | `worker_loop.py` (graceful shutdown); `swarm_control_models.py` | Orchestrator-udløst stop af aktiv bot-kørsel (cancel-lease + sandbox-kill) |
+| GAP-32 | Stop controls | VERIFIED | `infrastructure/runtime/work_queue_stop.py` (orchestrator-udløst stop af aktiv bot-kørsel); `worker_loop.py` (graceful shutdown); `swarm_control_models.py` | — |
 | GAP-33 | Human approval | VERIFIED | `infrastructure/persistence/artifact_acceptance_store.py`; `authority_repositories.py`; human-only merge (ruleset) | — |
 
 ## 5. Procesmonitorering
@@ -86,10 +86,10 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 | GAP-36 | Live logs | VERIFIED | `api/endpoints/execution_realtime.py` (autentificeret websocket-stream) | — |
 | GAP-37 | Duration | VERIFIED | `execution/command_feed.py` (varighed pr. agent-, test- og suitekommando); run-timeline (`kode sek`, `tests sek`) i GUI | — |
 | GAP-38 | Resource monitoring | VERIFIED | `execution/resource_usage.py` (getrusage-delta + disk-walk); `execution/worker_adapter.py` (resources i agent_job, knyttet til execution_id); run-timeline-endpoint + GUI-kolonner (cpu/ram/disk) | — |
-| GAP-39 | Error classification | PARTIAL | `docs/TEST_ENV_DIFF.md` (metode: miljø vs. ægte — bevist i A0); `monitoring/` | Systematisk klassifikator (miljø/kode/agent) i produktkoden, ikke kun i driftsnoter |
+| GAP-39 | Error classification | VERIFIED | `services/error_classification.py` (systematisk klassifikator: miljø/kode/agent i produktkoden); `docs/TEST_ENV_DIFF.md` (metoden bevist i A0) | — |
 | GAP-40 | Process history | VERIFIED | `factory_run_store.py` (milepæle, events, agentlogs); `llm_replay_store.py` | — |
 | GAP-41 | Execution evidence | VERIFIED | Alembic `041_factory_execution_receipts`; `delivery_certificate.py`; `agent_log_store.py` (sha256) | — |
-| GAP-42 | GUI integration | PARTIAL | `dashboard/` + `execution_realtime` | Samlet botkørsels-vindue: opgave → kommandoer → tests → commit/PR → branch |
+| GAP-42 | GUI integration | VERIFIED | `dashboard/factory_run_view.py` (samlet botkørsels-vindue: opgave → kommandoer → tests → commit/PR → branch, følgende hvert attempt end to end); `dashboard/` + `execution_realtime` | — |
 
 ## 6. Sikkerhed og rettigheder
 
@@ -97,7 +97,7 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 |---|---|---|---|---|
 | GAP-43 | Container isolation | VERIFIED | Bubblewrap-sandbox (`sandbox_tool_runner.py`, `process.py`); CI verificerer bwrap (`ci.yml`, `merge_gate.yml`) | — |
 | GAP-44 | Secrets management | VERIFIED | `services/secrets.py` (`SecretsService`: forgejo/github/provider, hash-chained adgangs-audit, production fail-closed uden env-fallback); tokens krypteret i runtime settings (fernet); `GITHUB_TOKEN`/`GH_TOKEN` file-backed i produktion (`runtime_secrets.py`); GitHub-administration via `/api/v1/integrations/github/*` | — |
-| GAP-45 | Least privilege | PARTIAL | Sandbox-allowlists; netværks-allowlist; token-scopes ad hoc | Eksplicit privilegiumodel pr. bot (hvilke tools/netværk/paths) registreret i bot_catalog |
+| GAP-45 | Least privilege | VERIFIED | `BotOwnershipPolicy` i `phase4/agent_registry/bot_profiles.py` (eksplicit privilegiumodel pr. bot: paths, netværks-allowlist, branch-prefix) registreret i `bot_catalog` (migration 042); sandbox-allowlists; netværks-allowlist | — |
 | GAP-46 | Network policy | VERIFIED | `phase6/execution/sandbox.py:88-118` (`network_allowlist`, wildcard afvist); bwrap `--unshare-net` | — |
 | GAP-47 | Filesystem restrictions | VERIFIED | `phase6/execution/filesystem.py` (policy-primitiver); `patch_adapter.py:221`; bwrap ro-bind `/` read-only | — |
 | GAP-48 | Audit trail | VERIFIED | `phase6/execution/audit.py` + `audit_harness.py`; `agent_log_store.py`; execution receipts | — |
@@ -108,8 +108,8 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 
 ## Samlet status
 
-- **VERIFIED: 22** — Execution-miljøets sikre kerne, Git/PR-automation, test/resultater/evidens, work queue med retry, audit og merge-kontrol findes og er i drift (blandt andet bevist gennem fase A's CI-værn).
-- **PARTIAL: 24** — Flest huller i: workspace-persistence (06), runtime/dependencies (04–05), GitHub-konsum (14–15), testdiscovery/regression (17/21), ejerskabsregistre (27–28), stop/handoff (30/32), monitoreringsdybden (35/37/38/39/42) og secrets/privilegiumodel (44/45/50).
+- **VERIFIED: 46** — Execution-miljøets sikre kerne, Git/PR-automation, test/resultater/evidens, work queue med retry, audit og merge-kontrol findes og er i drift (blandt andet bevist gennem fase A's CI-værn). D1-linjen (PR #366–#377) og D3-linjen (PR #378–#381) har desuden lukket workspace-persistens, ejerskabsregistre, handoff, stopkontrol, GUI-integration, secrets, konflikthåndtering, regressionssammenligning og destruktionsbeskyttelse.
+- **PARTIAL: 4** — Resterende huller: runtime/dependencies-provisionering i sandbox (04–05), policy-styret generel kommandokørsel (02) og eksplicit repo-matching (09).
 - **MISSING: 0** — Ingen af de 50 punkter er helt uden grundlag; alle har mindst en nabokomponent at bygge videre på.
 
 ## Prioritering (justeret efter kortlægningen)

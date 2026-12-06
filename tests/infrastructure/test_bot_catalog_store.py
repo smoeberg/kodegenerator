@@ -16,6 +16,7 @@ from infrastructure.persistence.bot_catalog_store import (
 )
 from phase4.agent_registry import AgentIdentity, AgentRegistry
 from phase4.agent_registry.bot_profiles import (
+    BotOwnershipPolicy,
     BotProfile,
     ModelDeployment,
     ProviderConnection,
@@ -94,6 +95,48 @@ def test_service_derives_and_links_profile_to_tenant_bound_ai1_identity(
     assert registered.trust_anchor == "organization:org-1:bot-profile:architect-1"
     assert catalog.get_profile("org-1", "architect-1") == value
     assert catalog.get_profile("org-2", "architect-1") is None
+
+
+def test_ownership_policy_round_trips_through_the_catalog(tmp_path) -> None:
+    """GAP-45: the privilege model is registered, persisted and restored."""
+    catalog = store(tmp_path)
+    registry = AgentRegistry()
+    service = BotCatalogService(catalog, registry)
+    service.create_connection(connection("org-1"))
+    service.create_deployment(
+        ModelDeployment(
+            deployment_id="dep-1",
+            organization_id="org-1",
+            connection_id="shared",
+            connection_version=1,
+            model_id="model",
+            model_family="family",
+            max_context_tokens=10_000,
+            max_output_tokens=1_000,
+        )
+    )
+    ownership = BotOwnershipPolicy(
+        allowed_paths=("src/rules", "tests/rules"),
+        network_allowlist=("forgejo.internal",),
+        branch_prefix="bots/rules-bot/",
+    )
+    created = service.create_profile(
+        bot_profile_id="rules-bot-1",
+        organization_id="org-1",
+        display_name="Rules bot",
+        deployment_id="dep-1",
+        deployment_revision=1,
+        prompt_version="v1",
+        capabilities=("code.implement",),
+        ownership_policy=ownership,
+        enabled=True,
+    )
+    assert created.ownership_policy == ownership
+    restored = catalog.get_profile("org-1", "rules-bot-1")
+    assert restored.ownership_policy == ownership
+    assert restored.fingerprint == created.fingerprint
+    assert restored.ownership_policy.admits(("src/rules/store.py",))
+    assert not restored.ownership_policy.admits(("src/metrics/record.py",))
 
 
 def test_profile_retry_is_idempotent_and_different_retry_conflicts(tmp_path) -> None:

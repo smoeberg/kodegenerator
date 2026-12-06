@@ -91,6 +91,9 @@ class BotProfileModel(Base):
     permitted_tools: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     data_policy: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     budget_policy: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    ownership_policy: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
     concurrency_limit: Mapped[int] = mapped_column(Integer, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
