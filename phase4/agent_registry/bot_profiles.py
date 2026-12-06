@@ -54,6 +54,68 @@ def _fingerprint(payload: dict) -> str:
 
 
 @dataclass(frozen=True)
+class BotOwnershipPolicy:
+    """What one bot may own: write paths, network hosts, branch prefix.
+
+    The registry (GAP-45): the privilege model is explicit per bot —
+    which paths it may write, which network hosts it may reach and
+    which branch namespace it claims (GAP-28) — instead of ad-hoc
+    token scopes. Paths are relative and prefix-scoped, the same
+    semantics as the delivery write scope: a package can only be
+    assigned to a bot whose ownership admits the package's scope
+    (GAP-27). ``None`` (absent) is not "unrestricted": an unregistered
+    bot simply cannot be proven to own anything.
+    """
+
+    allowed_paths: tuple[str, ...] = ()
+    denied_paths: tuple[str, ...] = ()
+    network_allowlist: tuple[str, ...] = ()
+    branch_prefix: str = ""
+
+    def __post_init__(self) -> None:
+        for values in (self.allowed_paths, self.denied_paths):
+            _ordered("ownership paths", values)
+            for value in values:
+                if value.startswith("/") or ".." in value.split("/"):
+                    raise ValueError("ownership paths must be relative")
+        _ordered("network_allowlist", self.network_allowlist)
+        for host in self.network_allowlist:
+            if "/" in host or host != host.strip() or not host:
+                raise ValueError("network allowlist entries must be bare hosts")
+        if self.branch_prefix and not re.fullmatch(
+            r"[A-Za-z0-9._/-]+/", self.branch_prefix
+        ):
+            raise ValueError("branch_prefix must be a branch namespace ending in /")
+        if self.allowed_paths and self.denied_paths:
+            raise ValueError(
+                "an ownership policy either allows paths or denies paths, not both"
+            )
+
+    def canonical(self) -> dict:
+        return {
+            "allowed_paths": list(self.allowed_paths),
+            "denied_paths": list(self.denied_paths),
+            "network_allowlist": list(self.network_allowlist),
+            "branch_prefix": self.branch_prefix,
+        }
+
+    def admits(self, allowed_paths: tuple[str, ...]) -> bool:
+        """Whether the package write scope fits inside the bot's ownership."""
+        for path in allowed_paths:
+            if any(
+                path == denied or path.startswith(denied.rstrip("/") + "/")
+                for denied in self.denied_paths
+            ):
+                return False
+            if not any(
+                path == allowed or path.startswith(allowed.rstrip("/") + "/")
+                for allowed in self.allowed_paths
+            ):
+                return False
+        return True
+
+
+@dataclass(frozen=True)
 class BotDataPolicy:
     """Data placement rules used by later allocation hard filters."""
 
@@ -249,6 +311,7 @@ class BotProfile:
     permitted_tools: tuple[str, ...] = ()
     data_policy: BotDataPolicy = field(default_factory=BotDataPolicy)
     budget_policy: BotBudgetPolicy = field(default_factory=BotBudgetPolicy)
+    ownership_policy: BotOwnershipPolicy | None = None
     concurrency_limit: int = 1
     enabled: bool = False
     version: int = 1
@@ -265,6 +328,19 @@ class BotProfile:
         _text("prompt_version", self.prompt_version)
         _ordered("capabilities", self.capabilities)
         _ordered("permitted_tools", self.permitted_tools)
+        if self.ownership_policy is not None:
+            # Re-runs the policy's own validation on tuple-normalised fields.
+            policy = self.ownership_policy
+            object.__setattr__(
+                self,
+                "ownership_policy",
+                BotOwnershipPolicy(
+                    allowed_paths=tuple(policy.allowed_paths),
+                    denied_paths=tuple(policy.denied_paths),
+                    network_allowlist=tuple(policy.network_allowlist),
+                    branch_prefix=policy.branch_prefix,
+                ),
+            )
         if not self.capabilities:
             raise ValueError("bot profile requires at least one capability")
         if min(self.deployment_revision, self.concurrency_limit, self.version) < 1:
@@ -287,6 +363,11 @@ class BotProfile:
                 "permitted_tools": list(self.permitted_tools),
                 "data_policy": self.data_policy.canonical(),
                 "budget_policy": self.budget_policy.canonical(),
+                "ownership_policy": (
+                    self.ownership_policy.canonical()
+                    if self.ownership_policy is not None
+                    else None
+                ),
                 "concurrency_limit": self.concurrency_limit,
                 "enabled": self.enabled,
                 "version": self.version,

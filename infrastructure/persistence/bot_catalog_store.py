@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from phase4.agent_registry.bot_profiles import (
     BotBudgetPolicy,
     BotDataPolicy,
+    BotOwnershipPolicy,
     BotProfile,
     ModelDeployment,
     ProviderConnection,
@@ -160,6 +161,11 @@ class BotCatalogStore:
                 permitted_tools=list(value.permitted_tools),
                 data_policy=value.data_policy.canonical(),
                 budget_policy=value.budget_policy.canonical(),
+                ownership_policy=(
+                    value.ownership_policy.canonical()
+                    if value.ownership_policy is not None
+                    else None
+                ),
                 concurrency_limit=value.concurrency_limit,
                 enabled=value.enabled,
                 fingerprint=value.fingerprint,
@@ -283,6 +289,7 @@ class BotCatalogStore:
     def _profile(row: BotProfileModel) -> BotProfile:
         data_policy = row.data_policy
         budget_policy = row.budget_policy
+        ownership_policy = row.ownership_policy
         return BotProfile(
             bot_profile_id=row.bot_profile_id,
             organization_id=row.organization_id,
@@ -303,6 +310,16 @@ class BotCatalogStore:
                 max_input_tokens=int(budget_policy["max_input_tokens"]),
                 max_output_tokens=int(budget_policy["max_output_tokens"]),
             ),
+            ownership_policy=BotOwnershipPolicy(
+                allowed_paths=tuple(ownership_policy.get("allowed_paths") or ()),
+                denied_paths=tuple(ownership_policy.get("denied_paths") or ()),
+                network_allowlist=tuple(
+                    ownership_policy.get("network_allowlist") or ()
+                ),
+                branch_prefix=ownership_policy.get("branch_prefix") or "",
+            )
+            if ownership_policy is not None
+            else None,
             concurrency_limit=row.concurrency_limit,
             enabled=row.enabled,
             version=row.version,

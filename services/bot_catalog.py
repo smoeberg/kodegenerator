@@ -25,6 +25,7 @@ from phase4.agent_registry.bot_profiles import (
     BotProfile,
     ModelDeployment,
     ProviderConnection,
+    BotOwnershipPolicy,
 )
 
 
@@ -177,6 +178,7 @@ class BotCatalogService:
         permitted_tools: tuple[str, ...] = (),
         data_policy: BotDataPolicy | None = None,
         budget_policy: BotBudgetPolicy | None = None,
+        ownership_policy: BotOwnershipPolicy | None = None,
         concurrency_limit: int = 1,
         enabled: bool = False,
     ) -> BotProfile:
@@ -198,6 +200,7 @@ class BotCatalogService:
             permitted_tools=permitted_tools,
             data_policy=data_policy or BotDataPolicy(),
             budget_policy=budget_policy or BotBudgetPolicy(),
+            ownership_policy=ownership_policy,
             concurrency_limit=concurrency_limit,
             enabled=enabled,
         )
