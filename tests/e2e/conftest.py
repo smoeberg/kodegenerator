@@ -5,14 +5,14 @@ deterministic and fast (no real LLM calls, no network).
 """
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Sequence
 
 import pytest
 
-from services.security_sentinel import ScanContext, SecuritySentinel
 from services.swarm_persistence import SQLiteTaskQueue
 from services.swarm_task_queue import QueuedTask, SwarmTaskQueue
 from services.worker_agent_daemon import WorkerAgent
@@ -41,7 +41,7 @@ FULL_CAPS: List[str] = [
 
 
 def make_unified_diff(source: str, path: str = "generated/module.py") -> str:
-    """Build a minimal unified diff that SecuritySentinel can parse."""
+    """Build a minimal unified diff that the patch scanner can parse."""
     lines = source.splitlines()
     header = [
         "--- /dev/null",
@@ -120,13 +120,72 @@ class DeterministicSynthesizer:
         }
 
 
+_DANGEROUS_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"os\.system", "dangerous.os_system"),
+    (r"subprocess\.(run|call|Popen|check_output)", "dangerous.subprocess"),
+    (r"__import__\(", "dangerous.dynamic_import"),
+    (r"\beval\(", "dangerous.eval"),
+    (r"\bexec\(", "dangerous.exec"),
+)
+
+
+@dataclass(frozen=True)
+class ScanFinding:
+    """One unsafe pattern hit inside a synthesized patch."""
+
+    rule: str
+    severity: str = "HIGH"
+
+
+@dataclass(frozen=True)
+class ScanReport:
+    findings: tuple[ScanFinding, ...] = ()
+
+
+@dataclass(frozen=True)
+class ScanContext:
+    repository_root: Path
+    allowed_paths: List[str] = field(default_factory=list)
+    branch_name: str = ""
+    target_branch: str = "main"
+
+
+class PatchSecuritySentinel:
+    """Minimal fail-closed patch scanner for the E2E fixtures.
+
+    Replaces the retired ``services.security_sentinel`` module (Beslutning 2):
+    the E2E suite only needs unsafe-pattern detection over the added lines of
+    a unified diff plus a merge-safety verdict.
+    """
+
+    def scan_patch(
+        self, patch: str, context: ScanContext | None = None
+    ) -> ScanReport:
+        added = [
+            line[1:].lstrip()
+            for line in patch.splitlines()
+            if line.startswith("+") and not line.startswith("+++")
+        ]
+        findings: List[ScanFinding] = []
+        for line in added:
+            for pattern, rule in _DANGEROUS_PATTERNS:
+                if re.search(pattern, line):
+                    findings.append(ScanFinding(rule=rule))
+        return ScanReport(findings=tuple(findings))
+
+    def check_merge_safety(
+        self, report: ScanReport
+    ) -> tuple[bool, tuple[ScanFinding, ...]]:
+        return (not report.findings, report.findings)
+
+
 class SentinelGateSynthesizer:
-    """Synthesizer decorator that fails closed when SecuritySentinel blocks."""
+    """Synthesizer decorator that fails closed when the patch scanner blocks."""
 
     def __init__(
         self,
         inner: DeterministicSynthesizer,
-        sentinel: SecuritySentinel,
+        sentinel: PatchSecuritySentinel,
         *,
         repository_root: Path,
     ) -> None:
@@ -154,7 +213,7 @@ class SentinelGateSynthesizer:
             self.blocked.append(task.task_id)
             rules = ", ".join(sorted({f.rule for f in blocking})) or "security"
             raise RuntimeError(
-                f"SecuritySentinel blocked task {task.task_id}: {rules}"
+                f"security sentinel blocked task {task.task_id}: {rules}"
             )
         self.approved.append(task.task_id)
         result["security_clean"] = True
@@ -198,18 +257,15 @@ def drain_queue_with_workers(
 
 @pytest.fixture
 def tmp_repo(tmp_path: Path) -> Path:
-    """Minimal repository root for SecuritySentinel path checks."""
+    """Minimal repository root for the patch scanner's path checks."""
     (tmp_path / "generated").mkdir(parents=True, exist_ok=True)
     (tmp_path / "src").mkdir(parents=True, exist_ok=True)
     return tmp_path
 
 
 @pytest.fixture
-def security_sentinel(tmp_repo: Path) -> SecuritySentinel:
-    return SecuritySentinel(
-        repository_root=tmp_repo,
-        allowed_paths=["generated", "src", "services", "domain", "tests", "phase"],
-    )
+def security_sentinel(tmp_repo: Path) -> PatchSecuritySentinel:
+    return PatchSecuritySentinel()
 
 
 @pytest.fixture

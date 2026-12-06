@@ -173,6 +173,17 @@ governed by the controlled platform-skip manifest
 either green on the correct runner or precisely skipped with an owner and a
 reason — instead of blanket CI skips.
 
+## Static security analysis
+
+CodeQL Advanced (`.github/workflows/codeql.yml`) runs on pull requests and on
+pushes to `main`. The workflow is gated behind the repository variable
+`CODEQL_ENABLED`; it must be `true` for CodeQL to run. CodeQL complements — it
+does not replace — Bandit and pip-audit in the Phase 7 gates: Bandit covers
+Python-specific anti-patterns on every push, pip-audit covers known
+vulnerabilities in the pinned dependency set (`requirements.lock`). A green CI
+run with CodeQL skipped is therefore not a full security validation; check that
+CodeQL Advanced actually ran.
+
 ## Operational security runbooks
 
 Fase 8 ships the operational runbooks for container and database security
