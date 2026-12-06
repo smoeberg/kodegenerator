@@ -19,6 +19,7 @@ except ImportError:  # pragma: no cover - non-POSIX platforms
 
 from domain.factory_work import WriteScope, fingerprint
 
+from .destruction_protection import protection_reason
 from .side_effects import SideEffectCoordinator
 
 _SHA = re.compile(r"^[a-f0-9]{40}$")
@@ -318,6 +319,14 @@ class FactoryWorkspaceManager:
 
     @staticmethod
     def _validate_paths(paths: tuple[str, ...], scope: WriteScope) -> None:
+        # GAP-50: the destruction protection is hard policy outside the
+        # write scope - no package configuration can allow these paths.
+        for path in paths:
+            reason = protection_reason(path)
+            if reason:
+                raise FactoryWorkspaceError(
+                    f"delivery touches a protected path: {path} ({reason})"
+                )
         for path in paths:
             if any(
                 path == denied or path.startswith(denied.rstrip("/") + "/")

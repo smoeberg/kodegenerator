@@ -269,7 +269,14 @@ def fact_check(
         affected = workspaces.changed_paths(base_sha, head, scope)
     except FactoryWorkspaceError as exc:
         affected = workspaces.changed_paths(base_sha, head)
-        finding("out_of_scope", "write_scope", str(exc))
+        # GAP-50: a protected path is its own finding, not a scope matter -
+        # no write scope could have allowed it.
+        code = (
+            "destruction_protection"
+            if "protected path" in str(exc)
+            else "out_of_scope"
+        )
+        finding(code, "write_scope", str(exc))
 
     known = {str(c["id"]).upper() for c in contracts.get("acceptance_criteria") or []}
     criteria = {str(c).upper() for c in package.get("criterion_ids") or []}
