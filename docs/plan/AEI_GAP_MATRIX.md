@@ -102,7 +102,7 @@ kørselsvindue i GUI og centraliseret secrets-styring.**
 | GAP-47 | Filesystem restrictions | VERIFIED | `phase6/execution/filesystem.py` (policy-primitiver); `patch_adapter.py:221`; bwrap ro-bind `/` read-only | — |
 | GAP-48 | Audit trail | VERIFIED | `phase6/execution/audit.py` + `audit_harness.py`; `agent_log_store.py`; execution receipts | — |
 | GAP-49 | Human-controlled merge | VERIFIED | `git_pr_publisher.py` (merger aldrig); ruleset på `main` (krævet checks + human merge) | — |
-| GAP-50 | Destruction protection | PARTIAL | Restrict deletions + non_fast_forward (ruleset); protected `main` | Beskyttelse af produktionsdata/runtime-DB og kritiske filer mod bot-skrivning (policy uden for git) |
+| GAP-50 | Destruction protection | VERIFIED | `services/destruction_protection.py` (hård policy: runtime-DB, database-filer, secret-materiale, git-internals, CI/gates, kritiske filer, plan-dokumenter); håndhævet i `FactoryWorkspaceManager._validate_paths` — ingen write_scope kan tillade dem; `destruction_protection`-finding i fact_check | — |
 
 ---
 
