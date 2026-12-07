@@ -1,4 +1,4 @@
-# DOR – AEI Gap-matrix: Agent Execution Infrastructure (50 GAP-punkter)
+# DOR – fase I Gap-matrix: Agent Execution Infrastructure (50 GAP-punkter)
 
 Kortlægning af gap-listen "Agent Execution Environment" mod repository'et.
 
@@ -12,7 +12,7 @@ dokusortering + nøgleordsgrep), ikke udtømmende audit. En klassifikation kan
 skrue sig, når fase B's kravgrundlag spejder dybere. Ingen påstand om grønne
 tests her — koden er klassificeret, ikke eksekveret.
 
-**Hovedkonklusion:** DOR's største AEI-aktiver er allerede bygget —
+**Hovedkonklusion:** DOR's største fase I-aktiver er allerede bygget —
 `phase6/execution` (OS-sandbox med rlimits og netværks-allowlist),
 `services/git_pr_publisher.py` (isolerede worktrees, signing, PR, aldrig merge),
 `services/agent_log_store.py` (uforanderlige, content-addressed logs),
@@ -148,36 +148,36 @@ Foreslåelsen (P0/P1/P2) holder, men matricen flytter tyngdepunktet:
 **End-to-end-testen kan gennemføres uden nogen af de 50 punkter bygges færdigt
 først** — den vil kunne køre på dagens VERIFIED-kerne med to suppleringer:
 GAP-17 (testdiscovery) og GAP-01 (persistent workspace). Det anbefales som
-AEI's første vertikale slice.
+fase I's første vertikale slice.
 
 ## Beslutninger (truffet af ejeren, 2026-12-02)
 
-1. **AEI godkendt som selvstændig leverancestrækning — fase D, parallelt spor.**
-   Projektchefens anbefaling, der nu gælder: fase D starter som *smalt
+1. **fase I godkendt som selvstændig leverancestrækning — parallelt spor.**
+   Projektchefens anbefaling, der nu gælder: fase I starter som *smalt
    parallelt spor* til fase B, fordi de to spor ikke deler filområder
-   (fase B: `domain/requirements*`, kravdialog; fase D: `services/`,
+   (fase B: `domain/requirements*`, kravdialog; fase I: `services/`,
    `infrastructure/`, `phase6/execution`). Sekventering ville kun give
    ventetid, ikke kvalitet.
-2. **Bot 3 skriver AEI's kravgrundlag** (samme krav-sporbarhed som resten
-   af DOR). Fase D's implementeringsslices starter, når Bot 3's tilhørende
+2. **Bot 3 skriver fase I's kravgrundlag** (samme krav-sporbarhed som resten
+   af DOR). Fase I's implementeringsslices starter, når Bot 3's tilhørende
    kravkladde er godkendt — jf. fase B's baseline-mekanik.
 3. **Forgejo er primær integration for GAP-14/15** (PR-status ind i
    kørselsrecorden + konflikthåndtering). `GitHubAPIClientMixin` bevares som
    sekundær adapter bag den samme interne kontrakt — DOR skal ikke afhænge
    af én forge-leverandør.
 
-### Fase D — AEI-leveranceplan (projektchefens forslag, udfoldes i bot-prompts)
+### Fase I-leveranceplan (projektchefens forslag, udfoldes i bot-prompts)
 
 | Slice | Str. | Indhold (GAP-punkter) | Kriterium |
 |---|---|---|---|
-| **D0** | S | AEI-kravgrundlag (Bot 3-kladde, beslutning 2) + Forgejo-kontrakten fæstnet (beslutning 3) | Godkendt kravkladde gennem fase B's dialog |
+| **D0** | S | fase I-kravgrundlag (Bot 3-kladde, beslutning 2) + Forgejo-kontrakten fæstnet (beslutning 3) | Godkendt kravkladde gennem fase B's dialog |
 | **D1** | M | Første vertikale slice: persistente bot-workspaces (GAP-01/06) + dynamisk testdiscovery (GAP-17) + Forgejo PR-status ind i kørselsrecorden (GAP-14) | Den 10-trins ende-til-ende-test (afsnit 8) gennemført med kørsels-ID |
 | **D2** | M | Ejerskabsregistre i bot_catalog + håndhævelse (GAP-26–28, 45), orchestrator-stop og handoff-kontrakt (GAP-30/32), fejlklassifikator (GAP-39) | Fire samtidige bots kan ikke overskrive hinanden; fejlet kørsel klassificeres automatisk |
-| **D3** | L | Secrets-service (GAP-44), konflikthåndtering/rebase (GAP-15), regressionssammenligning (GAP-21), fuldt kørselsvindue i GUI (GAP-35/37/42), destruktionsbeskyttelse (GAP-50) | AEI-P1/P2-kriterierne; selvhelbredelses-loop kan åbnes |
+| **D3** | L | Secrets-service (GAP-44), konflikthåndtering/rebase (GAP-15), regressionssammenligning (GAP-21), fuldt kørselsvindue i GUI (GAP-35/37/42), destruktionsbeskyttelse (GAP-50) | fase I-P1/P2-kriterierne; selvhelbredelses-loop kan åbnes |
 
 **Sekvens i forhold til fase B/C:** D0 og D1 løber **parallelt med B1–B4**
 (ingen filkollision; Bot 3 leverer kravkladder til begge spor). D2 starter,
 når fase B's baseline er godkendt; fase C (Bot 4) forbliver afhængig af
-fase B som i planen. AEI ændrer ikke fase A's arbejdsmodel: botten leverer
+fase B som i planen. fase I ændrer ikke fase A's arbejdsmodel: botten leverer
 kladder, projektchefen udfører og verificerer — før en bot har shell, er
-GAP-01–02 netop den infrastruktur, fase D bygger.
+GAP-01–02 netop den infrastruktur, fase I bygger.
