@@ -13,6 +13,9 @@ one work package, without a screen, in an isolated worktree, as the
 * DOR does not trust the agent's report. What counts is what is in the
   worktree afterwards: DOR commits all changes itself and attests that only
   the write scope was touched. Tests and the code controls run in step 7.
+* The package's test gate runs the delivered suite inside the Phase 6
+  sandbox (GAP-23) — untrusted code never executes with the worker's own
+  environment, network or filesystem.
 * Every run writes an immutable agent log (decision 37) and returns a job
   record entry with producer, session, usage and evidence.
 
@@ -402,9 +405,9 @@ class WorkerAdapter:
 
     @staticmethod
     def _default_test_runner(root: Path) -> dict[str, Any] | None:
-        from services.test_runner import run_tests_as_dict
+        from services.test_runner import run_tests_sandboxed
 
-        return run_tests_as_dict(root)
+        return run_tests_sandboxed(root)
 
     def run(
         self,
@@ -578,6 +581,9 @@ class WorkerAdapter:
 
         Fail-closed: no discovered command is recorded as ``not_run`` —
         never as a pass. A failing or timed-out run rejects the delivery.
+        The default runner executes the suite inside the Phase 6 sandbox
+        (GAP-23): delivered tests are untrusted code, so they never run
+        with the worker's own environment.
         """
         try:
             outcome = self._test_runner(root)
