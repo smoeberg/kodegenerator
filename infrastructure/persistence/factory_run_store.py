@@ -18,6 +18,8 @@ from .factory_run_models import (
     FactoryCommandModel,
     FactoryEventModel,
     FactoryExecutionReceiptModel,
+    FactoryIncidentModel,
+    FactoryIncidentTransitionModel,
     FactoryMilestoneModel,
 )
 
@@ -39,6 +41,16 @@ COMMAND_KINDS = (
 SPRINT_DECISIONS = ("approved", "corrected", "discarded")
 REVIEW_MODES = ("daily", "exceptions")
 OPEN_COMMAND = ("pending", "running")
+#: An incident's lifecycle. ``open`` is set when the incident is registered
+#: from a failed execution receipt; the board may acknowledge and resolve it,
+#: or reopen a resolved one. Transitions are append-only and versioned.
+INCIDENT_STATUSES = ("open", "acknowledged", "resolved")
+INCIDENT_TRANSITIONS = {
+    ("open", "acknowledged"),
+    ("acknowledged", "resolved"),
+    ("open", "resolved"),
+    ("resolved", "open"),
+}
 
 
 class FactoryRunError(RuntimeError):
@@ -387,6 +399,9 @@ class FactoryRunStore:
             if existing is not None:
                 if existing.manifest_sha256 != manifest_sha256:
                     raise FactoryRunConflict("execution id already has a different receipt")
+                self._register_incident(
+                    session, organization_id, recorded_by, document, manifest_sha256
+                )
                 return self._execution_receipt(existing)
             row = FactoryExecutionReceiptModel(
                 organization_id=organization_id,
@@ -403,6 +418,9 @@ class FactoryRunStore:
                 session.flush()
             except IntegrityError as exc:
                 raise FactoryRunConflict("execution receipt already exists") from exc
+            self._register_incident(
+                session, organization_id, recorded_by, document, manifest_sha256
+            )
             return self._execution_receipt(row)
 
     @staticmethod
@@ -433,6 +451,229 @@ class FactoryRunStore:
                 .limit(limit)
             ).all()
             return [self._execution_receipt(row) for row in rows]
+
+    # ---------------------------------------------------------------- #
+    # Incidents (GAP-343 slice: #353)
+    # ---------------------------------------------------------------- #
+    @staticmethod
+    def _incident_summary(document: Mapping[str, Any]) -> str:
+        """A bounded, human-readable summary with no raw output."""
+        stage = str(document.get("stage") or "execution")
+        candidate = document.get("candidate") or {}
+        commit = str(candidate.get("commit_sha") or "")[:12]
+        exit_code = document.get("exit_code")
+        parts = [stage, "failed"]
+        if commit:
+            parts.append(f"on {commit}")
+        if type(exit_code) is int:
+            parts.append(f"exit {exit_code}")
+        return " ".join(parts)[:512]
+
+    @classmethod
+    def _register_incident(
+        cls,
+        session: Any,
+        organization_id: str,
+        registered_by: str,
+        document: Mapping[str, Any],
+        manifest_sha256: str,
+    ) -> dict[str, Any] | None:
+        """Register one incident for a failed receipt, idempotently.
+
+        Runs inside the receipt's transaction: if the incident cannot be
+        persisted, the receipt is not accepted either (fail-closed). The
+        identity is copied from the validated receipt document once and
+        never changes; retries return the existing incident.
+        """
+        if document.get("status") != "failed":
+            return None
+        candidate = dict(document.get("candidate") or {})
+        existing = session.scalar(
+            select(FactoryIncidentModel).where(
+                FactoryIncidentModel.organization_id == organization_id,
+                FactoryIncidentModel.execution_id == document["execution_id"],
+            )
+        )
+        if existing is not None:
+            if (
+                existing.receipt_id != document["receipt_id"]
+                or existing.receipt_manifest_sha256 != manifest_sha256
+            ):
+                raise FactoryRunConflict(
+                    "execution id already has a different incident"
+                )
+            return cls._incident(existing, [])
+        now = _now()
+        incident_id = uuid.uuid4().hex
+        row = FactoryIncidentModel(
+            organization_id=organization_id,
+            incident_id=incident_id,
+            execution_id=document["execution_id"],
+            receipt_id=document["receipt_id"],
+            milestone_id=document["milestone_id"],
+            receipt_manifest_sha256=manifest_sha256,
+            candidate_commit_sha=candidate["commit_sha"],
+            candidate_tree_sha=candidate["tree_sha"],
+            stage=str(document.get("stage") or "unknown")[:64],
+            summary=cls._incident_summary(document),
+            status="open",
+            lifecycle_version=1,
+            registered_by=registered_by[:128],
+            registered_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+        session.add(
+            FactoryIncidentTransitionModel(
+                organization_id=organization_id,
+                incident_id=incident_id,
+                seq=1,
+                from_status=None,
+                to_status="open",
+                actor=registered_by[:128],
+                note=(
+                    f"registered from failed execution receipt "
+                    f"{document['receipt_id']}"
+                )[:2000],
+                recorded_at=now,
+            )
+        )
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            raise FactoryRunConflict("incident already exists") from exc
+        return cls._incident(row, [])
+
+    @staticmethod
+    def _incident(
+        row: FactoryIncidentModel, transitions: Sequence[FactoryIncidentTransitionModel]
+    ) -> dict[str, Any]:
+        return {
+            "incident_id": row.incident_id,
+            "execution_id": row.execution_id,
+            "receipt_id": row.receipt_id,
+            "milestone_id": row.milestone_id,
+            "receipt_manifest_sha256": row.receipt_manifest_sha256,
+            "candidate_commit_sha": row.candidate_commit_sha,
+            "candidate_tree_sha": row.candidate_tree_sha,
+            "stage": row.stage,
+            "summary": row.summary,
+            "status": row.status,
+            "lifecycle_version": row.lifecycle_version,
+            "registered_by": row.registered_by,
+            "registered_at": _iso(row.registered_at),
+            "updated_at": _iso(row.updated_at),
+            "transitions": [
+                {
+                    "seq": transition.seq,
+                    "from_status": transition.from_status,
+                    "to_status": transition.to_status,
+                    "actor": transition.actor,
+                    "note": transition.note,
+                    "recorded_at": _iso(transition.recorded_at),
+                }
+                for transition in transitions
+            ],
+        }
+
+    def list_incidents(
+        self,
+        organization_id: str,
+        *,
+        milestone_id: str | None = None,
+        status: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 500))
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            query = select(FactoryIncidentModel).where(
+                FactoryIncidentModel.organization_id == organization_id
+            )
+            if milestone_id:
+                query = query.where(FactoryIncidentModel.milestone_id == milestone_id)
+            if status:
+                query = query.where(FactoryIncidentModel.status == status)
+            rows = session.scalars(
+                query.order_by(FactoryIncidentModel.registered_at).limit(limit)
+            ).all()
+            return [self._incident(row, []) for row in rows]
+
+    def get_incident(
+        self, organization_id: str, incident_id: str
+    ) -> dict[str, Any]:
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            row = session.get(FactoryIncidentModel, (organization_id, incident_id))
+            if row is None:
+                raise FactoryRunNotFound(f"no incident {incident_id}")
+            transitions = session.scalars(
+                select(FactoryIncidentTransitionModel)
+                .where(
+                    FactoryIncidentTransitionModel.organization_id == organization_id,
+                    FactoryIncidentTransitionModel.incident_id == incident_id,
+                )
+                .order_by(FactoryIncidentTransitionModel.seq)
+            ).all()
+            return self._incident(row, transitions)
+
+    def record_incident_transition(
+        self,
+        organization_id: str,
+        incident_id: str,
+        to_status: str,
+        actor: str,
+        *,
+        note: str = "",
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Move an incident's lifecycle forward; append-only and versioned.
+
+        The transition is validated against the current status read in the
+        same transaction and the version bump is conditional, so two
+        concurrent transitions cannot both succeed.
+        """
+        if to_status not in INCIDENT_STATUSES:
+            raise FactoryRunError(f"invalid incident status {to_status!r}")
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            row = session.get(
+                FactoryIncidentModel,
+                (organization_id, incident_id),
+                with_for_update=True,
+            )
+            if row is None:
+                raise FactoryRunNotFound(f"no incident {incident_id}")
+            if expected_version is not None and row.lifecycle_version != int(
+                expected_version
+            ):
+                raise FactoryRunConflict("incident changed concurrently")
+            if (row.status, to_status) not in INCIDENT_TRANSITIONS:
+                raise FactoryRunError(
+                    f"incident cannot move from {row.status!r} to {to_status!r}"
+                )
+            current_version = row.lifecycle_version
+            from_status = row.status
+            row.status = to_status
+            row.lifecycle_version = current_version + 1
+            row.updated_at = _now()
+            session.add(
+                FactoryIncidentTransitionModel(
+                    organization_id=organization_id,
+                    incident_id=incident_id,
+                    seq=current_version + 1,
+                    from_status=from_status,
+                    to_status=to_status,
+                    actor=actor[:128],
+                    note=str(note)[:2000],
+                    recorded_at=_now(),
+                )
+            )
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                raise FactoryRunConflict("incident transition already exists") from exc
+            return self._incident(row, [])
 
     # ---------------------------------------------------------------- #
     # Agent logs

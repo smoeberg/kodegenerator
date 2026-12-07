@@ -1,5 +1,5 @@
 {
-  "count": 155,
+  "count": 158,
   "endpoints": [
     {
       "method": "GET",
@@ -767,6 +767,24 @@
     {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
+      "name": "get_incident",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "record_incident_transition",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/transitions",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
       "name": "list_milestones",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones",
       "tags": [
@@ -841,6 +859,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "list_execution_receipts",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/execution-receipts",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_incidents",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/incidents",
       "tags": [
         "factory_runs"
       ]

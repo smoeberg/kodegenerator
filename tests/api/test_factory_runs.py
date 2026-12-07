@@ -1054,3 +1054,186 @@ def test_run_timeline_requires_membership(setup) -> None:
         headers={"Authorization": "Bearer token-carol"},
     )
     assert response.status_code == 403
+
+
+def _manifest(execution_id: str, receipt_id: str, status: str, exit_code: int | None):
+    import hashlib
+
+    return {
+        "schema_version": 1,
+        "receipt_id": receipt_id,
+        "execution_id": execution_id,
+        "milestone_id": "M1",
+        "requested_actor_id": "alice",
+        "stage": "sprint_integrated",
+        "candidate": {
+            "commit_sha": "a" * 40,
+            "tree_sha": "b" * 40,
+            "commit_sha_after": "a" * 40,
+            "tree_sha_after": "b" * 40,
+            "working_tree_sha256_before": "c" * 64,
+            "working_tree_sha256_after": "c" * 64,
+            "unchanged": True,
+        },
+        "runner": {"id": "dor-milestone-suite/1", "sandbox": "bubblewrap-process"},
+        "command": ["python", "-m", "pytest"],
+        "started_at": "2026-12-01T10:00:00+00:00",
+        "finished_at": "2026-12-01T10:01:00+00:00",
+        "timeout_seconds": 3600,
+        "status": status,
+        "exit_code": exit_code,
+        "output_sha256": hashlib.sha256(b"out").hexdigest(),
+        "output_bytes": 3,
+        "ignored": [],
+    }
+
+
+def test_a_failed_receipt_opens_one_incident_and_retries_do_not_duplicate(setup):
+    """#353: one failed execution, one tenant-scoped incident, bound evidence."""
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    ApiMilestoneStore(api).create(
+        {"milestone_id": "M1", "status": "running", "packages": {}}
+    )
+    failed = _manifest("execution-001", "receipt-001", "failed", 1)
+    saved = api.record_execution_receipt(failed)
+
+    member = {"Authorization": "Bearer token-alice"}
+    listed = client.get(f"{base()}/milestones/M1/incidents", headers=member)
+    assert listed.status_code == 200
+    incidents = listed.json()["incidents"]
+    assert len(incidents) == 1
+    incident = incidents[0]
+    assert incident["status"] == "open"
+    assert incident["lifecycle_version"] == 1
+    assert incident["receipt_id"] == "receipt-001"
+    assert incident["execution_id"] == "execution-001"
+    assert incident["receipt_manifest_sha256"] == saved["manifest_sha256"]
+    assert incident["candidate_commit_sha"] == "a" * 40
+    assert incident["candidate_tree_sha"] == "b" * 40
+    assert incident["summary"] == "sprint_integrated failed on aaaaaaaaaaaa exit 1"
+    assert "output" not in incident and "manifest" not in incident
+
+    # A retry of the same execution does not duplicate the incident.
+    api.record_execution_receipt(failed)
+    again = client.get(f"{base()}/milestones/M1/incidents", headers=member)
+    assert [i["incident_id"] for i in again.json()["incidents"]] == [
+        incident["incident_id"]
+    ]
+
+    # A passed receipt never opens an incident.
+    api.record_execution_receipt(_manifest("execution-002", "receipt-002", "passed", 0))
+    assert len(client.get(f"{base()}/milestones/M1/incidents", headers=member).json()["incidents"]) == 1
+
+    # A second failed execution opens its own incident.
+    api.record_execution_receipt(_manifest("execution-003", "receipt-003", "failed", 1))
+    assert len(client.get(f"{base()}/milestones/M1/incidents", headers=member).json()["incidents"]) == 2
+
+    # The detail view carries the append-only history.
+    detail = client.get(
+        f"{base()}/incidents/{incident['incident_id']}", headers=member
+    )
+    assert detail.status_code == 200
+    transitions = detail.json()["transitions"]
+    assert [t["seq"] for t in transitions] == [1]
+    assert transitions[0]["to_status"] == "open"
+    assert transitions[0]["from_status"] is None
+
+    # Another organization sees nothing, and strangers are refused outright.
+    register(client, org="org-b", token="token-bob", service="factory-bob")
+    other_api = worker(client, org="org-b", service="factory-bob")
+    ApiMilestoneStore(other_api).create(
+        {"milestone_id": "M1", "status": "running", "packages": {}}
+    )
+    other_api.record_execution_receipt(
+        _manifest("execution-org-b", "receipt-org-b", "failed", 1)
+    )
+    bob = {"Authorization": "Bearer token-bob"}
+    assert [
+        i["execution_id"]
+        for i in client.get(f"{base('org-b')}/milestones/M1/incidents", headers=bob).json()["incidents"]
+    ] == ["execution-org-b"]
+    assert client.get(
+        f"{base('org-b')}/milestones/M1/incidents", headers=member
+    ).status_code == 403
+
+    # A non-admin member cannot forge a transition; only the board decides.
+    forbidden = client.post(
+        f"{base()}/incidents/{incident['incident_id']}/transitions",
+        json={"to_status": "acknowledged", "note": "hi"},
+        headers={"Authorization": "Bearer token-carol"},
+    )
+    assert forbidden.status_code == 403
+
+
+def test_the_incident_lifecycle_is_versioned_and_authorized(setup):
+    """#353: acknowledged and resolved are audited steps; wrong moves are refused."""
+    client, sessions = setup
+    register(client)
+    api = worker(client)
+    ApiMilestoneStore(api).create(
+        {"milestone_id": "M1", "status": "running", "packages": {}}
+    )
+    api.record_execution_receipt(_manifest("execution-001", "receipt-001", "failed", 1))
+    admin = {"Authorization": "Bearer token-alice"}
+    incident = client.get(f"{base()}/milestones/M1/incidents", headers=admin).json()[
+        "incidents"
+    ][0]
+    incident_id = incident["incident_id"]
+
+    def transition(to_status, expected_version=None, headers=admin):
+        body = {"to_status": to_status, "note": f"moving to {to_status}"}
+        if expected_version is not None:
+            body["expected_version"] = expected_version
+        return client.post(
+            f"{base()}/incidents/{incident_id}/transitions", json=body, headers=headers
+        )
+
+    # An unknown status is refused before it reaches the store.
+    assert transition("closed").status_code == 422
+
+    # open -> acknowledged -> resolved, each step versioned and append-only.
+    acknowledged = transition("acknowledged", expected_version=1)
+    assert acknowledged.status_code == 200
+    assert acknowledged.json()["status"] == "acknowledged"
+    assert acknowledged.json()["lifecycle_version"] == 2
+
+    # A stale expected_version cannot ride on the acknowledged state.
+    stale = transition("resolved", expected_version=1)
+    assert stale.status_code == 409
+
+    resolved = transition("resolved", expected_version=2)
+    assert resolved.status_code == 200
+    assert resolved.json()["status"] == "resolved"
+
+    # Resolved incidents can be reopened, but the past cannot be rewritten.
+    reopened = transition("open", expected_version=3)
+    assert reopened.status_code == 200
+    assert transition("open").status_code == 422
+    assert transition("resolved", expected_version=4).status_code == 200
+
+    detail = client.get(f"{base()}/incidents/{incident_id}", headers=admin)
+    seqs = [t["seq"] for t in detail.json()["transitions"]]
+    moves = [(t["from_status"], t["to_status"]) for t in detail.json()["transitions"]]
+    assert seqs == [1, 2, 3, 4, 5]
+    assert moves == [
+        (None, "open"),
+        ("open", "acknowledged"),
+        ("acknowledged", "resolved"),
+        ("resolved", "open"),
+        ("open", "resolved"),
+    ]
+    # The registration is the worker's doing; the moves are the board's.
+    actors = [t["actor"] for t in detail.json()["transitions"]]
+    assert actors[0].startswith("factory-athos")
+    assert actors[1:] == ["alice", "alice", "alice", "alice"]
+
+    # A nonexistent incident is a 404, never a silent success.
+    missing = client.post(
+        f"{base()}/incidents/does-not-exist/transitions",
+        json={"to_status": "acknowledged"},
+        headers=admin,
+    )
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "no incident does-not-exist"

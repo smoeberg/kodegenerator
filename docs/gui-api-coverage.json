@@ -21,9 +21,9 @@
     }
   },
   "summary": {
-    "total": 155,
+    "total": 158,
     "covered": 97,
-    "planned": 16,
+    "planned": 19,
     "internal": 42
   },
   "endpoints": [
@@ -1111,6 +1111,27 @@
       "surface": "internal",
       "status": "internal",
       "capability": "Factory worker: execution receipts (written by the worker)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/incidents",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: incidents opened from failed execution receipts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: one incident with its versioned transition history"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/transitions",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: the board acknowledges, resolves or reopens an incident"
     }
   ]
 }
