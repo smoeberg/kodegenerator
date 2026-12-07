@@ -55,6 +55,7 @@ def test_a_check_runs_in_the_sandbox_with_only_the_worktree_writable(
         adapter_factory=lambda exe, roots: adapter,
     )
     assert (result["status"], result["sandbox"]) == ("passed", "bubblewrap-process")
+    assert isinstance(result["duration_seconds"], float) and result["duration_seconds"] >= 0
     [spec] = adapter.specs
     worktree = str(tmp_path.resolve())
     assert spec.writable_paths == (worktree,) and spec.working_directory == worktree
@@ -100,6 +101,7 @@ def test_off_runs_unsandboxed_only_in_explicit_development_or_test(
     monkeypatch.setenv("DOR_ENV", "test")
     result = run_isolated("tests", [sys.executable, "-c", "print('hi')"], tmp_path, 60)
     assert (result["status"], result["sandbox"]) == ("passed", "none")
+    assert isinstance(result["duration_seconds"], float) and result["duration_seconds"] >= 0
 
 
 @pytest.mark.parametrize("environment", ["production", "staging", ""])
