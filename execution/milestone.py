@@ -284,7 +284,7 @@ def run_full_suite(
     # pytest exit code 5: no tests collected; an empty milestone is not "green".
     return {
         k: result.get(k)
-        for k in ("status", "exit_code", "command", "output", "sandbox")
+        for k in ("status", "exit_code", "command", "output", "sandbox", "duration_seconds")
     }
 
 
