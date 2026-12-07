@@ -850,6 +850,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     f.add_argument("--repo", required=True)
     f.add_argument("--interval", type=float, default=10.0)
     f.add_argument("--once", action="store_true", help="stop when no command is left")
+    y = sub.add_parser(
+        "readiness",
+        help="verify this host before the first run starts (CLIs, sandbox, roles, rules)",
+    )
+    y.add_argument("--json", action="store_true", dest="as_json")
+    y.add_argument(
+        "--no-clis", action="store_true", help="skip the agent CLI probes"
+    )
+    y.add_argument(
+        "--no-sandbox", action="store_true", help="skip the sandbox selftest"
+    )
     for name in ("start", "sprint", "finish", "report"):
         p = sub.add_parser(name)
         p.add_argument("--api", required=True)
@@ -883,6 +894,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "env":
             print("\n".join(environment_lines(config)))
             return 0
+        if args.command == "readiness":
+            from execution.readiness import readiness_report
+            from execution.worker_adapter import AGENT_COMMANDS
+
+            report = readiness_report(
+                config,
+                AGENT_COMMANDS,
+                probe_clis=not args.no_clis,
+                probe_sandbox=not args.no_sandbox,
+            )
+            if args.as_json:
+                print(json.dumps(report, indent=2, sort_keys=True))
+            else:
+                for problem in report["problems"]:
+                    print(f"problem: {problem}")
+                for warning in report["warnings"]:
+                    print(f"warning: {warning}")
+                if report["ok"]:
+                    print("the first run may start: every section verified")
+            return 0 if report["ok"] else 1
         if args.command == "follow":
             return _follow(args, config)
         token = os.getenv("DOR_API_TOKEN", "").strip()
