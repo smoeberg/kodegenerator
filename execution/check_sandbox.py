@@ -102,8 +102,16 @@ def run_isolated(
     timeout: int,
     *,
     adapter_factory: AdapterFactory = _bubblewrap,
+    extra_writable_paths: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Run one check; the result has the shape the controls expect plus ``sandbox``."""
+    """Run one check; the result has the shape the controls expect plus ``sandbox``.
+
+    ``extra_writable_paths`` lets a control give the check a scratch
+    location outside the worktree (for example a structured test-result
+    file) without making any part of the host writable that the caller
+    did not hand over explicitly. The worktree itself stays the only
+    project path the check can touch.
+    """
     mode = sandbox_mode()
     if mode == "off":
         return {**_unsandboxed(name, command, cwd, timeout), "sandbox": "none"}
@@ -128,7 +136,10 @@ def run_isolated(
                     file_size_bytes=256 * 1024**2,
                     open_file_count=1024,
                 ),
-                writable_paths=(str(Path(cwd).resolve()),),
+                writable_paths=(
+                    str(Path(cwd).resolve()),
+                    *(str(Path(p).resolve()) for p in extra_writable_paths),
+                ),
                 working_directory=str(Path(cwd).resolve()),
                 environment=(
                     ("HOME", str(Path(cwd).resolve())),

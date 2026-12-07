@@ -94,7 +94,7 @@ execution/architecture_council.py:288: error: Argument 3 to "RoleDialogue" has i
 execution/architecture_council.py:288: error: Argument 3 to "RoleDialogue" has incompatible type "**dict[str, int | RoleCatalog | None]"; expected "RoleCatalog | None"  [arg-type]
 execution/architecture_council.py:288: error: Argument 3 to "RoleDialogue" has incompatible type "**dict[str, int | RoleCatalog | None]"; expected "int"  [arg-type]
 execution/architecture_council.py:290: error: Argument 2 to "change_input" has incompatible type "Mapping[str, Any] | None"; expected "Mapping[str, Any]"  [arg-type]
-execution/check_sandbox.py:194: error: If x = b'abc' then f"{x}" or "{}".format(x) produces "b'abc'", not "abc". If this is desired behavior, use f"{x!r}" or "{!r}".format(x). Otherwise, decode the bytes  [str-bytes-safe]
+execution/check_sandbox.py:205: error: If x = b'abc' then f"{x}" or "{}".format(x) produces "b'abc'", not "abc". If this is desired behavior, use f"{x!r}" or "{!r}".format(x). Otherwise, decode the bytes  [str-bytes-safe]
 execution/contract_council.py:31: error: Library stubs not installed for "jsonschema"  [import-untyped]
 execution/contract_council.py:528: error: Argument 3 to "RoleDialogue" has incompatible type "**dict[str, int | RoleCatalog | None]"; expected "BoundModel"  [arg-type]
 execution/contract_council.py:528: error: Argument 3 to "RoleDialogue" has incompatible type "**dict[str, int | RoleCatalog | None]"; expected "RoleCatalog | None"  [arg-type]
