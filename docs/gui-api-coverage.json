@@ -21,9 +21,9 @@
     }
   },
   "summary": {
-    "total": 158,
+    "total": 165,
     "covered": 97,
-    "planned": 19,
+    "planned": 26,
     "internal": 42
   },
   "endpoints": [
@@ -1132,6 +1132,55 @@
       "surface": "fabrik",
       "status": "planned",
       "capability": "Fabrik: the board acknowledges, resolves or reopens an incident"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/diagnoses",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: diagnose an incident from documented signals"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/diagnoses",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: an incident's sealed diagnoses"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: one sealed diagnosis"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}/repair-assignments",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: create the controlled repair delivery for a diagnosis"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/repair-assignments",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: repair assignments for one milestone"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: one repair assignment with its verification state"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}/verification",
+      "surface": "fabrik",
+      "status": "planned",
+      "capability": "Fabrik: record the independent, evidence-backed verification"
     }
   ]
 }

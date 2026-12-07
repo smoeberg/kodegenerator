@@ -147,6 +147,28 @@ class IncidentTransitionRequest(BaseModel):
     expected_version: int | None = Field(default=None, ge=1)
 
 
+class DiagnosisRequest(BaseModel):
+    """The documented signals a diagnosis may read; nothing else."""
+
+    model_config = ConfigDict(extra="forbid")
+    exit_code: int | None = Field(default=None, ge=0, le=255)
+    detail: str = Field(default="", max_length=4000)
+    failed_tests: dict[str, list[str]] | None = None
+
+
+class RepairAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repair_producer: str = Field(min_length=1, max_length=64)
+    verifier_producer: str = Field(min_length=1, max_length=64)
+
+
+class RepairVerificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    verifier_producer: str = Field(min_length=1, max_length=64)
+    evidence_receipt_id: str = Field(min_length=1, max_length=64)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
 # --------------------------------------------------------------------- #
 # Authentication
 # --------------------------------------------------------------------- #
@@ -553,6 +575,132 @@ def record_incident_transition(
             request.to_status,
             caller.name,
             note=request.note,
+            expected_version=request.expected_version,
+        )
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+# --------------------------------------------------------------------- #
+# Self-repair chain: diagnose, repair assignment, independent verification
+# --------------------------------------------------------------------- #
+@router.post("/incidents/{incident_id}/diagnoses")
+def record_diagnosis(
+    organization_id: str,
+    incident_id: str,
+    request: DiagnosisRequest,
+    caller: Caller = Depends(_admin_user),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """Diagnose an incident from documented signals; idempotent, fail-closed."""
+    try:
+        return store.record_diagnosis(
+            organization_id,
+            incident_id,
+            caller.name,
+            exit_code=request.exit_code,
+            detail=request.detail,
+            failed_tests=request.failed_tests,
+        )
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+@router.get("/incidents/{incident_id}/diagnoses")
+def list_diagnoses(
+    organization_id: str,
+    incident_id: str,
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """The incident's diagnoses, oldest first."""
+    return {"diagnoses": store.list_diagnoses(organization_id, incident_id)}
+
+
+@router.get("/diagnoses/{diagnosis_id}")
+def get_diagnosis(
+    organization_id: str,
+    diagnosis_id: str,
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """One sealed diagnosis."""
+    try:
+        return store.get_diagnosis(organization_id, diagnosis_id)
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+@router.post("/diagnoses/{diagnosis_id}/repair-assignments")
+def create_repair_assignment(
+    organization_id: str,
+    diagnosis_id: str,
+    request: RepairAssignmentRequest,
+    caller: Caller = Depends(_admin_user),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """Create the controlled repair delivery; only classified code failures."""
+    try:
+        return store.create_repair_assignment(
+            organization_id,
+            diagnosis_id,
+            caller.name,
+            repair_producer=request.repair_producer,
+            verifier_producer=request.verifier_producer,
+        )
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+@router.get("/milestones/{milestone_id}/repair-assignments")
+def list_repair_assignments(
+    organization_id: str,
+    milestone_id: str,
+    status_filter: str | None = Query(
+        default=None, pattern="^(open|verified|rejected|escalated)$"
+    ),
+    limit: int = Query(default=200, ge=1, le=500),
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """The tenant's repair assignments for one milestone, oldest first."""
+    return {
+        "repair_assignments": store.list_repair_assignments(
+            organization_id, milestone_id=milestone_id, status=status_filter, limit=limit
+        )
+    }
+
+
+@router.get("/repair-assignments/{assignment_id}")
+def get_repair_assignment(
+    organization_id: str,
+    assignment_id: str,
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """One controlled repair assignment with its verification state."""
+    try:
+        return store.get_repair_assignment(organization_id, assignment_id)
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+@router.post("/repair-assignments/{assignment_id}/verification")
+def verify_repair_assignment(
+    organization_id: str,
+    assignment_id: str,
+    request: RepairVerificationRequest,
+    caller: Caller = Depends(_admin_user),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """Record the independent after-verification with recorded evidence."""
+    try:
+        return store.verify_repair_assignment(
+            organization_id,
+            assignment_id,
+            caller.name,
+            verifier_producer=request.verifier_producer,
+            evidence_receipt_id=request.evidence_receipt_id,
             expected_version=request.expected_version,
         )
     except FactoryRunError as exc:
