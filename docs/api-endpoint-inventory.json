@@ -1,5 +1,5 @@
 {
-  "count": 158,
+  "count": 165,
   "endpoints": [
     {
       "method": "GET",
@@ -720,6 +720,24 @@
       ]
     },
     {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_diagnosis",
+      "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "create_repair_assignment",
+      "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}/repair-assignments",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
       "method": "POST",
       "module": "api.endpoints.factory_runs",
       "name": "append_events",
@@ -769,6 +787,24 @@
       "module": "api.endpoints.factory_runs",
       "name": "get_incident",
       "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_diagnoses",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/diagnoses",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "record_diagnosis",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/diagnoses",
       "tags": [
         "factory_runs"
       ]
@@ -868,6 +904,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "list_incidents",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/incidents",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_repair_assignments",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/repair-assignments",
       "tags": [
         "factory_runs"
       ]
@@ -1003,6 +1048,24 @@
       "module": "api.endpoints.factory_runs",
       "name": "submit_requirement_version",
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/submit",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_repair_assignment",
+      "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "verify_repair_assignment",
+      "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}/verification",
       "tags": [
         "factory_runs"
       ]

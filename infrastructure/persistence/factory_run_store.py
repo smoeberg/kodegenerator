@@ -18,9 +18,11 @@ from .factory_run_models import (
     FactoryCommandModel,
     FactoryEventModel,
     FactoryExecutionReceiptModel,
+    FactoryIncidentDiagnosisModel,
     FactoryIncidentModel,
     FactoryIncidentTransitionModel,
     FactoryMilestoneModel,
+    FactoryRepairAssignmentModel,
 )
 
 #: Kept per event; longer text (test output, tracebacks) is cut with a marker.
@@ -51,6 +53,9 @@ INCIDENT_TRANSITIONS = {
     ("open", "resolved"),
     ("resolved", "open"),
 }
+#: A repair assignment's one-step lifecycle. ``verified`` demands a
+#: recorded, passed execution receipt and an independent verifier.
+REPAIR_STATUSES = ("open", "verified", "rejected", "escalated")
 
 
 class FactoryRunError(RuntimeError):
@@ -674,6 +679,367 @@ class FactoryRunStore:
             except IntegrityError as exc:
                 raise FactoryRunConflict("incident transition already exists") from exc
             return self._incident(row, [])
+
+    # ---------------------------------------------------------------- #
+    # Self-repair chain (GAP-SD-02/03, issue #343)
+    # ---------------------------------------------------------------- #
+    @staticmethod
+    def _diagnosis(row: FactoryIncidentDiagnosisModel) -> dict[str, Any]:
+        return {
+            "diagnosis_id": row.diagnosis_id,
+            "incident_id": row.incident_id,
+            "execution_id": row.execution_id,
+            "receipt_id": row.receipt_id,
+            "milestone_id": row.milestone_id,
+            "stage": row.stage,
+            "origin": row.origin,
+            "evidence": row.evidence,
+            "action": row.action,
+            "requires_human": row.requires_human,
+            "acceptance_tests": json.loads(row.acceptance_tests or "[]"),
+            "diagnosis_sha256": row.diagnosis_sha256,
+            "diagnosed_by": row.diagnosed_by,
+            "diagnosed_at": _iso(row.diagnosed_at),
+        }
+
+    @staticmethod
+    def _repair_assignment(row: FactoryRepairAssignmentModel) -> dict[str, Any]:
+        return {
+            "assignment_id": row.assignment_id,
+            "incident_id": row.incident_id,
+            "diagnosis_id": row.diagnosis_id,
+            "diagnosis_sha256": row.diagnosis_sha256,
+            "milestone_id": row.milestone_id,
+            "stage": row.stage,
+            "failed_commit_sha": row.failed_commit_sha,
+            "acceptance_tests": json.loads(row.acceptance_tests or "[]"),
+            "status": row.status,
+            "lifecycle_version": row.lifecycle_version,
+            "repair_producer": row.repair_producer,
+            "verifier_producer": row.verifier_producer,
+            "created_by": row.created_by,
+            "verified_by": row.verified_by,
+            "verified_at": _iso(row.verified_at) if row.verified_at else None,
+            "evidence_receipt_id": row.evidence_receipt_id,
+            "created_at": _iso(row.created_at),
+            "updated_at": _iso(row.updated_at),
+        }
+
+    def record_diagnosis(
+        self,
+        organization_id: str,
+        incident_id: str,
+        diagnosed_by: str,
+        *,
+        exit_code: int | None = None,
+        detail: str = "",
+        failed_tests: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Diagnose an incident from documented signals; idempotent.
+
+        The same signals yield the same sealed diagnosis; different
+        signals yield a new, auditable diagnosis. Fail-closed: the
+        incident must exist in the same tenant.
+        """
+        from execution.self_repair import diagnose_incident
+
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            incident_row = session.get(
+                FactoryIncidentModel, (organization_id, incident_id)
+            )
+            if incident_row is None:
+                raise FactoryRunNotFound(f"no incident {incident_id}")
+            diagnosis = diagnose_incident(
+                self._incident(incident_row, []),
+                exit_code=exit_code,
+                detail=detail,
+                failed_tests=failed_tests,
+            )
+            existing = session.scalar(
+                select(FactoryIncidentDiagnosisModel).where(
+                    FactoryIncidentDiagnosisModel.organization_id
+                    == organization_id,
+                    FactoryIncidentDiagnosisModel.incident_id == incident_id,
+                    FactoryIncidentDiagnosisModel.diagnosis_sha256
+                    == diagnosis.diagnosis_sha256,
+                )
+            )
+            if existing is not None:
+                return self._diagnosis(existing)
+            row = FactoryIncidentDiagnosisModel(
+                organization_id=organization_id,
+                diagnosis_id=diagnosis.diagnosis_sha256[:32],
+                incident_id=incident_id,
+                execution_id=diagnosis.execution_id,
+                receipt_id=diagnosis.receipt_id,
+                milestone_id=diagnosis.milestone_id,
+                stage=diagnosis.stage,
+                origin=diagnosis.origin.name.lower(),
+                evidence=diagnosis.evidence[:2000],
+                action=diagnosis.action.value,
+                requires_human=diagnosis.requires_human,
+                acceptance_tests=json.dumps(list(diagnosis.acceptance_tests)),
+                diagnosis_sha256=diagnosis.diagnosis_sha256,
+                diagnosed_by=diagnosed_by[:128],
+                diagnosed_at=_now(),
+            )
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                raise FactoryRunConflict("diagnosis already exists") from exc
+            return self._diagnosis(row)
+
+    def get_diagnosis(
+        self, organization_id: str, diagnosis_id: str
+    ) -> dict[str, Any]:
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            row = session.get(
+                FactoryIncidentDiagnosisModel, (organization_id, diagnosis_id)
+            )
+            if row is None:
+                raise FactoryRunNotFound(f"no diagnosis {diagnosis_id}")
+            return self._diagnosis(row)
+
+    def list_diagnoses(
+        self, organization_id: str, incident_id: str
+    ) -> list[dict[str, Any]]:
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            rows = session.scalars(
+                select(FactoryIncidentDiagnosisModel)
+                .where(
+                    FactoryIncidentDiagnosisModel.organization_id
+                    == organization_id,
+                    FactoryIncidentDiagnosisModel.incident_id == incident_id,
+                )
+                .order_by(FactoryIncidentDiagnosisModel.diagnosed_at)
+            ).all()
+            return [self._diagnosis(row) for row in rows]
+
+    def create_repair_assignment(
+        self,
+        organization_id: str,
+        diagnosis_id: str,
+        created_by: str,
+        *,
+        repair_producer: str,
+        verifier_producer: str,
+    ) -> dict[str, Any]:
+        """Create the controlled repair delivery for one diagnosis.
+
+        The assignment is content-derived (deterministic id), so retries
+        are idempotent. Only an automatic action (a classified code
+        failure) is allowed; the verifier producer must differ from the
+        repairer's - fail-closed in this transaction, not in the agent.
+        """
+        from execution.self_repair import SelfRepairError, build_repair_assignment
+
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            diagnosis_row = session.get(
+                FactoryIncidentDiagnosisModel,
+                (organization_id, diagnosis_id),
+            )
+            if diagnosis_row is None:
+                raise FactoryRunNotFound(f"no diagnosis {diagnosis_id}")
+            diagnosis = self._diagnosis(diagnosis_row)
+            incident_row = session.get(
+                FactoryIncidentModel, (organization_id, diagnosis["incident_id"])
+            )
+            if incident_row is None:
+                raise FactoryRunNotFound(
+                    f"no incident {diagnosis['incident_id']}"
+                )
+            from dataclasses import replace as dataclass_replace
+            from execution.self_repair import Diagnosis as DiagnosisModel
+            from execution.self_repair import RepairAction
+            from services.error_classification import FailureOrigin
+
+            sealed = dataclass_replace(
+                DiagnosisModel(
+                    incident_id=diagnosis["incident_id"],
+                    execution_id=diagnosis["execution_id"],
+                    receipt_id=diagnosis["receipt_id"],
+                    milestone_id=diagnosis["milestone_id"],
+                    stage=diagnosis["stage"],
+                    origin=FailureOrigin[str(diagnosis["origin"]).upper()],
+                    evidence=diagnosis["evidence"],
+                    action=RepairAction(str(diagnosis["action"])),
+                    requires_human=bool(diagnosis["requires_human"]),
+                    acceptance_tests=tuple(diagnosis["acceptance_tests"]),
+                ),
+                diagnosis_sha256=diagnosis["diagnosis_sha256"],
+            )
+            try:
+                assignment = build_repair_assignment(
+                    sealed,
+                    organization_id=organization_id,
+                    failed_commit_sha=incident_row.candidate_commit_sha,
+                    repair_producer=repair_producer,
+                    verifier_producer=verifier_producer,
+                    created_by=created_by,
+                )
+            except SelfRepairError as exc:
+                raise FactoryRunError(str(exc)) from exc
+            existing = session.get(
+                FactoryRepairAssignmentModel,
+                (organization_id, assignment.assignment_id),
+            )
+            if existing is not None:
+                return self._repair_assignment(existing)
+            row = FactoryRepairAssignmentModel(
+                organization_id=organization_id,
+                assignment_id=assignment.assignment_id,
+                incident_id=assignment.incident_id,
+                diagnosis_id=diagnosis_id,
+                diagnosis_sha256=assignment.diagnosis_sha256,
+                milestone_id=assignment.milestone_id,
+                stage=assignment.stage,
+                failed_commit_sha=incident_row.candidate_commit_sha,
+                acceptance_tests=json.dumps(list(assignment.acceptance_tests)),
+                status="open",
+                lifecycle_version=1,
+                repair_producer=assignment.repair_producer,
+                verifier_producer=assignment.verifier_producer,
+                created_by=created_by[:128],
+                created_at=_now(),
+                updated_at=_now(),
+            )
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                raise FactoryRunConflict(
+                    "repair assignment already exists"
+                ) from exc
+            return self._repair_assignment(row)
+
+    def get_repair_assignment(
+        self, organization_id: str, assignment_id: str
+    ) -> dict[str, Any]:
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            row = session.get(
+                FactoryRepairAssignmentModel, (organization_id, assignment_id)
+            )
+            if row is None:
+                raise FactoryRunNotFound(f"no repair assignment {assignment_id}")
+            return self._repair_assignment(row)
+
+    def list_repair_assignments(
+        self,
+        organization_id: str,
+        *,
+        milestone_id: str | None = None,
+        status: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 500))
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            query = select(FactoryRepairAssignmentModel).where(
+                FactoryRepairAssignmentModel.organization_id == organization_id
+            )
+            if milestone_id:
+                query = query.where(
+                    FactoryRepairAssignmentModel.milestone_id == milestone_id
+                )
+            if status:
+                query = query.where(FactoryRepairAssignmentModel.status == status)
+            rows = session.scalars(
+                query.order_by(FactoryRepairAssignmentModel.created_at).limit(limit)
+            ).all()
+            return [self._repair_assignment(row) for row in rows]
+
+    def verify_repair_assignment(
+        self,
+        organization_id: str,
+        assignment_id: str,
+        verified_by: str,
+        *,
+        verifier_producer: str,
+        evidence_receipt_id: str,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Record an independent, evidence-backed verification.
+
+        Fail-closed: the evidence is a recorded, passed execution receipt
+        in the same tenant for the same milestone and stage; the verifier
+        is the appointed independent producer and not the repairer; a
+        concurrent verification loses the version race, never the audit.
+        """
+        from execution.self_repair import SelfRepairError, verify_repair_assignment
+
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            row = session.get(
+                FactoryRepairAssignmentModel,
+                (organization_id, assignment_id),
+                with_for_update=True,
+            )
+            if row is None:
+                raise FactoryRunNotFound(f"no repair assignment {assignment_id}")
+            if expected_version is not None and row.lifecycle_version != int(
+                expected_version
+            ):
+                raise FactoryRunConflict("repair assignment changed concurrently")
+            if row.status != "open":
+                raise FactoryRunError(
+                    f"repair assignment is already {row.status!r}"
+                )
+            receipt_row = session.get(
+                FactoryExecutionReceiptModel,
+                (organization_id, evidence_receipt_id),
+            )
+            if receipt_row is None:
+                raise FactoryRunNotFound(
+                    f"no execution receipt {evidence_receipt_id}"
+                )
+            receipt = dict(receipt_row.manifest)
+            from dataclasses import replace as dataclass_replace
+            from execution.self_repair import RepairAssignment as AssignmentModel
+
+            try:
+                verify_repair_assignment(
+                    dataclass_replace(
+                        AssignmentModel(
+                            assignment_id=row.assignment_id,
+                            organization_id=organization_id,
+                            incident_id=row.incident_id,
+                            diagnosis_sha256=row.diagnosis_sha256,
+                            milestone_id=row.milestone_id,
+                            stage=row.stage,
+                            failed_commit_sha=row.failed_commit_sha,
+                            acceptance_tests=tuple(
+                                json.loads(row.acceptance_tests or "[]")
+                            ),
+                            repair_producer=row.repair_producer,
+                            verifier_producer=row.verifier_producer,
+                            created_by=row.created_by,
+                        )
+                    ),
+                    verifier_actor=verified_by,
+                    verifier_producer=verifier_producer,
+                    evidence_receipt=receipt,
+                )
+            except SelfRepairError as exc:
+                raise FactoryRunError(str(exc)) from exc
+            row.status = "verified"
+            row.lifecycle_version += 1
+            row.verified_by = verified_by[:128]
+            row.verified_at = _now()
+            row.evidence_receipt_id = evidence_receipt_id
+            row.updated_at = _now()
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                raise FactoryRunConflict(
+                    "repair verification already exists"
+                ) from exc
+            return self._repair_assignment(row)
 
     # ---------------------------------------------------------------- #
     # Agent logs

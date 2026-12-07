@@ -9,6 +9,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     ForeignKeyConstraint,
     Index,
@@ -183,6 +184,115 @@ class FactoryIncidentTransitionModel(Base):
             ["organization_id", "incident_id"],
             ["factory_incidents.organization_id", "factory_incidents.incident_id"],
             name="fk_factory_incident_transition_incident_org",
+        ),
+    )
+
+
+class FactoryIncidentDiagnosisModel(Base):
+    """One diagnosis of an incident, from documented signals only.
+
+    The diagnosis is sealed: its content digest (``diagnosis_sha256``)
+    covers every fact it was derived from, so re-running the diagnosis
+    is idempotent while a different verdict is a new, auditable row.
+    """
+
+    __tablename__ = "factory_incident_diagnoses"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    diagnosis_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    execution_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    receipt_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    stage: Mapped[str] = mapped_column(String(64), nullable=False)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    evidence: Mapped[str] = mapped_column(String(2000), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    requires_human: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    acceptance_tests: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    diagnosis_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    diagnosed_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    diagnosed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "incident_id",
+            "diagnosis_sha256",
+            name="uq_factory_diagnosis_verdict",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "incident_id"],
+            ["factory_incidents.organization_id", "factory_incidents.incident_id"],
+            name="fk_factory_diagnosis_incident_org",
+        ),
+        Index(
+            "ix_factory_diagnoses_incident",
+            "organization_id",
+            "incident_id",
+            "diagnosed_at",
+        ),
+    )
+
+
+class FactoryRepairAssignmentModel(Base):
+    """One controlled repair delivery from a diagnosis (GAP-SD-02/03).
+
+    Only a classified code failure becomes an automatic repair; the
+    verifier is appointed at creation and must come from another producer
+    than the repairer. The lifecycle is one step (``open`` → ``verified``
+    / ``rejected`` / ``escalated``) with a conditional version bump, so
+    two concurrent verifications cannot both succeed; the verification
+    evidence is always a recorded, passed execution receipt in the same
+    tenant.
+    """
+
+    __tablename__ = "factory_repair_assignments"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    assignment_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    diagnosis_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    diagnosis_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    stage: Mapped[str] = mapped_column(String(64), nullable=False)
+    failed_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    acceptance_tests: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    lifecycle_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    repair_producer: Mapped[str] = mapped_column(String(64), nullable=False)
+    verifier_producer: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    verified_by: Mapped[str | None] = mapped_column(String(128))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    evidence_receipt_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "assignment_id",
+            name="uq_factory_repair_assignment_id",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "incident_id"],
+            ["factory_incidents.organization_id", "factory_incidents.incident_id"],
+            name="fk_factory_repair_incident_org",
+        ),
+        Index(
+            "ix_factory_repair_assignments_milestone",
+            "organization_id",
+            "milestone_id",
+            "created_at",
+        ),
+        Index(
+            "ix_factory_repair_assignments_status",
+            "organization_id",
+            "status",
+            "created_at",
         ),
     )
 
