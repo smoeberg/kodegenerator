@@ -782,6 +782,28 @@ def _render_log(st, client, organization_id, events) -> None:
 def _render_agent_log(st, entry: Mapping[str, Any]) -> None:
     sections = agent_log_sections(entry)
     st.table([{k: v for k, v in sections["header"].items() if v not in (None, "")}])
+    execution = entry.get("execution") or {}
+    command = entry.get("command") or {}
+    if command or execution:
+        with st.expander("Kommando og eksekveringsresultat", expanded=True):
+            argv = command.get("argv") or execution.get("argv")
+            if argv:
+                st.code(" ".join(str(part) for part in argv), language="bash")
+            st.json({
+                key: value
+                for key, value in {
+                    "værktøj": command.get("tool"),
+                    "exitkode": entry.get("exit_code", execution.get("exit_code")),
+                    "varighed_sekunder": entry.get("duration_seconds", execution.get("duration_seconds")),
+                    "timeout": entry.get("timed_out", execution.get("timed_out")),
+                    "timeout_grænse_sekunder": command.get("timeout_seconds", execution.get("timeout_seconds")),
+                    "arbejdsmappe": command.get("cwd"),
+                }.items()
+                if value is not None
+            })
+    if entry.get("stdout"):
+        with st.expander("stdout (rå tekst)"):
+            st.code(entry["stdout"])
     with st.expander("Prompt"):
         st.code(sections["prompt"], language="markdown")
     with st.expander(f"Agentens forløb ({sections['stream_lines']} linjer)"):
