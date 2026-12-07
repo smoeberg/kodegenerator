@@ -642,6 +642,45 @@ def _render_body(
             st.info("Milestonen er ikke afsluttet endnu.")
 
 
+def _render_step_evidence(st, data: Mapping[str, Any]) -> None:
+    """Render only execution evidence that the event actually contains."""
+    import shlex
+
+    command = data.get("command") or data.get("argv")
+    if command:
+        rendered = shlex.join([str(part) for part in command]) if isinstance(command, (list, tuple)) else str(command)
+        st.markdown("**Kommando**")
+        st.code(rendered, language="bash")
+
+    for key, label in (
+        ("input", "Input"),
+        ("prompt", "Prompt"),
+        ("stdout", "stdout"),
+        ("stderr", "stderr"),
+        ("output", "Output (samlet/adapterleveret)"),
+    ):
+        value = data.get(key)
+        if value not in (None, "", [], {}):
+            with st.expander(label, expanded=key in {"stdout", "stderr", "output"}):
+                if isinstance(value, (dict, list)):
+                    st.json(value)
+                else:
+                    st.code(str(value))
+
+    metadata = {
+        label: data[key]
+        for key, label in (
+            ("status", "Status"),
+            ("exit_code", "Exitkode"),
+            ("duration_seconds", "Varighed (sek.)"),
+            ("sandbox", "Sandbox"),
+        )
+        if data.get(key) is not None
+    }
+    if metadata:
+        st.table([metadata])
+
+
 def _render_step_inspector(st, client, organization_id, events) -> None:
     """Inspect one recorded step, including its raw payload and linked agent logs.
 
@@ -685,8 +724,10 @@ def _render_step_inspector(st, client, organization_id, events) -> None:
             "besked": event.get("message"),
         }
     )
-    with st.expander("Registreret input, kommando og output (rå data)", expanded=True):
-        st.json(event.get("data") or {})
+    data = event.get("data") or {}
+    _render_step_evidence(st, data)
+    with st.expander("Alle registrerede hændelsesdata (rå JSON)"):
+        st.json(data)
 
     references = references_in(event)
     for index, reference in enumerate(references):
