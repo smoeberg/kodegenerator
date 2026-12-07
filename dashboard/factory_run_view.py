@@ -667,9 +667,9 @@ def _render_step_inspector(st, client, organization_id, events) -> None:
         "Vælg trin",
         [event["event_id"] for event in reversed(inspectable)],
         format_func=lambda event_id: (
-            f"#{event_id} · {by_id[event_id].get('at', '')[11:19]} · "
+            f"#{event_id} · {str(by_id[event_id].get('at') or '')[11:19]} · "
             f"{by_id[event_id].get('kind', 'event')} · "
-            f"{by_id[event_id].get('message', '')[:90]}"
+            f"{str(by_id[event_id].get('message') or '')[:90]}"
         ),
         key="run_step_inspector_event",
     )
