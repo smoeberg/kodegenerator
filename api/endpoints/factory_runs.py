@@ -140,6 +140,13 @@ class ExecutionReceiptRequest(BaseModel):
     ignored: list[str] = Field(default_factory=list, max_length=500)
 
 
+class IncidentTransitionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    to_status: str = Field(pattern="^(acknowledged|resolved|open)$")
+    note: str = Field(default="", max_length=2000)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
 # --------------------------------------------------------------------- #
 # Authentication
 # --------------------------------------------------------------------- #
@@ -492,6 +499,64 @@ def list_execution_receipts(
             organization_id, milestone_id, limit=limit
         )
     }
+
+
+# --------------------------------------------------------------------- #
+# Incidents from failed execution receipts (#353)
+# --------------------------------------------------------------------- #
+@router.get("/milestones/{milestone_id}/incidents")
+def list_incidents(
+    organization_id: str,
+    milestone_id: str,
+    status_filter: str | None = Query(
+        default=None, pattern="^(open|acknowledged|resolved)$"
+    ),
+    limit: int = Query(default=200, ge=1, le=500),
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """The tenant's incidents for one milestone, oldest first."""
+    return {
+        "incidents": store.list_incidents(
+            organization_id, milestone_id=milestone_id, status=status_filter, limit=limit
+        )
+    }
+
+
+@router.get("/incidents/{incident_id}")
+def get_incident(
+    organization_id: str,
+    incident_id: str,
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """One incident with its immutable, versioned transition history."""
+    try:
+        return store.get_incident(organization_id, incident_id)
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+@router.post("/incidents/{incident_id}/transitions")
+def record_incident_transition(
+    organization_id: str,
+    incident_id: str,
+    request: IncidentTransitionRequest,
+    caller: Caller = Depends(_admin_user),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """The board moves an incident's lifecycle; every step is audited."""
+    try:
+        return store.record_incident_transition(
+            organization_id,
+            incident_id,
+            request.to_status,
+            caller.name,
+            note=request.note,
+            expected_version=request.expected_version,
+        )
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
 
 
 # --------------------------------------------------------------------- #

@@ -102,6 +102,91 @@ class FactoryExecutionReceiptModel(Base):
     )
 
 
+class FactoryIncidentModel(Base):
+    """Tenant-scoped projection of one incident from a failed execution receipt.
+
+    The identity (which execution, which receipt, which candidate) is copied
+    once from the immutable receipt at registration and never changes; only
+    ``status`` and ``lifecycle_version`` move, and every move is mirrored in
+    the append-only transition log (see ``FactoryIncidentTransitionModel``).
+    """
+
+    __tablename__ = "factory_incidents"
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    execution_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    receipt_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    receipt_manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    candidate_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    candidate_tree_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    stage: Mapped[str] = mapped_column(String(64), nullable=False)
+    summary: Mapped[str] = mapped_column(String(512), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    lifecycle_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    registered_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "execution_id", name="uq_factory_incident_execution"
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "milestone_id"],
+            ["factory_milestones.organization_id", "factory_milestones.milestone_id"],
+            name="fk_factory_incident_milestone_org",
+        ),
+        Index(
+            "ix_factory_incidents_milestone",
+            "organization_id",
+            "milestone_id",
+            "registered_at",
+        ),
+        Index(
+            "ix_factory_incidents_status",
+            "organization_id",
+            "status",
+            "registered_at",
+        ),
+    )
+
+
+class FactoryIncidentTransitionModel(Base):
+    """One append-only, versioned step in an incident's lifecycle history."""
+
+    __tablename__ = "factory_incident_transitions"
+    transition_id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=True
+    )
+    organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String(16))
+    to_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    note: Mapped[str] = mapped_column(String(2000), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "incident_id",
+            "seq",
+            name="uq_factory_incident_transition_seq",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "incident_id"],
+            ["factory_incidents.organization_id", "factory_incidents.incident_id"],
+            name="fk_factory_incident_transition_incident_org",
+        ),
+    )
+
+
 class FactoryAgentLogModel(Base):
     """A content-addressed agent log entry (prompt, stream, diff, test output)."""
 
