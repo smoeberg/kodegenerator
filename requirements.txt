@@ -31,3 +31,5 @@ httpx==0.28.1
 opentelemetry-exporter-otlp==1.45.2
 opentelemetry-instrumentation-sqlite3==0.66b2
 opentelemetry-instrumentation-logging==0.66b2
+defusedxml==0.7.1
+types-defusedxml==0.7.0.20240218

@@ -27,7 +27,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
-from xml.etree import ElementTree
+
+from defusedxml import ElementTree, DefusedXmlException
 
 from services.test_discovery import TestCommand, discover_tests
 
@@ -88,6 +89,10 @@ def _is_pytest_command(argv: Sequence[str]) -> bool:
 def _pytest_failure_ids(xml_path: Path | None) -> list[str] | None:
     """Exact failing nodeids from a pytest JUnit XML report.
 
+    The report is produced by the untrusted suite itself, so it is
+    parsed with ``defusedxml`` — entity expansion and other XML attacks
+    are rejected and the consumer falls back to the output tail.
+
     ``None`` means the report is missing or unreadable — the consumer
     then falls back to parsing the output tail. The nodeid is rebuilt
     from the testcase's file attribute, or from the dotted classname
@@ -98,10 +103,13 @@ def _pytest_failure_ids(xml_path: Path | None) -> list[str] | None:
         return None
     try:
         tree = ElementTree.parse(xml_path)
-    except (OSError, ElementTree.ParseError):
+    except (OSError, ElementTree.ParseError, DefusedXmlException):
+        return None
+    root = tree.getroot()
+    if root is None:
         return None
     ids: list[str] = []
-    for testcase in tree.getroot().iter("testcase"):
+    for testcase in root.iter("testcase"):
         if testcase.find("failure") is None and testcase.find("error") is None:
             continue
         file_attr = testcase.get("file")

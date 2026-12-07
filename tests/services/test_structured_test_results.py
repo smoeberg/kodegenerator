@@ -154,3 +154,22 @@ def test_a_non_pytest_command_has_no_structured_list(tmp_path):
     assert result is not None
     assert result.status == "failed"
     assert result.failed_tests is None
+
+
+def test_a_hostile_junit_report_is_rejected_by_the_parser(tmp_path):
+    """The report comes from the untrusted suite, so entity tricks fail.
+
+    ``defusedxml`` raises on entity expansion; the runner must answer
+    with ``None`` so attribution falls back to the output tail instead
+    of crashing the run or trusting attacker-shaped data.
+    """
+    report = tmp_path / "results.xml"
+    report.write_text(
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE testsuite [<!ENTITY a "AAAAAAAAAAAAAAAAAAAA">]>'
+        '<testsuite name="x"><testcase name="&a;&a;&a;&a;&a;" '
+        'classname="t"/></testsuite>',
+        encoding="utf-8",
+    )
+
+    assert test_runner._pytest_failure_ids(report) is None
