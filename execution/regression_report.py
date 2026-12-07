@@ -34,6 +34,21 @@ def failing_tests(output: str) -> list[str]:
     return sorted(ids)
 
 
+def _attributable_ids(run: Mapping[str, Any] | None) -> list[str]:
+    """The failing ids for one run: structured first, output tail as fallback.
+
+    A pytest run carries its complete failing-id list in
+    ``failed_tests`` (from the JUnit XML report), so a truncated output
+    tail can never silently drop failures from the attribution. Only
+    when no structured list exists — an older run record or a command
+    that cannot produce one — is the tail parsed.
+    """
+    structured = (run or {}).get("failed_tests")
+    if structured is not None:
+        return sorted(structured)
+    return failing_tests((run or {}).get("output_tail") or "")
+
+
 def regression_report(
     before: Mapping[str, Any] | None, after: Mapping[str, Any] | None
 ) -> dict[str, Any]:
@@ -47,8 +62,8 @@ def regression_report(
     ``unavailable`` — with a reason — whenever the two runs cannot be
     attributed.
     """
-    before_failing = failing_tests((before or {}).get("output_tail") or "")
-    after_failing = failing_tests((after or {}).get("output_tail") or "")
+    before_failing = _attributable_ids(before)
+    after_failing = _attributable_ids(after)
     before_status = (before or {}).get("status")
     after_status = (after or {}).get("status")
     report: dict[str, Any] = {
