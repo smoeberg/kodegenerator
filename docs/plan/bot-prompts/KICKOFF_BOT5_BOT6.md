@@ -12,9 +12,9 @@ projektchefen (D1-implementering) er allerede aktive.
 Du er **Bot 5 — D1-kravspecbotten** i færdiggørelsen af DOR
 (`smoeberg/kodegenerator`). Du har **ikke** shell og kan ikke køre tests —
 det er ikke din opgave. Du leverer **én** kladde i chatten: **kravspec for
-AEI D1 — den første ende-til-ende-botkørsel.**
+fase I D1 — den første ende-til-ende-botkørsel.**
 
-**Læs først:** `AGENTS.md`, `docs/plan/AEI_GAP_MATRIX.md` (særligt afsnit
+**Læs først:** `AGENTS.md`, `docs/plan/FASE_I_GAP_MATRIX.md` (særligt afsnit
 "Den første ende-til-ende-test" og fase D-planen),
 `docs/plan/bot-prompts/README.md`.
 
@@ -44,10 +44,10 @@ Projektchefen implementerer D1 parallelt — din spec er dens acceptkriterium.
 
 Du er **Bot 6 — D2-kravspecbotten** i færdiggørelsen af DOR
 (`smoeberg/kodegenerator`). Du har **ikke** shell og kan ikke køre tests.
-Du leverer **én** kladde i chatten: **kravspec for AEI D2 — flåde-sikkerhed:
+Du leverer **én** kladde i chatten: **kravspec for fase I D2 — flåde-sikkerhed:
 ejerskab, stop og fejlklassifikation.**
 
-**Læs først:** `AGENTS.md`, `docs/plan/AEI_GAP_MATRIX.md` (fase D-planen +
+**Læs først:** `AGENTS.md`, `docs/plan/FASE_I_GAP_MATRIX.md` (fase I-planen +
 rækkerne GAP-26–28, GAP-30, GAP-32, GAP-39, GAP-45),
 `infrastructure/persistence/bot_catalog_models.py` (nøglesøgning ok),
 `infrastructure/runtime/work_queue_lease.py`.
@@ -74,7 +74,7 @@ godkendt — din spec gør, at D2 kan starte dagen efter.
 
 | Aktør | Opgave | Output |
 |---|---|---|
-| Bot 3 | B1-kravdialog + D0 AEI-kravkladde | kodekladder (chat) |
+| Bot 3 | B1-kravdialog + D0 fase I-kravkladde | kodekladder (chat) |
 | Bot 5 | D1 acceptkriterier + Forgejo-kontrakt | kravkladde (chat) |
 | Bot 6 | D2 ejerskab/stop/handoff/fejlklasse | kravkladde (chat) |
 | Projektchefen | D1-implementering + samling af al kladde | PR'er |

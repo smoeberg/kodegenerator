@@ -305,6 +305,9 @@ De seks beslutninger fra planen, inklusiv anbefalinger og tilføjelser undervejs
 | **8** | *Skal `phase5`-slices bevares?* | **Indgår i beslutning 2.** Bevares som legacy uden for `testpaths`, med en `phase5/README.md`, der forklarer hvorfor | A2 |
 | **9** | **Er `make test-ci` definitionen på "grøn"?** *(ny)* | **Ja.** Ellers kan to personer køre samme suite og få to forskellige resultater | A0 |
 | **10** | **Skal `services/prompt_engine.py` og `templates/prompts/*.md` bevares?** *(ny)* | **Ja, indtil videre.** Den er ikke defekt (25 grønne tests), men heller ikke i brug i produktion. Beslutningen er ikke en del af A2; den tages når G2 rydder op i, hvad der faktisk kalder promptlaget | Ikke blokerende |
+| **11** | **Skal AEI-spor omdøbes til fase I?** *(ny)* | **Ja.** Kollisionen med planens fasebrev D er fjernet: gap-matrix-filen hedder nu `docs/plan/FASE_I_GAP_MATRIX.md`, og leverancestrækningerne læses som fase I D1/D2/D3. Nye beslutningsnumre fortsætter herfra | Afgjort 2026-12-06 |
+| **12** | **Aktiveres CodeQL?** *(ny)* | **Ja:** repo-variabel `CODEQL_ENABLED=true` + notits i `SECURITY.md` om at grøn CI med CodeQL sprunget over ikke er fuld sikkerhedsvalidering | Afgjort 2026-12-06 |
+| **13** | **Oprydning — rester af beslutning 8?** *(ny)* | **Ja:** branches `crt`, `pr292`, `t1` og `docs/completion-plan` slettes; issue #353 (incidents fra fejlede execution receipts) **bevares** som aktivt arbejde | Afgjort 2026-12-06 |
 
 ---
 
