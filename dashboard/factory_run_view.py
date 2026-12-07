@@ -618,6 +618,7 @@ def _render_body(
             st.dataframe(rows, hide_index=True, use_container_width=True)
         else:
             st.info("Ingen kommandoer udført endnu.")
+        _render_step_inspector(st, client, organization_id, events)
     with control_tab:
         st.caption(
             "Hver række er ét forsøg på en pakke: hvilke kontrolled der bestod, i rækkefølge."
@@ -639,6 +640,64 @@ def _render_body(
                     st.json(stats)
         else:
             st.info("Milestonen er ikke afsluttet endnu.")
+
+
+def _render_step_inspector(st, client, organization_id, events) -> None:
+    """Inspect one recorded step, including its raw payload and linked agent logs.
+
+    This deliberately displays the stored evidence verbatim. It does not infer
+    missing command output or turn an event summary into a fabricated transcript.
+    """
+    from dashboard.api_client import DORAPIError
+
+    inspectable = [
+        event for event in events
+        if event.get("event_id") is not None
+    ]
+    if not inspectable:
+        return
+
+    st.subheader("Trin-inspektør")
+    st.caption(
+        "Vælg et konkret trin for at se de registrerede input, kommandoer, "
+        "svar, output og kontrolresultater. Data vises, som de er gemt."
+    )
+    by_id = {event["event_id"]: event for event in inspectable}
+    selected = st.selectbox(
+        "Vælg trin",
+        [event["event_id"] for event in reversed(inspectable)],
+        format_func=lambda event_id: (
+            f"#{event_id} · {by_id[event_id].get('at', '')[11:19]} · "
+            f"{by_id[event_id].get('kind', 'event')} · "
+            f"{by_id[event_id].get('message', '')[:90]}"
+        ),
+        key="run_step_inspector_event",
+    )
+    event = by_id[selected]
+    st.write(
+        {
+            "tid": event.get("at"),
+            "hændelse": event.get("kind"),
+            "niveau": event.get("level"),
+            "sprint": event.get("sprint"),
+            "pakke": event.get("package"),
+            "rolle": event.get("role"),
+            "besked": event.get("message"),
+        }
+    )
+    with st.expander("Registreret input, kommando og output (rå data)", expanded=True):
+        st.json(event.get("data") or {})
+
+    references = references_in(event)
+    for index, reference in enumerate(references):
+        if st.button(
+            f"Åbn agentens fulde log {reference[:19]}…",
+            key=f"step-agent-log-{selected}-{index}",
+        ):
+            try:
+                _render_agent_log(st, agent_log(client, organization_id, reference))
+            except (DORAPIError, FactoryRunViewError) as exc:
+                st.error(f"Agentloggen kunne ikke hentes: {exc}")
 
 
 def _render_log(st, client, organization_id, events) -> None:
