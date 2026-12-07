@@ -9,6 +9,12 @@ passing run.
 The runner is transport-free: one subprocess in the workspace root with
 a timeout, the combined output truncated to a tail suitable for an
 immutable agent log.
+
+``run_tests_sandboxed`` is the gate runner for delivered code (GAP-23):
+the suite is written by the agent, so it is untrusted and runs through
+``execution.check_sandbox.run_isolated`` like every other untrusted
+check — never through a bare ``subprocess.run`` with the worker's own
+environment.
 """
 
 from __future__ import annotations
@@ -17,7 +23,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from services.test_discovery import TestCommand, discover_tests
 
@@ -108,6 +114,56 @@ def run_tests(
         duration,
         output[-OUTPUT_TAIL_CHARS:],
     )
+
+
+def run_tests_sandboxed(
+    root: str | Path,
+    command: TestCommand | None = None,
+    *,
+    timeout_seconds: int = 900,
+    adapter_factory: Callable[..., Any] | None = None,
+) -> dict[str, Any] | None:
+    """Run the project's own tests inside the Phase 6 sandbox (GAP-23).
+
+    The suite comes from delivered code and is untrusted, so every run
+    goes through ``execution.check_sandbox.run_isolated`` — the same
+    control as the fact check and the milestone suite: the worktree is
+    the only writable path, the network is unavailable, the process gets
+    an explicit minimal environment (never the worker's own), and
+    resource limits apply. ``DOR_CHECK_SANDBOX=off`` (development and
+    tests only) still runs with a scrubbed environment, and every
+    result records which isolation it ran under in ``sandbox``.
+
+    A sandbox that cannot start fails closed: the result is a ``failed``
+    run, never a pass. Returns ``None`` when no test command is
+    discovered — the caller records ``not_run``.
+    """
+    from execution.check_sandbox import run_isolated
+
+    root = Path(root)
+    cmd = command or discover_tests(root)
+    if cmd is None:
+        return None
+    argv = [str(part) for part in cmd.argv]
+    kwargs: dict[str, Any] = {}
+    if adapter_factory is not None:
+        kwargs["adapter_factory"] = adapter_factory
+    started = time.monotonic()
+    result = run_isolated("package_test_gate", argv, root, timeout_seconds, **kwargs)
+    duration = time.monotonic() - started
+    output = result.get("output") or ""
+    status = result.get("status") or "failed"
+    if status != "passed" and "execution exceeded wall-time limit" in output:
+        status = "timed_out"
+    return {
+        "argv": argv,
+        "source": cmd.source,
+        "status": status,
+        "exit_code": result.get("exit_code"),
+        "duration_seconds": round(duration, 3),
+        "output_tail": output[-OUTPUT_TAIL_CHARS:],
+        "sandbox": result.get("sandbox", "none"),
+    }
 
 
 def run_tests_as_dict(
