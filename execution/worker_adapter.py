@@ -308,6 +308,19 @@ def scrubbed_environment(
     return env
 
 
+def recorded_argv(command: AgentCommand, prompt: str, model: str | None) -> list[str]:
+    """Record the effective CLI arguments without duplicating the prompt in argv."""
+    argv = [part.replace("{prompt}", prompt) for part in command.argv]
+    if model:
+        argv[command.model_index:command.model_index] = [
+            part.replace("{model}", model) for part in command.model_argv
+        ]
+    return [
+        "<prompt stored separately>" if part == prompt else part
+        for part in argv
+    ]
+
+
 def run_agent(
     command: AgentCommand,
     prompt: str,
@@ -518,9 +531,18 @@ class WorkerAdapter:
                     "prompt": prompt,
                     "prompt_fingerprint": prompt_fingerprint,
                     "context_packet": packet,
+                    "command": {
+                        "tool": command.tool,
+                        "argv": recorded_argv(command, prompt, model),
+                        "cwd": str(workspace.path),
+                        "timeout_seconds": timeout_seconds,
+                    },
                     "stream": run.stream if run else [],
+                    "stdout": "\\n".join(run.stream) if run else "",
                     "stderr": run.stderr if run else "",
                     "exit_code": run.exit_code if run else None,
+                    "duration_seconds": round(run.duration_seconds, 3) if run else None,
+                    "timed_out": run.timed_out if run else False,
                     "diff": diff,
                     "tests": dict(tests) if tests else None,
                     "status": status,
@@ -559,6 +581,13 @@ class WorkerAdapter:
                 "started_at": started.isoformat(),
                 "finished_at": finished.isoformat(),
                 "usage": dict(run.usage) if run else {},
+                "execution": {
+                    "argv": recorded_argv(command, prompt, model),
+                    "exit_code": run.exit_code if run else None,
+                    "duration_seconds": round(run.duration_seconds, 3) if run else None,
+                    "timed_out": run.timed_out if run else False,
+                    "timeout_seconds": timeout_seconds,
+                },
                 "resources": {
                     "execution_id": execution_id,
                     **(run.resources if run else {}),
