@@ -259,6 +259,28 @@ def fetch_correlation(
     return dict(payload)
 
 
+def evidence_workflow_candidates(executions: Any) -> list[Mapping[str, Any]]:
+    """Executions that can be drilled into, most recent first."""
+    if not isinstance(executions, list):
+        return []
+    return [
+        row
+        for row in executions
+        if isinstance(row, Mapping) and row.get("workflow_id")
+    ]
+
+
+def select_evidence_workflow(executions: Any, selected: Any = None) -> str | None:
+    """Pick the workflow to follow: the selection if still valid, else newest."""
+    candidates = evidence_workflow_candidates(executions)
+    if not candidates:
+        return None
+    identifiers = [str(row["workflow_id"]) for row in candidates]
+    if selected is not None and str(selected) in identifiers:
+        return str(selected)
+    return identifiers[0]
+
+
 def correlation_event_rows(events: Any) -> list[dict[str, Any]]:
     """Project redacted events into display rows, chain order kept.
 
@@ -420,6 +442,151 @@ def correlation_certificate_rows(certificates: Any) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+# --------------------------------------------------------------------- #
+# Evidence timeline: one merged, source-labelled projection of the chain
+# --------------------------------------------------------------------- #
+
+
+def _timeline_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _timeline_row(
+    timestamp: datetime | None,
+    source: str,
+    happening: str,
+    identifier: str,
+    status: str,
+) -> dict[str, str]:
+    return {
+        "Tidspunkt": timestamp.isoformat() if timestamp is not None else "—",
+        "Kilde": source,
+        "Hændelse": happening,
+        "Id": identifier,
+        "Status": status,
+    }
+
+
+def correlation_timeline_rows(payload: Any) -> list[dict[str, str]]:
+    """Merge the correlation sections into one source-labelled timeline.
+
+    Fail-closed: unexpected rows become explicit 'unknown' entries and rows
+    without a parseable timestamp sort last with '—' — never dropped.
+    """
+    if not isinstance(payload, Mapping):
+        return []
+    entries: list[tuple[bool, datetime, dict[str, str]]] = []
+
+    def add(timestamp: datetime | None, row: dict[str, str]) -> None:
+        entries.append((timestamp is not None, timestamp or datetime.min.replace(tzinfo=timezone.utc), row))
+
+    events = payload.get("events")
+    if isinstance(events, list):
+        for event in events:
+            if not isinstance(event, Mapping):
+                add(None, _timeline_row(None, "hændelse", "unknown", "unknown", "unknown"))
+                continue
+            timestamp = _timeline_timestamp(event.get("timestamp"))
+            add(
+                timestamp,
+                _timeline_row(
+                    timestamp,
+                    "hændelse",
+                    _display(event.get("event_type")),
+                    _display(event.get("event_id")),
+                    _display(event.get("actor_id")),
+                ),
+            )
+
+    queue = payload.get("queue")
+    messages = queue.get("messages") if isinstance(queue, Mapping) else None
+    if isinstance(messages, list):
+        for message in messages:
+            if not isinstance(message, Mapping):
+                add(None, _timeline_row(None, "kø", "unknown", "unknown", "unknown"))
+                continue
+            timestamp = _timeline_timestamp(message.get("updated_at"))
+            add(
+                timestamp,
+                _timeline_row(
+                    timestamp,
+                    "kø",
+                    _display(message.get("topic")),
+                    _display(message.get("message_id")),
+                    _display(message.get("status")),
+                ),
+            )
+
+    receipts = payload.get("receipts")
+    executions = receipts.get("executions") if isinstance(receipts, Mapping) else None
+    if isinstance(executions, list):
+        for receipt in executions:
+            if not isinstance(receipt, Mapping):
+                add(None, _timeline_row(None, "kvittering", "unknown", "unknown", "unknown"))
+                continue
+            timestamp = _timeline_timestamp(receipt.get("updated_at"))
+            add(
+                timestamp,
+                _timeline_row(
+                    timestamp,
+                    "kvittering",
+                    _display(receipt.get("task_type")),
+                    _display(receipt.get("execution_id")),
+                    _display(receipt.get("status")),
+                ),
+            )
+
+    artifacts = payload.get("artifacts")
+    acceptances = artifacts.get("acceptances") if isinstance(artifacts, Mapping) else None
+    if isinstance(acceptances, list):
+        for acceptance in acceptances:
+            if not isinstance(acceptance, Mapping):
+                add(None, _timeline_row(None, "acceptance", "unknown", "unknown", "unknown"))
+                continue
+            timestamp = _timeline_timestamp(acceptance.get("accepted_at"))
+            add(
+                timestamp,
+                _timeline_row(
+                    timestamp,
+                    "acceptance",
+                    "artifact acceptance",
+                    _display(acceptance.get("acceptance_id")),
+                    _display(acceptance.get("accepted_by")),
+                ),
+            )
+
+    certificates_block = payload.get("certificates")
+    certificates = (
+        certificates_block.get("certificates")
+        if isinstance(certificates_block, Mapping)
+        else None
+    )
+    if isinstance(certificates, list):
+        for certificate in certificates:
+            if not isinstance(certificate, Mapping):
+                add(None, _timeline_row(None, "certifikat", "unknown", "unknown", "unknown"))
+                continue
+            timestamp = _timeline_timestamp(certificate.get("certified_at"))
+            add(
+                timestamp,
+                _timeline_row(
+                    timestamp,
+                    "certifikat",
+                    "delivery certificate",
+                    _display(certificate.get("certificate_id")),
+                    _display(certificate.get("result")),
+                ),
+            )
+
+    entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [row for _, _, row in entries]
 
 
 # --------------------------------------------------------------------- #
@@ -840,14 +1007,22 @@ def render_evidence_chain(
     if not organization_id:
         st.warning("Evidence chain er ukendt: ingen aktiv organisation er valgt.")
         return
-    candidate = next(
-        (row for row in executions if isinstance(row, Mapping) and row.get("workflow_id")),
-        None,
-    )
-    if candidate is None:
+    candidates = evidence_workflow_candidates(executions)
+    if not candidates:
         st.info("Ingen eksekvering at følge i den aktive organisations pipeline.")
         return
-    workflow_id = str(candidate["workflow_id"])
+    labels = {
+        str(row["workflow_id"]): (
+            f"{_display(row.get('project_name'))} · {row['workflow_id']} · "
+            f"{_display(row.get('current_state'))}"
+        )
+        for row in candidates
+    }
+    workflow_id = st.selectbox(
+        "Følg workflow (drill-down)",
+        [str(row["workflow_id"]) for row in candidates],
+        format_func=lambda identifier: labels.get(identifier, identifier),
+    )
 
     try:
         payload = fetch_correlation(client, organization_id, workflow_id)
@@ -923,6 +1098,13 @@ def render_evidence_chain(
             "Ingen delivery certificates med en persisted workflow-kant for denne "
             "eksekvering endnu."
         )
+
+    st.markdown("#### Samlet tidslinje (kilde-mærket)")
+    timeline_rows = correlation_timeline_rows(payload)
+    if timeline_rows:
+        st.dataframe(timeline_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen tidslinje at vise for dette workflow endnu.")
 
     st.markdown("#### Kilder uden autoritativ workflow-kant")
     for line in unlinked_gap_lines(payload.get("unlinked")):
@@ -1108,15 +1290,16 @@ def render_command_center(
     with st.expander("Datadækning og begrænsninger"):
         st.write(
             "Denne version viser verificerbare API- og database-healthchecks, "
-            "pipeline-eksekveringer fra den aktive organisation, den seneste "
-            "eksekverings evidence chain (korrelationsprojektion uden metadata-"
-            "payloads, med eksplicitte unlinked-gaps), den durable kø og de "
+            "pipeline-eksekveringer fra den aktive organisation, evidence chain "
+            "pr. valgt workflow (drill-down; korrelationsprojektion uden "
+            "metadata-payloads, med eksplicitte unlinked-gaps og en samlet, "
+            "kilde-mærket tidslinje), den durable kø og de "
             "registrerede workers (uden payloads/nøgler; worker-friskhed er "
-            "ikke persisted og vises som navngivet gap) samt fabrikens "
+            "afledt af persisted heartbeats) samt fabrikens "
             "incidenter og selvreparationskæde (diagnose, reparationsopdrag, "
             "uafhængig verificering) fra de seneste milepæle. Alt er read-only "
-            "og tenant-scopet. Den viser endnu ikke et globalt hændelsesfeed, "
-            "individuelle agentjob, audit-søgning eller distribuerede traces. "
+            "og tenant-scopet. Den viser endnu ikke trends over tid, "
+            "audit-søgning, individuelle agentjob eller distribuerede traces. "
             "De eksisterende OperationsMetrics-standardværdier er demo-fixtures "
             "og vises derfor ikke som live-tal."
         )
