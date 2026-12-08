@@ -22,7 +22,7 @@ documented design and a separate approval before it is bridged.
 | Artifacts (`ArtifactAcceptanceModel`, `DeliveryCertificateModel`) | `POST/GET /api/v1/control-plane/artifact-acceptances`, `POST/GET /api/v1/control-plane/delivery-certificates` | Tenant-scopet pr. endpoint | Ved acceptance/certificering | **gap**: project-keyed, ikke workflow-keyed |
 | Gate decisions (workflow-snapshot) | `GET /api/v1/execution/{workflow_id}/gates`, blocking gate i overview/correlation | Tenant-scopet via workflow | Live snapshot | **partial**: beslutninger ses via workflow-snapshotets `blocking_gate`, ikke som selvstændig decision-feed |
 | Factory-kæden (milepæle, run logs, incidents, diagnoser, reparationsopdrag, verifikation) | `/api/v1/factory/organizations/{org}/milestones/...`, `.../incidents`, `.../diagnoses`, `.../repair-assignments` | Eksplicit `organization_id` i path + RLS | Ved hver append (migration 043/044) | **linked** (#387/#389/#391): execution receipt → incident → diagnosis → assignment → verificering i samme transaktion |
-| Kø (`QueueMessageModel`, `runtime_queue_messages`: status, attempts, lease, worker) | `GET /api/v1/execution/queue` (tenant-scopet projektion; vist i Command Center under "Kø og workers") samt `/api/v1/swarm/workers/claim|complete|heartbeat` (worker-siden) | Tenant-scopet: `organization_id` er primærnøgle-del; PostgreSQL RLS + eksplicit repository-filtrering | Live (lease-status afledt af persisted `lease_until` ved læsetidspunkt) | **linked** til organisation (ikke pr. workflow endnu — workflow-kanten på kø-beskeder er et restende #348-lag) |
+| Kø (`QueueMessageModel`, `runtime_queue_messages`: status, attempts, lease, worker, workflow_id) | `GET /api/v1/execution/queue` (tenant-scopet projektion, valgfri `workflow_id`-filtrering; vist i Command Center under "Kø og workers") samt `/api/v1/swarm/workers/claim|complete|heartbeat` (worker-siden) | Tenant-scopet: `organization_id` er primærnøgle-del; PostgreSQL RLS + eksplicit repository-filtrering | Live (lease-status afledt af persisted `lease_until` ved læsetidspunkt) | **linked** pr. workflow via persisted `workflow_id` (migration 045): sat autoritativt ved enqueue af `FactoryScheduler` fra `WorkPackage.workflow_id`. Beskeder fra emner uden autoritativ workflow-kilde ved enqueue forbliver organisation-keyed og tælles som sådan — kanten gættes aldrig. |
 | Worker-identiteter (`WorkerServiceIdentityModel`) | `GET /api/v1/execution/queue` (workers-sektionen) | Tenant-scopet | Registrering/opdatering | **partial**: identitet og kapabiliteter er persisted, men worker-friskhed (heartbeat/last-seen) er **ikke** persisted — rapporteret som navngivet gap, aldrig afledt |
 | Governing LLM-kald (`GovernedLLMCallModel`) | Ingen dedikeret GUI-endpoint (backend/diagnostik) | Tenant-scopet | Ved kald | **gap**: ikke eksponeret i GUI-projektionen endnu |
 | Enterprise audit | Audit-endpoints (admin) | Tenant-scopet | Append-only | **partial**: auditstrøm er global, ikke joinet pr. workflow i projektionen |
@@ -40,8 +40,11 @@ returns, fail-closed:
   `schema_version` — never the metadata payload.
 - `unlinked`: the sources above without an authoritative edge, each with its
   reason. The same honesty applies to the queue projection: worker freshness
-  is `not persisted`, and queue messages are organization-keyed, not
-  workflow-keyed.
+  is `not persisted`, and queue messages without a persisted `workflow_id`
+  edge remain organization-keyed.
+- `queue`: the workflow's queue messages — only rows carrying the persisted
+  `workflow_id` edge recorded at enqueue time, projected with the same
+  redaction as the queue projection (no payloads, no credentials).
 - `freshness`: source identity and `fetched_at`.
 
 Fail-closed semantics: non-member → 403, unknown or cross-tenant workflow →

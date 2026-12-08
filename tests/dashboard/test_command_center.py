@@ -4,6 +4,7 @@ from dashboard.command_center import (
     FACTORY_MILESTONE_LIMIT,
     QUEUE_ROW_LIMIT,
     correlation_event_rows,
+    correlation_queue_rows,
     factory_assignment_rows,
     factory_incident_rows,
     fetch_correlation,
@@ -386,6 +387,33 @@ def test_queue_message_rows_fail_closed_on_unexpected_shapes():
     assert queue_message_rows(None) == []
     rows = queue_message_rows([None, "garbage"])
     assert [row["Status"] for row in rows] == ["unknown", "unknown"]
+
+
+def test_correlation_queue_rows_project_the_workflows_messages():
+    queue = {
+        "messages": [
+            {
+                "message_id": "m-1", "topic": "factory.work", "status": "pending",
+                "attempts": 0, "worker_id": None, "workflow_id": "w-1",
+                "lease_until": None, "lease_state": "none", "last_error": None,
+                "created_at": "2026-12-08T09:30:00+00:00",
+                "updated_at": "2026-12-08T09:31:00+00:00",
+            },
+            None,
+            "garbage",
+        ],
+        "message_count": 1,
+    }
+
+    rows = correlation_queue_rows(queue)
+
+    assert [row["Emne"] for row in rows] == ["factory.work", "unknown", "unknown"]
+
+
+def test_correlation_queue_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_queue_rows(None) == []
+    assert correlation_queue_rows("garbage") == []
+    assert correlation_queue_rows({}) == []
 
 
 def test_worker_rows_keep_disabled_workers_visible():
