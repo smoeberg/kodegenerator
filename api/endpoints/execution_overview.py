@@ -239,6 +239,7 @@ def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
     last_error = (row.last_error or "").strip()
     return {
         "message_id": row.id,
+        "workflow_id": row.workflow_id,
         "topic": row.topic,
         "status": row.status,
         "attempts": row.attempts,
@@ -255,6 +256,7 @@ def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
 def get_execution_queue(
     organization_id: str = Query(...),
     limit: int = Query(_QUEUE_ROW_LIMIT, ge=1, le=200),
+    workflow_id: str | None = Query(None, min_length=1, max_length=128),
     dor: DORRuntime = Depends(get_dor),
     current_user: User = Depends(get_current_active_user),
 ) -> dict[str, Any]:
@@ -269,9 +271,12 @@ def get_execution_queue(
     now = datetime.now(timezone.utc)
 
     with dor.database.session(context.organization_id) as session:
+        queue_filters = [QueueMessageModel.organization_id == organization_id]
+        if workflow_id is not None:
+            queue_filters.append(QueueMessageModel.workflow_id == workflow_id)
         status_counts = session.execute(
             select(QueueMessageModel.status, func.count())
-            .where(QueueMessageModel.organization_id == organization_id)
+            .where(*queue_filters)
             .group_by(QueueMessageModel.status)
         ).all()
         counts: dict[str, int] = {
@@ -279,7 +284,7 @@ def get_execution_queue(
         }
         rows = session.scalars(
             select(QueueMessageModel)
-            .where(QueueMessageModel.organization_id == organization_id)
+            .where(*queue_filters)
             .order_by(QueueMessageModel.updated_at.desc())
             .limit(limit)
         ).all()
@@ -305,6 +310,7 @@ def get_execution_queue(
         "messages": [_queue_row(row, now) for row in rows],
         "message_count": len(rows),
         "limit": limit,
+        "workflow_id": workflow_id,
         "workers": [
             {
                 "service_id": identity.service_id,

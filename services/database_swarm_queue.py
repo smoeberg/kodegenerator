@@ -30,9 +30,20 @@ class DatabaseSwarmTaskQueue:
                 "max_retries": task.max_retries,
                 "metadata": task.metadata,
             }
+            metadata = dict(task.metadata or {})
+            workflow_id = metadata.get("workflow_id")
+            if workflow_id is not None and (
+                not isinstance(workflow_id, str)
+                or not workflow_id.strip()
+                or len(workflow_id) > 128
+            ):
+                raise ValueError("workflow_id must contain 1-128 characters")
             before = self._queue.get(self._message_id(task.task_id))
             self._queue.publish(
-                self.topic, payload, message_id=self._message_id(task.task_id)
+                self.topic,
+                payload,
+                message_id=self._message_id(task.task_id),
+                workflow_id=workflow_id,
             )
             created += before is None
         return created

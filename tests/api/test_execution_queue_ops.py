@@ -67,6 +67,7 @@ def _seed_queue(runtime: DORRuntime) -> None:
             QueueMessageModel(
                 organization_id="org-a",
                 id="m-pending",
+                workflow_id="wf-1",
                 topic="domain",
                 payload={"task_id": "t-1"},
                 status="pending",
@@ -80,6 +81,7 @@ def _seed_queue(runtime: DORRuntime) -> None:
             QueueMessageModel(
                 organization_id="org-a",
                 id="m-leased",
+                workflow_id="wf-2",
                 topic="domain",
                 payload={"task_id": "t-2"},
                 status="leased",
@@ -96,6 +98,7 @@ def _seed_queue(runtime: DORRuntime) -> None:
             QueueMessageModel(
                 organization_id="org-a",
                 id="m-expired",
+                workflow_id="wf-1",
                 topic="arch",
                 payload={"task_id": "t-3"},
                 status="leased",
@@ -127,6 +130,7 @@ def _seed_queue(runtime: DORRuntime) -> None:
             QueueMessageModel(
                 organization_id="org-b",
                 id="m-foreign",
+                workflow_id="wf-1",
                 topic="domain",
                 payload={"task_id": "t-x"},
                 status="pending",
@@ -275,3 +279,40 @@ def test_the_static_queue_route_wins_over_the_dynamic_workflow_route(
 
     assert response.status_code == 200
     assert response.json()["summary"]["total"] == 4
+
+
+def test_queue_projection_filters_by_authoritative_workflow_id(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path, monkeypatch)
+    _seed_queue(runtime)
+    client = _client(runtime, "alice")
+
+    response = _queue_ops(client, "org-a", workflow_id="wf-1")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["workflow_id"] == "wf-1"
+    assert body["summary"] == {
+        "pending": 1,
+        "leased": 1,
+        "completed": 0,
+        "dead_letter": 0,
+        "unknown": 0,
+        "total": 2,
+    }
+    by_id = {row["message_id"]: row for row in body["messages"]}
+    assert set(by_id) == {"m-pending", "m-expired"}
+    assert by_id["m-pending"]["workflow_id"] == "wf-1"
+    assert "m-foreign" not in by_id
+
+
+def test_legacy_queue_messages_remain_unlinked_and_are_not_guessed(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path, monkeypatch)
+    _seed_queue(runtime)
+    client = _client(runtime, "alice")
+
+    body = _queue_ops(client, "org-a").json()
+    by_id = {row["message_id"]: row for row in body["messages"]}
+
+    assert by_id["m-dead"]["workflow_id"] is None
+    filtered = _queue_ops(client, "org-a", workflow_id="wf-1").json()
+    assert filtered["summary"]["total"] == 2
