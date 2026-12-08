@@ -31,6 +31,9 @@ CORRELATION_EVENT_LIMIT = 200
 #: The queue section mirrors the queue projection's row cap.
 QUEUE_ROW_LIMIT = 50
 
+#: The authority section mirrors the authority projection's row cap.
+AUTHORITY_ROW_LIMIT = 50
+
 
 def summarize_executions(rows: list[dict[str, Any]]) -> dict[str, int]:
     """Derive deterministic headline counts from canonical execution summaries."""
@@ -293,6 +296,211 @@ def correlation_queue_rows(queue: Any) -> list[dict[str, Any]]:
     if not isinstance(queue, Mapping):
         return []
     return queue_message_rows(queue.get("messages"))
+
+
+# --------------------------------------------------------------------- #
+# Authority (issue #348): grants, denials and derived threshold alerts
+# --------------------------------------------------------------------- #
+
+
+def fetch_authority(
+    client: DORAPIClient, organization_id: str
+) -> dict[str, Any]:
+    """Fetch the tenant-scoped authority decision and grant projection."""
+    payload = client.get(
+        "/api/v1/execution/authority",
+        params={"organization_id": organization_id, "limit": AUTHORITY_ROW_LIMIT},
+    )
+    if not isinstance(payload, Mapping):
+        raise DORAPIError(502, "authority projection returned an invalid format", None)
+    return dict(payload)
+
+
+def authority_decision_rows(decisions: Any) -> list[dict[str, Any]]:
+    """Project authorization decisions into display rows, newest first."""
+    if not isinstance(decisions, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for decision in decisions:
+        if not isinstance(decision, Mapping):
+            rows.append({"Afgørelse": "unknown", "Kommando": "—",
+                         "Kapabilitet": "—", "Aktør": "—", "Tidspunkt": "—",
+                         "Årsag": "—"})
+            continue
+        rows.append(
+            {
+                "Afgørelse": _display(decision.get("decision")),
+                "Kommando": _display(decision.get("command_type")),
+                "Kapabilitet": _display(decision.get("capability_id")),
+                "Aktør": _display(decision.get("actor_id")),
+                "Tidspunkt": _display(decision.get("timestamp")),
+                "Årsag": _display(decision.get("reason_code")),
+            }
+        )
+    return rows
+
+
+def authority_grant_rows(grants: Any) -> list[dict[str, Any]]:
+    """Project effective role grants; missing values render as "—"."""
+    if not isinstance(grants, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for grant in grants:
+        if not isinstance(grant, Mapping):
+            rows.append({"Aktør": "unknown", "Rolle": "—",
+                         "Kapabiliteter": "—", "Tildelt": "—"})
+            continue
+        capabilities = grant.get("capabilities")
+        capability_text = (
+            ", ".join(str(item) for item in capabilities)
+            if isinstance(capabilities, list) and capabilities
+            else "—"
+        )
+        rows.append(
+            {
+                "Aktør": _display(grant.get("actor_id")),
+                "Rolle": _display(grant.get("role_name")),
+                "Kapabiliteter": capability_text,
+                "Tildelt": _display(grant.get("assigned_at")),
+            }
+        )
+    return rows
+
+
+def render_authority(
+    client: DORAPIClient, organization_id: str | None, captured_at: str
+) -> None:
+    """Read-only authority decisions and effective grants, fail-closed."""
+    st.markdown("### Authority (grants og denials)")
+    if not organization_id:
+        st.warning("Authority-sektionen er ukendt: ingen aktiv organisation er valgt.")
+        return
+    try:
+        payload = fetch_authority(client, organization_id)
+    except Exception:
+        st.warning("Authority-data kunne ikke hentes - sektionen er ukendt, ikke grøn.")
+        return
+
+    summary = payload.get("summary")
+    if isinstance(summary, Mapping):
+        st.caption(
+            f"Beslutninger i alt: {_display(summary.get('granted'))} godkendte · "
+            f"{_display(summary.get('denied'))} afviste"
+        )
+
+    rows = authority_decision_rows(payload.get("decisions"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen registrerede authorization-beslutninger endnu.")
+
+    st.markdown("#### Aktive rolle-tildelinger")
+    rows = authority_grant_rows(payload.get("grants"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen aktive rolle-tildelinger i organisationen.")
+
+    st.caption(
+        f"Kilde: DOR authority-projektion (authorization-audit events uden "
+        f"metadata-payloads + rolle-tildelinger) · Senest hentet: {captured_at}"
+    )
+
+
+def fetch_alerts(client: DORAPIClient, organization_id: str) -> dict[str, Any]:
+    """Fetch the derived threshold alerts over authoritative sources."""
+    payload = client.get(
+        "/api/v1/execution/alerts",
+        params={"organization_id": organization_id},
+    )
+    if not isinstance(payload, Mapping):
+        raise DORAPIError(502, "alerts projection returned an invalid format", None)
+    return dict(payload)
+
+
+def summarize_alerts(alerts: Any) -> dict[str, int]:
+    """Count alerts per severity; unknown severities are never green."""
+    if not isinstance(alerts, list):
+        return {"critical": 0, "warning": 0, "unknown": 0}
+    counts = {"critical": 0, "warning": 0}
+    unknown = 0
+    for alert in alerts:
+        severity = (
+            str(alert.get("severity") or "").strip().lower()
+            if isinstance(alert, Mapping)
+            else ""
+        )
+        if severity in counts:
+            counts[severity] += 1
+        else:
+            unknown += 1
+    counts["unknown"] = unknown
+    return counts
+
+
+def alert_rows(alerts: Any) -> list[dict[str, Any]]:
+    """Project threshold alerts into display rows, fail-closed."""
+    if not isinstance(alerts, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for alert in alerts:
+        if not isinstance(alert, Mapping):
+            rows.append({"Komponent": "unknown", "Alvorlighed": "unknown",
+                         "Observation": "—", "Tærskel": "—", "Detalje": "—"})
+            continue
+        threshold = alert.get("threshold")
+        threshold_text = "—" if threshold is None else str(threshold)
+        rows.append(
+            {
+                "Komponent": _display(alert.get("component")),
+                "Alvorlighed": _display(alert.get("severity")),
+                "Observation": _display(alert.get("observed")),
+                "Tærskel": threshold_text,
+                "Detalje": _display(alert.get("detail")),
+            }
+        )
+    return rows
+
+
+def render_alerts(
+    client: DORAPIClient, organization_id: str | None, captured_at: str
+) -> None:
+    """Read-only threshold alerts; an unreadable source is never green."""
+    st.markdown("### Alerts og tærskler")
+    if not organization_id:
+        st.warning("Alerts er ukendte: ingen aktiv organisation er valgt.")
+        return
+    try:
+        payload = fetch_alerts(client, organization_id)
+    except Exception:
+        st.warning("Alerts kunne ikke hentes - sektionen er ukendt, ikke grøn.")
+        return
+
+    counts = summarize_alerts(payload.get("alerts"))
+    columns = st.columns(3)
+    columns[0].metric("Kritiske", counts["critical"])
+    columns[1].metric("Advarsler", counts["warning"])
+    columns[2].metric("Ukendt alvorlighed", counts["unknown"])
+
+    rows = alert_rows(payload.get("alerts"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen tærskeloverskridelser i den aktive organisation.")
+
+    thresholds = payload.get("thresholds")
+    if isinstance(thresholds, Mapping):
+        threshold_text = " · ".join(
+            f"{name}: {value}" for name, value in sorted(thresholds.items())
+        )
+        st.caption(f"Tærskler: {threshold_text}")
+    else:
+        st.caption("Tærskler: ukendt (responsen manglede thresholds-sektionen).")
+
+    st.caption(
+        f"Kilde: DOR alert-projektion (afledt af kø, pipeline-snapshots og "
+        f"authorization-audit) · Senest hentet: {captured_at}"
+    )
 
 
 def fetch_queue_ops(
@@ -669,6 +877,10 @@ def render_command_center(
     render_evidence_chain(client, organization_id, executions, captured_at)
 
     render_queue_ops(client, organization_id, captured_at)
+
+    render_authority(client, organization_id, captured_at)
+
+    render_alerts(client, organization_id, captured_at)
 
     render_factory_ops(client, organization_id or "", captured_at)
 
