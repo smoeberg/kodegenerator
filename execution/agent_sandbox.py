@@ -69,9 +69,9 @@ def _sandbox_command(
         "--tmpfs", "/",
         "--dev", "/dev",
         "--proc", "/proc",
-        "--tmpfs", "/tmp",
+        "--tmpfs", "/tmp",  # nosec B108 - private tmpfs inside the isolated root
     ]
-    known = {"/", "/dev", "/proc", "/tmp"}
+    known = {"/", "/dev", "/proc", "/tmp"}  # nosec B108 - private sandbox mount
     for system_path in ("/usr", "/lib", "/lib64", "/bin"):
         if os.path.exists(system_path):
             command.extend(("--ro-bind", system_path, system_path))
