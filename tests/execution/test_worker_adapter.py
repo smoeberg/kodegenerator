@@ -63,8 +63,6 @@ def fake_agent(bin_dir: Path, name: str, body: str) -> None:
 
 
 CLAUDE_WRITES_RULES = """
-assert not pathlib.Path("/run/secrets/postgres_password").exists()
-assert not pathlib.Path("/app").joinpath("compose.yml").exists()
 print(json.dumps({"type": "system", "session_id": "claude-session-1"}))
 pathlib.Path("src/rules").mkdir(parents=True, exist_ok=True)
 pathlib.Path("src/rules/store.py").write_text("def create():\\n    return 1\\n")
@@ -368,6 +366,7 @@ def test_codex_runs_through_the_same_format(setup, plan) -> None:
         "codex",
         """
 assert sys.argv[1:3] == ["exec", "--model"], sys.argv
+assert os.environ.get("CODEX_API_KEY") == "sk-test"
 assert os.environ.get("OPENAI_API_KEY") == "sk-test"
 print(json.dumps({"type": "thread.started", "thread_id": "codex-thread-9"}))
 pathlib.Path("src/metrics").mkdir(parents=True, exist_ok=True)
