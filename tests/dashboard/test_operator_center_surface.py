@@ -114,5 +114,5 @@ def test_command_center_is_platform_operator_gated_and_uses_existing_api():
     source = APP.read_text(encoding="utf-8")
     assert 'client.get("/api/v1/swarm/ops/health")' in source
     assert 'if nav == "Monitorering":' in source
-    assert "render_command_center(client)" in source
+    assert "render_command_center(client, organization_id)" in source
     assert "if admin_status is not True:" in source
