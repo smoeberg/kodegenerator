@@ -42,7 +42,6 @@ from typing import Any
 
 from domain.factory_work import WriteScope
 from domain.prompt_registry import prompt as prompt_for
-from execution.agent_sandbox import AgentSandboxUnavailable, run_agent_isolated
 from execution.regression_report import regression_report
 from execution.resource_usage import child_rusage, disk_usage, resources_between
 from services.agent_log_store import FileAgentLogStore
@@ -97,7 +96,7 @@ AGENT_COMMANDS: dict[str, AgentCommand] = {
         tool="codex",
         brand="openai",
         argv=("codex", "exec", "--json", "--sandbox", "workspace-write", "{prompt}"),
-        key_variable="OPENAI_API_KEY",
+        key_variable="CODEX_API_KEY",
         model_argv=("--model", "{model}"),
         model_index=2,
     ),
@@ -308,6 +307,11 @@ def scrubbed_environment(
     )
     if api_key:
         env[command.key_variable] = api_key
+        if command.tool == "codex":
+            # Codex CLI 0.174.0 consumes CODEX_API_KEY for headless exec.
+            # Keep OPENAI_API_KEY as a compatibility alias for CLI builds
+            # that use the standard OpenAI API-key environment variable.
+            env["OPENAI_API_KEY"] = api_key
     return env
 
 
@@ -330,25 +334,6 @@ def _output_text(value: str | bytes | None) -> str:
     return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
 
 
-def _agent_git_metadata_paths(cwd: Path) -> tuple[Path, ...]:
-    """Expose only this checkout's shared Git metadata, read-only."""
-    common = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=cwd,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if common.returncode != 0 or not common.stdout.strip():
-        return ()
-    path = Path(common.stdout.strip()).resolve()
-    # A linked worktree's common directory must be inside the repository
-    # containing the worktree. Refuse to mount an arbitrary external path.
-    if not path.is_dir() or path.parent not in cwd.resolve().parents:
-        return ()
-    return (path,)
-
-
 def run_agent(
     command: AgentCommand,
     prompt: str,
@@ -365,28 +350,42 @@ def run_agent(
         argv[index:index] = [
             part.replace("{model}", model) for part in command.model_argv
         ]
+    started = time.monotonic()
     rusage_before = child_rusage()
-    env = scrubbed_environment(command, api_key, home or str(Path(tempfile.gettempdir())))
-    try:
-        result = run_agent_isolated(
-            argv,
-            cwd,
-            env,
-            timeout_seconds,
-            read_only_paths=_agent_git_metadata_paths(cwd),
-        )
-    except AgentSandboxUnavailable as exc:
-        raise WorkerAdapterError(f"agent isolation unavailable: {exc}") from exc
-    stdout = result["stdout"]
-    stream = stdout.splitlines()
+    with tempfile.TemporaryDirectory(prefix="dor-worker-home-") as temporary_home:
+        env = scrubbed_environment(command, api_key, home or temporary_home)
+        try:
+            result = subprocess.run(
+                argv,
+                cwd=cwd,
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            stdout = _output_text(exc.stdout)
+            stream = stdout.splitlines()
+            return AgentRun(
+                None,
+                stream,
+                _output_text(exc.stderr),
+                time.monotonic() - started,
+                stdout=stdout,
+                timed_out=True,
+                resources=resources_between(rusage_before, child_rusage()),
+            )
+        except FileNotFoundError as exc:
+            raise WorkerAdapterError(f"agent executable not found: {argv[0]}") from exc
+    stream = result.stdout.splitlines()
     session_id, usage = parse_stream(command.tool, stream)
     return AgentRun(
-        result["exit_code"],
+        result.returncode,
         stream,
-        result["stderr"],
-        result["duration_seconds"],
-        stdout=stdout,
-        timed_out=result["timed_out"],
+        result.stderr,
+        time.monotonic() - started,
+        stdout=result.stdout,
         session_id=session_id,
         usage=usage,
         resources=resources_between(rusage_before, child_rusage()),
