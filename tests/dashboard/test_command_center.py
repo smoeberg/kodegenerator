@@ -1,21 +1,31 @@
 from dashboard.api_client import DORAPIError
 from dashboard.command_center import (
+    AUTHORITY_ROW_LIMIT,
     CORRELATION_EVENT_LIMIT,
     EVENT_FEED_LIMIT,
     FACTORY_MILESTONE_LIMIT,
     QUEUE_ROW_LIMIT,
+    alert_rows,
+    authority_decision_rows,
+    authority_grant_rows,
     correlation_event_rows,
+    correlation_queue_rows,
     event_feed_rows,
     factory_assignment_rows,
     factory_incident_rows,
+    fetch_alerts,
+    fetch_authority,
     fetch_correlation,
     fetch_event_feed,
     fetch_factory_ops,
     fetch_queue_ops,
     queue_message_rows,
+    render_alerts,
+    render_authority,
     render_evidence_chain,
     render_event_feed,
     render_queue_ops,
+    summarize_alerts,
     summarize_executions,
     summarize_factory_ops,
     summarize_queue_ops,
@@ -381,6 +391,40 @@ def _feed_payload():
     }
 
 
+def _authority_payload():
+    return {
+        "summary": {"granted": 1, "denied": 2},
+        "decisions": [
+            {
+                "event_id": "e-2", "decision": "denied",
+                "timestamp": "2026-12-08T09:01:00+00:00",
+                "actor_id": "alice", "aggregate_id": "resource-1",
+                "aggregate_type": "workflow", "correlation_id": "cmd-2",
+                "command_id": "cmd-2", "command_type": "gate_approved",
+                "capability_id": "gate.approve", "resource_id": "resource-1",
+                "resource_organization_id": "org-a",
+                "reason_code": "missing_capability", "reason": "denied by policy",
+            },
+            None,
+            "garbage",
+        ],
+        "decision_count": 3,
+        "limit": AUTHORITY_ROW_LIMIT,
+        "grants": [
+            {
+                "actor_id": "alice", "role_definition_id": "role-pm",
+                "role_name": "Product manager",
+                "capabilities": ["pipeline.start", "gate.approve"],
+                "assigned_at": "2026-12-01T10:00:00+00:00",
+            },
+            {"actor_id": "bob"},
+        ],
+        "grant_count": 2,
+        "freshness": {"source": "domain_events (authorization audit)",
+                      "fetched_at": "2026-12-08T09:36:00+00:00"},
+    }
+
+
 def test_fetch_event_feed_requests_tenant_scoped_projection():
     client = FakeFactoryClient({"/api/v1/execution/feed": _feed_payload()})
 
@@ -429,6 +473,29 @@ def test_fetch_event_feed_rejects_a_non_mapping_payload():
         raise AssertionError("expected DORAPIError")
 
 
+def test_fetch_authority_requests_tenant_scoped_projection():
+    client = FakeFactoryClient({"/api/v1/execution/authority": _authority_payload()})
+
+    payload = fetch_authority(client, "org-a")
+
+    assert client.calls == [
+        ("/api/v1/execution/authority",
+         {"organization_id": "org-a", "limit": AUTHORITY_ROW_LIMIT})
+    ]
+    assert payload["summary"]["denied"] == 2
+
+
+def test_fetch_authority_rejects_a_non_mapping_payload():
+    client = FakeFactoryClient({"/api/v1/execution/authority": ["bad"]})
+
+    try:
+        fetch_authority(client, "org-a")
+    except DORAPIError as exc:
+        assert exc.status_code == 502
+    else:
+        raise AssertionError("expected DORAPIError")
+
+
 def test_event_feed_rows_project_redacted_events_in_feed_order():
     rows = event_feed_rows(_feed_payload()["events"])
 
@@ -452,6 +519,42 @@ def test_render_event_feed_requires_an_organization():
     assert client.calls == []  # fail-closed: nothing requested, nothing shown
 
 
+def test_authority_decision_rows_project_the_audit_contract():
+    rows = authority_decision_rows(_authority_payload()["decisions"])
+
+    assert [row["Afgørelse"] for row in rows] == [
+        "denied", "unknown", "unknown",
+    ]
+    assert rows[0]["Kapabilitet"] == "gate.approve"
+    assert rows[0]["Årsag"] == "missing_capability"
+
+
+def test_authority_decision_rows_fail_closed_on_unexpected_shapes():
+    assert authority_decision_rows(None) == []
+
+
+def test_authority_grant_rows_join_role_names_and_capabilities():
+    rows = authority_grant_rows(_authority_payload()["grants"])
+
+    assert rows[0]["Rolle"] == "Product manager"
+    assert rows[0]["Kapabiliteter"] == "pipeline.start, gate.approve"
+    assert rows[1]["Kapabiliteter"] == "—"  # missing values are explicit
+
+
+def test_authority_grant_rows_fail_closed_on_unexpected_shapes():
+    assert authority_grant_rows(None) == []
+    rows = authority_grant_rows([None])
+    assert rows == [{"Aktør": "unknown", "Rolle": "—",
+                     "Kapabiliteter": "—", "Tildelt": "—"}]
+
+
+def test_render_authority_requires_an_organization():
+    client = FakeFactoryClient({})
+    render_authority(client, "", "2026-12-08")
+
+    assert client.calls == []  # fail-closed: nothing requested, nothing shown
+
+
 def test_render_event_feed_requests_the_tenant_scoped_feed():
     client = FakeFactoryClient({"/api/v1/execution/feed": _feed_payload()})
 
@@ -471,6 +574,99 @@ def test_render_event_feed_reports_unreadable_projections_visibly():
     assert client.calls == [
         ("/api/v1/execution/feed",
          {"organization_id": "org-a", "limit": EVENT_FEED_LIMIT})
+    ]
+
+
+def test_render_authority_requests_the_tenant_scoped_projection():
+    client = FakeFactoryClient({"/api/v1/execution/authority": _authority_payload()})
+
+    render_authority(client, "org-a", "2026-12-08")
+
+    assert client.calls == [
+        ("/api/v1/execution/authority",
+         {"organization_id": "org-a", "limit": AUTHORITY_ROW_LIMIT})
+    ]
+
+
+def _alerts_payload():
+    return {
+        "alerts": [
+            {
+                "component": "queue", "severity": "critical",
+                "observed": 1, "threshold": 0,
+                "detail": "dead-letter messages require operator attention",
+            },
+            {
+                "component": "authority", "severity": "warning",
+                "observed": 5, "threshold": 5,
+                "detail": "authorization denials within the last 24 hours",
+            },
+            None,
+        ],
+        "alert_count": 3,
+        "thresholds": {"dead_letter_messages": 0,
+                       "denied_authorizations_24h": 5},
+        "freshness": {"source": "runtime_queue_messages",
+                      "fetched_at": "2026-12-08T09:36:00+00:00"},
+    }
+
+
+def test_fetch_alerts_requests_the_derived_projection():
+    client = FakeFactoryClient({"/api/v1/execution/alerts": _alerts_payload()})
+
+    payload = fetch_alerts(client, "org-a")
+
+    assert client.calls == [
+        ("/api/v1/execution/alerts", {"organization_id": "org-a"})
+    ]
+    assert payload["alert_count"] == 3
+
+
+def test_alert_summary_never_counts_unknown_severities_as_green():
+    counts = summarize_alerts(_alerts_payload()["alerts"])
+
+    assert counts == {"critical": 1, "warning": 1, "unknown": 1}
+    assert summarize_alerts(None) == {"critical": 0, "warning": 0, "unknown": 0}
+    assert summarize_alerts(["garbage"])["unknown"] == 1
+
+
+def test_alert_rows_project_observation_and_threshold():
+    rows = alert_rows(_alerts_payload()["alerts"])
+
+    assert rows[0]["Alvorlighed"] == "critical"
+    assert rows[0]["Observation"] == "1"
+    assert rows[0]["Tærskel"] == "0"
+    assert rows[2]["Komponent"] == "unknown"
+
+
+def test_alert_rows_fail_closed_on_unexpected_shapes():
+    assert alert_rows(None) == []
+
+
+def test_render_alerts_requires_an_organization():
+    client = FakeFactoryClient({})
+    render_alerts(client, "", "2026-12-08")
+
+    assert client.calls == []  # fail-closed: nothing requested, nothing shown
+
+
+def test_render_alerts_requests_the_derived_projection():
+    client = FakeFactoryClient({"/api/v1/execution/alerts": _alerts_payload()})
+
+    render_alerts(client, "org-a", "2026-12-08")
+
+    assert client.calls == [
+        ("/api/v1/execution/alerts", {"organization_id": "org-a"})
+    ]
+
+
+def test_render_alerts_reports_unreadable_projections_visibly():
+    client = FakeFactoryClient({}, failures={"/api/v1/execution/alerts"})
+
+    render_alerts(client, "org-a", "2026-12-08")
+
+    assert client.calls == [
+        ("/api/v1/execution/alerts", {"organization_id": "org-a"})
     ]
 
 
@@ -510,6 +706,33 @@ def test_queue_message_rows_fail_closed_on_unexpected_shapes():
     assert queue_message_rows(None) == []
     rows = queue_message_rows([None, "garbage"])
     assert [row["Status"] for row in rows] == ["unknown", "unknown"]
+
+
+def test_correlation_queue_rows_project_the_workflows_messages():
+    queue = {
+        "messages": [
+            {
+                "message_id": "m-1", "topic": "factory.work", "status": "pending",
+                "attempts": 0, "worker_id": None, "workflow_id": "w-1",
+                "lease_until": None, "lease_state": "none", "last_error": None,
+                "created_at": "2026-12-08T09:30:00+00:00",
+                "updated_at": "2026-12-08T09:31:00+00:00",
+            },
+            None,
+            "garbage",
+        ],
+        "message_count": 1,
+    }
+
+    rows = correlation_queue_rows(queue)
+
+    assert [row["Emne"] for row in rows] == ["factory.work", "unknown", "unknown"]
+
+
+def test_correlation_queue_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_queue_rows(None) == []
+    assert correlation_queue_rows("garbage") == []
+    assert correlation_queue_rows({}) == []
 
 
 def test_worker_rows_keep_disabled_workers_visible():

@@ -21,8 +21,8 @@
     }
   },
   "summary": {
-    "total": 168,
-    "covered": 100,
+    "total": 170,
+    "covered": 102,
     "planned": 26,
     "internal": 42
   },
@@ -516,6 +516,20 @@
       "surface": "sag",
       "status": "covered",
       "capability": "Authorized tenant-scoped event feed with replay"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/execution/authority",
+      "surface": "sag",
+      "status": "covered",
+      "capability": "Authority grants and denials projection"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/execution/alerts",
+      "surface": "sag",
+      "status": "covered",
+      "capability": "Derived threshold alerts"
     },
     {
       "method": "GET",

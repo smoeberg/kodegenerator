@@ -42,8 +42,8 @@ def test_coverage_summary_is_derived_from_classifications() -> None:
         "internal": counts["internal"],
     }
     assert coverage["summary"] == {
-        "total": 168,
-        "covered": 100,
+        "total": 170,
+        "covered": 102,
         "planned": 26,
         "internal": 42,
     }
