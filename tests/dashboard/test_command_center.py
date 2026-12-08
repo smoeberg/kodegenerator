@@ -353,12 +353,16 @@ def _queue_payload():
         "limit": 50,
         "workers": [
             {"service_id": "worker-a", "capabilities": ["domain", "arch"],
-             "disabled": False, "registered_at": "2026-12-01", "updated_at": "2026-12-08"},
+             "disabled": False, "instance_id": "inst-1",
+             "last_seen_at": "2026-12-08T09:36:00+00:00", "freshness": "fresh",
+             "registered_at": "2026-12-01", "updated_at": "2026-12-08"},
             {"service_id": "worker-old", "capabilities": [], "disabled": True,
+             "instance_id": None, "last_seen_at": None, "freshness": "unknown",
              "registered_at": "2026-12-01", "updated_at": "2026-12-02"},
         ],
-        "worker_freshness": {"status": "not persisted",
-                             "note": "worker heartbeats are not persisted"},
+        "worker_freshness": {"status": "derived", "threshold_seconds": 180,
+                             "fresh": 1, "stale": 0, "unknown": 1,
+                             "note": "derived from persisted heartbeats"},
         "freshness": {"source": "runtime_queue_messages",
                       "fetched_at": "2026-12-08T09:36:00+00:00"},
     }
@@ -739,15 +743,21 @@ def test_worker_rows_keep_disabled_workers_visible():
     rows = worker_rows(_queue_payload()["workers"])
 
     assert rows[0] == {"Worker": "worker-a",
-                       "Kapabiliteter": "domain, arch", "Status": "aktiv"}
+                       "Kapabiliteter": "domain, arch", "Status": "aktiv",
+                       "Instans": "inst-1",
+                       "Seneste heartbeat": "2026-12-08T09:36:00+00:00",
+                       "Friskhed": "fresh"}
     assert rows[1] == {"Worker": "worker-old",
-                       "Kapabiliteter": "—", "Status": "deaktiveret"}
+                       "Kapabiliteter": "—", "Status": "deaktiveret",
+                       "Instans": "—", "Seneste heartbeat": "—",
+                       "Friskhed": "unknown"}
 
 
 def test_worker_rows_fail_closed_on_unexpected_shapes():
     assert worker_rows(None) == []
     rows = worker_rows([None])
-    assert rows == [{"Worker": "unknown", "Kapabiliteter": "—", "Status": "unknown"}]
+    assert rows == [{"Worker": "unknown", "Kapabiliteter": "—", "Status": "unknown",
+                     "Instans": "—", "Seneste heartbeat": "—", "Friskhed": "unknown"}]
 
 
 def test_queue_summary_never_counts_unknowns_as_green():

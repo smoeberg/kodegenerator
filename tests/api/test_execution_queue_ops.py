@@ -2,8 +2,8 @@
 
 Issue #348 layer: `runtime_queue_messages` and `worker_service_identities`
 are tenant-keyed persisted sources, so they project honestly. Worker
-freshness is not persisted anywhere and is reported as a named gap, never
-derived.
+freshness is derived at read time from persisted heartbeats
+(`last_seen_at`, migration 046) — never guessed from queue leases.
 """
 
 from __future__ import annotations
@@ -153,6 +153,21 @@ def _seed_worker_identities(runtime: DORRuntime) -> None:
                 credential_hash="h" * 64,
                 capabilities=["domain", "arch"],
                 disabled=False,
+                last_instance_id="inst-1",
+                last_seen_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            WorkerServiceIdentityModel(
+                organization_id="org-a",
+                service_id="worker-stale",
+                credential_hash="h" * 64,
+                capabilities=["arch"],
+                disabled=False,
+                last_instance_id="inst-0",
+                last_seen_at=now - timedelta(hours=1),
                 created_at=now,
                 updated_at=now,
             )
@@ -213,7 +228,17 @@ def test_the_queue_projection_is_tenant_scoped_and_honest(tmp_path, monkeypatch)
     assert by_id["m-dead"]["last_error"] == "worker crashed while verifying"
     # Redaction: the payload (task ids) is never exposed.
     assert all("payload" not in row for row in body["messages"])
-    assert body["worker_freshness"]["status"] == "not persisted"
+    assert body["worker_freshness"]["status"] == "derived"
+    assert body["worker_freshness"]["fresh"] == 1
+    assert body["worker_freshness"]["stale"] == 1
+    assert body["worker_freshness"]["unknown"] == 1
+    workers = {row["service_id"]: row for row in body["workers"]}
+    assert workers["worker-a"]["freshness"] == "fresh"
+    assert workers["worker-a"]["instance_id"] == "inst-1"
+    assert workers["worker-a"]["last_seen_at"]
+    assert workers["worker-stale"]["freshness"] == "stale"
+    assert workers["worker-old"]["freshness"] == "unknown"
+    assert workers["worker-old"]["instance_id"] is None
     assert body["freshness"]["fetched_at"]
 
 
@@ -313,7 +338,7 @@ def test_worker_identities_are_listed_with_disabled_state(tmp_path, monkeypatch)
     body = _queue_ops(client, "org-a").json()
 
     workers = {worker["service_id"]: worker for worker in body["workers"]}
-    assert set(workers) == {"worker-a", "worker-old"}
+    assert set(workers) == {"worker-a", "worker-stale", "worker-old"}
     assert workers["worker-a"]["disabled"] is False
     assert workers["worker-a"]["capabilities"] == ["domain", "arch"]
     assert workers["worker-old"]["disabled"] is True

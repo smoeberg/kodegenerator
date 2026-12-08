@@ -21,10 +21,10 @@
     }
   },
   "summary": {
-    "total": 170,
+    "total": 171,
     "covered": 102,
     "planned": 26,
-    "internal": 42
+    "internal": 43
   },
   "endpoints": [
     {
@@ -939,6 +939,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/worker-heartbeat",
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderens persisted heartbeat (liveness)"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/factory/organizations/{organization_id}/worker-token",
       "surface": "internal",
       "status": "internal",
@@ -1026,7 +1033,7 @@
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/run-timeline",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: botkørsel pr. forsøg \u2014 kommando, varighed, tests og afgørelse"
+      "capability": "Fabrik: botkørsel pr. forsøg — kommando, varighed, tests og afgørelse"
     },
     {
       "method": "GET",

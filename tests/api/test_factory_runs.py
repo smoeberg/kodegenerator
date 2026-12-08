@@ -1237,3 +1237,69 @@ def test_the_incident_lifecycle_is_versioned_and_authorized(setup):
     )
     assert missing.status_code == 404
     assert missing.json()["detail"] == "no incident does-not-exist"
+
+
+def test_the_worker_heartbeat_persists_liveness_for_its_own_instance(setup) -> None:
+    client, sessions = setup
+    register(client)
+    api = worker(client)
+
+    body = api.call("POST", "/worker-heartbeat")
+
+    assert body["service_id"] == "factory-athos"
+    assert body["instance_id"] == "athos"
+    assert body["organization_id"] == "org-a"
+    assert body["last_seen_at"]
+    from infrastructure.persistence.worker_identity_models import (
+        WorkerServiceIdentityModel,
+    )
+
+    with sessions() as session:
+        row = session.get(
+            WorkerServiceIdentityModel, ("org-a", "factory-athos")
+        )
+        assert row.last_instance_id == "athos"
+        assert row.last_seen_at is not None
+
+
+def test_heartbeat_requires_a_worker_token_of_the_right_organization(setup) -> None:
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    api.call("GET", "/milestones")
+    token = api._token
+
+    assert (
+        client.post(f"{base()}/worker-heartbeat").status_code == 401
+    )  # no credentials
+    member = {"Authorization": "Bearer token-alice"}
+    assert (
+        client.post(f"{base()}/worker-heartbeat", headers=member).status_code == 401
+    )  # user tokens never heartbeat
+    stranger = {"Authorization": f"Bearer {token}"}
+    assert (
+        client.post(
+            f"{base('org-b')}/worker-heartbeat", headers=stranger
+        ).status_code
+        == 403
+    )  # the token is bound to its organization
+
+
+def test_a_disabled_worker_cannot_heartbeat(setup) -> None:
+    client, sessions = setup
+    register(client)
+    api = worker(client)
+    api.call("GET", "/milestones")
+    from infrastructure.persistence.database import apply_tenant_context
+    from infrastructure.persistence.worker_identity_models import (
+        WorkerServiceIdentityModel,
+    )
+
+    with sessions() as session, session.begin():
+        apply_tenant_context(session, "org-a")
+        session.get(
+            WorkerServiceIdentityModel, ("org-a", "factory-athos")
+        ).disabled = True
+
+    with pytest.raises(FactoryApiError):
+        api.call("POST", "/worker-heartbeat")

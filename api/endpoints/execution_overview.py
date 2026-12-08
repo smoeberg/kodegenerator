@@ -50,6 +50,12 @@ _AUTHORITY_ROW_LIMIT = 100
 _DENIED_AUTHORIZATIONS_THRESHOLD = 5
 _MAX_REASON_CHARS = 200
 
+#: A worker is "fresh" while its last persisted heartbeat is younger than
+#: this window (three queue lease intervals); older heartbeats are "stale"
+#: and a worker that has never heartbeat is "unknown". Derived at read time
+#: from the persisted last_seen_at - never guessed from queue leases.
+_WORKER_FRESHNESS_SECONDS = 180
+
 #: Whitelisted authority-audit metadata keys. The audit event metadata is a
 #: fixed contract created by domain.authorization_audit; only these decision
 #: facts are projected, never arbitrary payloads.
@@ -301,6 +307,20 @@ def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
+
+
+def _worker_freshness_row(
+    identity: WorkerServiceIdentityModel, now: datetime
+) -> str:
+    """Derive one worker's freshness from its persisted heartbeat, fail-closed."""
+    last_seen = identity.last_seen_at
+    if last_seen is None:
+        return "unknown"
+    if last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    if (now - last_seen).total_seconds() <= _WORKER_FRESHNESS_SECONDS:
+        return "fresh"
+    return "stale"
 
 
 def _event_feed_row(row: EventModel) -> dict[str, Any]:
@@ -714,6 +734,11 @@ def get_execution_queue(
                 "service_id": identity.service_id,
                 "capabilities": list(identity.capabilities or []),
                 "disabled": bool(identity.disabled),
+                "instance_id": identity.last_instance_id,
+                "last_seen_at": identity.last_seen_at.isoformat()
+                if identity.last_seen_at
+                else None,
+                "freshness": _worker_freshness_row(identity, now),
                 "registered_at": identity.created_at.isoformat()
                 if identity.created_at
                 else None,
@@ -724,10 +749,28 @@ def get_execution_queue(
             for identity in identities
         ],
         "worker_freshness": {
-            "status": "not persisted",
+            "status": "derived",
+            "threshold_seconds": _WORKER_FRESHNESS_SECONDS,
+            "fresh": sum(
+                1
+                for identity in identities
+                if _worker_freshness_row(identity, now) == "fresh"
+            ),
+            "stale": sum(
+                1
+                for identity in identities
+                if _worker_freshness_row(identity, now) == "stale"
+            ),
+            "unknown": sum(
+                1
+                for identity in identities
+                if _worker_freshness_row(identity, now) == "unknown"
+            ),
             "note": (
-                "worker heartbeats are not persisted; worker freshness is a "
-                "documented gap (issue #348)"
+                "derived from persisted heartbeats (worker_service_identities."
+                "last_seen_at, migration 046); a worker is fresh within "
+                f"{_WORKER_FRESHNESS_SECONDS}s, stale beyond it and unknown "
+                "before its first heartbeat"
             ),
         },
         "freshness": {

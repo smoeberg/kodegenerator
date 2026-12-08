@@ -661,7 +661,8 @@ def worker_rows(workers: Any) -> list[dict[str, Any]]:
     for worker in workers:
         if not isinstance(worker, Mapping):
             rows.append({"Worker": "unknown", "Kapabiliteter": "—",
-                         "Status": "unknown"})
+                         "Status": "unknown", "Instans": "—",
+                         "Seneste heartbeat": "—", "Friskhed": "unknown"})
             continue
         capabilities = worker.get("capabilities")
         capability_text = (
@@ -669,11 +670,15 @@ def worker_rows(workers: Any) -> list[dict[str, Any]]:
             if isinstance(capabilities, list) and capabilities
             else "—"
         )
+        status = "deaktiveret" if worker.get("disabled") else "aktiv"
         rows.append(
             {
                 "Worker": _display(worker.get("service_id")),
                 "Kapabiliteter": capability_text,
-                "Status": "deaktiveret" if worker.get("disabled") else "aktiv",
+                "Status": status,
+                "Instans": _display(worker.get("instance_id")),
+                "Seneste heartbeat": _display(worker.get("last_seen_at")),
+                "Friskhed": _display(worker.get("freshness")),
             }
         )
     return rows
@@ -730,8 +735,11 @@ def render_queue_ops(
     freshness = payload.get("worker_freshness")
     if isinstance(freshness, Mapping):
         st.caption(
-            f"Worker-friskhed: {freshness.get('status') or 'ukendt'} — "
-            f"{freshness.get('note') or ''}"
+            f"Worker-friskhed (afledt af persisted heartbeats): "
+            f"{freshness.get('fresh') or 0} friske · "
+            f"{freshness.get('stale') or 0} forældede · "
+            f"{freshness.get('unknown') or 0} ukendte · "
+            f"tærskel: {freshness.get('threshold_seconds') or '—'}s"
         )
     else:
         st.caption("Worker-friskhed: ukendt (responsen manglede worker_freshness).")

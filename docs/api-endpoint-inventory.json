@@ -1,5 +1,5 @@
 {
-  "count": 170,
+  "count": 171,
   "endpoints": [
     {
       "method": "GET",
@@ -1129,6 +1129,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "apply_setup",
       "path": "/api/v1/factory/organizations/{organization_id}/setup",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "worker_heartbeat",
+      "path": "/api/v1/factory/organizations/{organization_id}/worker-heartbeat",
       "tags": [
         "factory_runs"
       ]
