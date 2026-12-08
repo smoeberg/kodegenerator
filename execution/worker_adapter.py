@@ -45,6 +45,7 @@ from domain.prompt_registry import prompt as prompt_for
 from execution.regression_report import regression_report
 from execution.resource_usage import child_rusage, disk_usage, resources_between
 from services.agent_log_store import FileAgentLogStore
+from services.secret_redaction import redact_text, redact_value
 from services.error_classification import classify_test_failure
 from services.factory_workspace import FactoryWorkspaceError, FactoryWorkspaceManager
 
@@ -242,6 +243,7 @@ class AgentRun:
     stream: list[str]
     stderr: str
     duration_seconds: float
+    stdout: str = ""
     timed_out: bool = False
     session_id: str | None = None
     usage: dict[str, Any] = field(default_factory=dict)
@@ -321,6 +323,12 @@ def recorded_argv(command: AgentCommand, prompt: str, model: str | None) -> list
     ]
 
 
+def _output_text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
+
+
 def run_agent(
     command: AgentCommand,
     prompt: str,
@@ -352,14 +360,14 @@ def run_agent(
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            stream: list[str] = (
-                (exc.stdout or "").splitlines() if isinstance(exc.stdout, str) else []
-            )
+            stdout = _output_text(exc.stdout)
+            stream = stdout.splitlines()
             return AgentRun(
                 None,
                 stream,
-                str(exc.stderr or ""),
+                _output_text(exc.stderr),
                 time.monotonic() - started,
+                stdout=stdout,
                 timed_out=True,
                 resources=resources_between(rusage_before, child_rusage()),
             )
@@ -372,6 +380,7 @@ def run_agent(
         stream,
         result.stderr,
         time.monotonic() - started,
+        stdout=result.stdout,
         session_id=session_id,
         usage=usage,
         resources=resources_between(rusage_before, child_rusage()),
@@ -515,7 +524,7 @@ class WorkerAdapter:
             )
             prompt_fingerprint = _fingerprint(prompt.encode("utf-8"))
             reference = self._logs.put(
-                {
+                redact_value({
                     "task_format": TASK_FORMAT_VERSION,
                     "role": role_for(package),
                     "agent": {
@@ -538,7 +547,7 @@ class WorkerAdapter:
                         "timeout_seconds": timeout_seconds,
                     },
                     "stream": run.stream if run else [],
-                    "stdout": "\\n".join(run.stream) if run else "",
+                    "stdout": run.stdout if run else "",
                     "stderr": run.stderr if run else "",
                     "exit_code": run.exit_code if run else None,
                     "duration_seconds": round(run.duration_seconds, 3) if run else None,
@@ -549,7 +558,7 @@ class WorkerAdapter:
                     "reason": reason,
                     "started_at": started.isoformat(),
                     "finished_at": finished.isoformat(),
-                }
+                }, secrets=[api_key])
             )
             # The worktree goes; a delivered branch stays for the controls and
             # the merge, a failed one is rolled back. Its footprint is read
@@ -560,13 +569,13 @@ class WorkerAdapter:
         attestation = attestation or {}
         return WorkerResult(
             status=status,
-            reason=reason,
+            reason=redact_text(reason, secrets=[api_key]) if reason else None,
             branch=workspace.branch if status == "delivered" else None,
             head_sha=attestation.get("head_sha"),
             affected_paths=tuple(attestation.get("affected_paths") or ()),
             patch_fingerprint=attestation.get("patch_fingerprint"),
             log_reference=reference,
-            agent_job={
+            agent_job=redact_value({
                 "role": role_for(package),
                 "session_id": session_id,
                 "agent": {
@@ -602,7 +611,7 @@ class WorkerAdapter:
                     "attempt": attempt,
                 },
                 "tests": dict(tests) if tests else None,
-            },
+            }, secrets=[api_key]),
         )
 
     def _gate_on_tests(self, root: Path) -> Mapping[str, Any]:
