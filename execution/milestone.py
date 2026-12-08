@@ -1363,7 +1363,9 @@ class MilestoneRunner:
         jobs: list[dict[str, Any]] = []
 
         def outcome(status: str, reason: str | None = None) -> dict[str, Any]:
-            last = next(reversed(stages.values()), {}) if stages else {}
+            last: dict[str, Any] = (
+                next(reversed(stages.values()), {}) if stages else {}
+            )
             return {
                 "status": status,
                 "reason": reason or last.get("reason"),
@@ -1382,7 +1384,7 @@ class MilestoneRunner:
                 "agent_jobs": jobs,
             }
 
-        reviews = (
+        reviews: tuple[tuple[Any, ...], ...] = (
             (
                 "level2",
                 CONTEXT_CONTROLLER_ROLE,
@@ -2018,8 +2020,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     backend = factory_backend(args.organization)
     store = backend.milestones
-    runner = MilestoneRunner(  # type: ignore[arg-type]
-        workspaces, None, None, store, events=backend.events
+    runner = MilestoneRunner(
+        workspaces, None, None, store, events=backend.events  # type: ignore[arg-type]
     )
     try:
         if args.command == "show":

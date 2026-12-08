@@ -352,7 +352,7 @@ def run_agent(
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            stream = (
+            stream: list[str] = (
                 (exc.stdout or "").splitlines() if isinstance(exc.stdout, str) else []
             )
             return AgentRun(

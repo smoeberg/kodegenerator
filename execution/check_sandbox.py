@@ -203,12 +203,17 @@ def _unsandboxed(
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
+            # TimeoutExpired.stdout is typed str | bytes | None even under
+            # text=True; decode whatever arrived before it is formatted.
+            stdout = exc.stdout or ""
+            if isinstance(stdout, bytes):
+                stdout = stdout.decode("utf-8", "replace")
             return {
                 "name": name,
                 "status": "failed",
                 "command": list(command),
                 "exit_code": None,
-                "output": _truncate(f"timed out after {timeout} s\n{exc.stdout or ''}"),
+                "output": _truncate(f"timed out after {timeout} s\n{stdout}"),
             }
     return {
         "name": name,
