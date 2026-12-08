@@ -21,8 +21,8 @@
     }
   },
   "summary": {
-    "total": 169,
-    "covered": 101,
+    "total": 170,
+    "covered": 102,
     "planned": 26,
     "internal": 42
   },
@@ -509,6 +509,13 @@
       "surface": "sag",
       "status": "covered",
       "capability": "Execution correlation chain"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/execution/feed",
+      "surface": "sag",
+      "status": "covered",
+      "capability": "Authorized tenant-scoped event feed with replay"
     },
     {
       "method": "GET",
