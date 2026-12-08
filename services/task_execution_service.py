@@ -110,6 +110,7 @@ class TaskExecutionService:
                 payload=dict(request.payload),
                 resource_id=request.resource_id,
                 resource_organization_id=request.resource_organization_id,
+                workflow_id=request.workflow_id,
             )
             self.uow.task_executions.add(existing)
 
@@ -189,6 +190,11 @@ class TaskExecutionService:
             and receipt.payload == request.payload
             and receipt.resource_id == request.resource_id
             and receipt.resource_organization_id == request.resource_organization_id
+            and (
+                receipt.workflow_id is None
+                or request.workflow_id is None
+                or receipt.workflow_id == request.workflow_id
+            )
         )
         if not same:
             raise ExecutionConflictError(

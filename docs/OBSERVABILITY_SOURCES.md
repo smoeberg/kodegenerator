@@ -17,7 +17,7 @@ documented design and a separate approval before it is bridged.
 | --- | --- | --- | --- | --- |
 | Pipeline-tilstand (WorkflowModel + registry snapshot, `PipelineRuntimeStateModel`) | `GET /api/v1/execution`, `GET /api/v1/execution/{workflow_id}`, `GET /pipeline/{workflow_id}/status` | `organization_id` på workflow-kontekst; registry er én instans pr. tenant | Live snapshot fra orchestratoren (API og worker deler persistert state) | **linked** (workflow.id er nøglen) |
 | Event chain (`EventModel` med `correlation_id`/`causation_id`/`sequence`) | `GET /api/v1/execution/{workflow_id}/correlation` (redigeret projektion, ingen metadata; vist i Command Center under "Evidence chain"); globalt, autoriseret feed med replay: `GET /api/v1/execution/feed` (vist i Command Center under "Hændelsesfeed"); realtid: `GET /api/v1/execution/events/{workflow_id}` (SSE) og WS | Tenant-filtreret via `EventStore.for_aggregate(aggregate_id, organization_id)` samt feedets eksplicitte `organization_id`-filter; RLS på PostgreSQL | Append-only ved skrivning; læsning er live | **linked** via `aggregate_id = workflow_id` |
-| Task execution receipts (`TaskExecutionModel`, `TaskExecutionReceipt`) | Execution- og factory-run endpoints (`/api/v1/factory/.../execution-receipts`) | Tenant-scopet pr. endpoint | Ved receipt-append | **gap**: ingen autoritativ `workflow_id`-kant på receipts (payload-baseret, ikke authoritative) |
+| Task execution receipts (`TaskExecutionModel`, `TaskExecutionReceipt`) | `GET /api/v1/execution/{workflow_id}/correlation` (receipts-sektionen) og execution- og factory-run endpoints (`/api/v1/factory/.../execution-receipts`) | Tenant-scopet pr. endpoint | Ved receipt-append | **linked** pr. workflow via persisted `workflow_id` (migration 047): kanten sættes autoritativt af pipeline-kaldstederne (pipeline-integrationen og kø-drevet syntese fra køens persisted kant). Kvitteringer fra kald uden autoritativ workflow-kilde forbliver organisation-keyed og tælles som sådan — kanten gættes aldrig. Artifacts/agent-logs er stadig separate gaps |
 | Agent logs (`agent_logs`, content-adresseret) | `GET/PUT /api/v1/factory/organizations/{org}/agent-logs/{digest}` | Tenant-scopet pr. endpoint | Ved log-upload | **gap**: content-adresseret, ikke workflow-keyed |
 | Artifacts (`ArtifactAcceptanceModel`, `DeliveryCertificateModel`) | `POST/GET /api/v1/control-plane/artifact-acceptances`, `POST/GET /api/v1/control-plane/delivery-certificates` | Tenant-scopet pr. endpoint | Ved acceptance/certificering | **gap**: project-keyed, ikke workflow-keyed |
 | Gate decisions (workflow-snapshot) | `GET /api/v1/execution/{workflow_id}/gates`, blocking gate i overview/correlation | Tenant-scopet via workflow | Live snapshot | **partial**: beslutninger ses via workflow-snapshotets `blocking_gate`, ikke som selvstændig decision-feed |
@@ -46,6 +46,11 @@ returns, fail-closed:
 - `queue`: the workflow's queue messages — only rows carrying the persisted
   `workflow_id` edge recorded at enqueue time, projected with the same
   redaction as the queue projection (no payloads, no credentials).
+- `receipts`: the workflow's execution receipts — only rows carrying the
+  persisted `workflow_id` edge recorded at request construction, projected
+  without payloads or result content (fixed keys: execution_id, task_type,
+  capability_id, status, actor_id, error_code, timestamps). Receipts from
+  callers without an authoritative workflow source stay organization-keyed.
 - `freshness`: source identity and `fetched_at`.
 
 Fail-closed semantics: non-member → 403, unknown or cross-tenant workflow →

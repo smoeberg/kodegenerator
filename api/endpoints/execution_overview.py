@@ -16,6 +16,7 @@ from infrastructure.persistence.models import (
     EventModel,
     RoleAssignmentModel,
     RoleDefinitionModel,
+    TaskExecutionModel,
 )
 from infrastructure.persistence.repositories import EventStore
 from infrastructure.persistence.worker_identity_models import (
@@ -35,7 +36,6 @@ _COMPLETED_TASK_STATES = {"succeeded", "success", "completed", "done"}
 # Sources that cannot be joined onto a workflow id through an authoritative
 # edge today. They are reported honestly instead of being guessed together.
 _UNLINKED_SOURCES: dict[str, str] = {
-    "task_executions": "no authoritative workflow_id edge on task execution receipts",
     "agent_logs": "content-addressed, not workflow-keyed",
     "artifacts": "project-keyed",
     "decisions": (
@@ -256,6 +256,15 @@ def get_execution_correlation(
             .order_by(QueueMessageModel.updated_at.desc())
             .limit(_QUEUE_ROW_LIMIT)
         ).all()
+        receipt_rows = session.scalars(
+            select(TaskExecutionModel)
+            .where(
+                TaskExecutionModel.organization_id == organization_id,
+                TaskExecutionModel.workflow_id == workflow_id,
+            )
+            .order_by(TaskExecutionModel.updated_at.desc())
+            .limit(_QUEUE_ROW_LIMIT)
+        ).all()
 
     events = [_correlation_event_row(event) for event in recorded]
     truncated = len(events) > limit
@@ -277,9 +286,20 @@ def get_execution_correlation(
                 "here; organization-keyed messages remain in the queue projection"
             ),
         },
+        "receipts": {
+            "executions": [_receipt_row(row) for row in receipt_rows],
+            "receipt_count": len(receipt_rows),
+            "note": (
+                "only execution receipts recorded with a persisted workflow_id "
+                "edge appear here; edgeless receipts remain organization-keyed"
+            ),
+        },
         "unlinked": {name: reason for name, reason in _UNLINKED_SOURCES.items()},
         "freshness": {
-            "source": "pipeline runtime snapshot + event store + runtime_queue_messages",
+            "source": (
+                "pipeline runtime snapshot + event store + runtime_queue_messages "
+                "+ task_executions"
+            ),
             "fetched_at": now.isoformat(),
         },
     }
@@ -321,6 +341,20 @@ def _worker_freshness_row(
     if (now - last_seen).total_seconds() <= _WORKER_FRESHNESS_SECONDS:
         return "fresh"
     return "stale"
+
+
+def _receipt_row(row: TaskExecutionModel) -> dict[str, Any]:
+    """Project one execution receipt without its payload or result content."""
+    return {
+        "execution_id": row.execution_id,
+        "task_type": row.task_type,
+        "capability_id": row.capability_id,
+        "status": row.status,
+        "actor_id": row.actor_id,
+        "error_code": row.error_code,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
 
 
 def _event_feed_row(row: EventModel) -> dict[str, Any]:

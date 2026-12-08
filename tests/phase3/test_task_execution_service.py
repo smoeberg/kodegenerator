@@ -258,3 +258,37 @@ def test_failed_execution_is_terminal_and_idempotent():
     assert first.status is TaskExecutionStatus.FAILED
     assert second.status is TaskExecutionStatus.FAILED
     assert executor.calls == 1
+
+
+def test_request_rejects_a_non_canonical_workflow_id():
+    with pytest.raises(ValueError):
+        request(workflow_id="bad id with spaces")
+
+
+def test_workflow_edge_is_persisted_on_the_receipt():
+    svc, uow, _ = service()
+    svc.execute(principal(), request(workflow_id="wf-1"))
+    receipt = uow.task_executions.get("exec-1", "org-a")
+    assert receipt.workflow_id == "wf-1"
+
+
+def test_receipts_without_a_workflow_source_stay_organization_keyed():
+    svc, uow, _ = service()
+    svc.execute(principal(), request())
+    receipt = uow.task_executions.get("exec-1", "org-a")
+    assert receipt.workflow_id is None
+
+
+def test_a_contradicting_edge_is_refused_and_an_edgeless_replay_is_tolerated():
+    svc, uow, _ = service()
+    svc.execute(principal(), request(workflow_id="wf-1"))
+
+    with pytest.raises(ExecutionConflictError):
+        svc.execute(principal(), request(workflow_id="wf-2"))
+
+    # A caller without workflow context replays the same execution; the
+    # persisted edge is never overwritten by a guess.
+    result = svc.execute(principal(), request())
+    assert result.status is TaskExecutionStatus.SUCCEEDED
+    receipt = uow.task_executions.get("exec-1", "org-a")
+    assert receipt.workflow_id == "wf-1"

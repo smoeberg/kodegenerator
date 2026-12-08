@@ -298,7 +298,7 @@ def test_unlinked_sources_are_named_as_explicit_gaps(tmp_path, monkeypatch) -> N
     body = _correlation(client, workflow_id, "org-a").json()
 
     unlinked = body["unlinked"]
-    assert set(unlinked) == {"task_executions", "agent_logs", "artifacts", "decisions"}
+    assert set(unlinked) == {"agent_logs", "artifacts", "decisions"}
     assert all(unlinked.values())
 
 
@@ -308,3 +308,90 @@ def test_the_limit_rejects_out_of_range_requests(tmp_path, monkeypatch) -> None:
 
     assert _correlation(client, workflow_id, "org-a", limit=0).status_code == 422
     assert _correlation(client, workflow_id, "org-a", limit=501).status_code == 422
+
+
+def _seed_receipts(runtime: DORRuntime, workflow_id: str) -> None:
+    """Seed receipts around the workflow's persisted edge and one edgeless row."""
+    from infrastructure.persistence.models import TaskExecutionModel
+
+    now = datetime.now(timezone.utc)
+    with runtime.database.session("org-a") as session:
+        session.add(
+            TaskExecutionModel(
+                execution_id="exec-linked",
+                organization_id="org-a",
+                actor_id="actor-1",
+                task_type="code",
+                capability_id="pipeline.code",
+                payload={"secret": "requirements"},
+                status="succeeded",
+                result={"ok": True},
+                workflow_id=workflow_id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            TaskExecutionModel(
+                execution_id="exec-edgeless",
+                organization_id="org-a",
+                actor_id="actor-1",
+                task_type="review",
+                capability_id="pipeline.review",
+                payload={"secret": "requirements"},
+                status="running",
+                result=None,
+                workflow_id=None,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+    with runtime.database.session("org-b") as session:
+        session.add(
+            TaskExecutionModel(
+                execution_id="exec-foreign",
+                organization_id="org-b",
+                actor_id="bob",
+                task_type="code",
+                capability_id="pipeline.code",
+                payload={"secret": "foreign"},
+                status="succeeded",
+                result={"ok": True},
+                workflow_id=workflow_id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+
+
+def test_receipts_follow_the_workflow_persisted_edge(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    _seed_receipts(runtime, workflow_id)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    executions = body["receipts"]["executions"]
+    by_id = {row["execution_id"]: row for row in executions}
+    assert set(by_id) == {"exec-linked"}
+    assert by_id["exec-linked"]["task_type"] == "code"
+    assert by_id["exec-linked"]["status"] == "succeeded"
+    # Redaction: payload and result content are never projected.
+    assert all("payload" not in row and "result" not in row for row in executions)
+    assert body["receipts"]["receipt_count"] == 1
+
+
+def test_a_stranger_never_sees_the_workflows_receipts(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    _seed_receipts(runtime, workflow_id)
+    client = _client(runtime, "bob")
+
+    response = _correlation(client, workflow_id, "org-b")
+
+    assert response.status_code == 404

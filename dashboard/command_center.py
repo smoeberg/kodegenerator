@@ -347,6 +347,31 @@ def correlation_queue_rows(queue: Any) -> list[dict[str, Any]]:
     return queue_message_rows(queue.get("messages"))
 
 
+def correlation_receipt_rows(receipts: Any) -> list[dict[str, Any]]:
+    """Project the workflow-keyed execution receipts from the correlation payload."""
+    if not isinstance(receipts, Mapping):
+        return []
+    if not isinstance(receipts.get("executions"), list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for receipt in receipts["executions"]:
+        if not isinstance(receipt, Mapping):
+            rows.append({"Eksekvering": "unknown", "Task": "—",
+                         "Status": "unknown", "Aktor": "—",
+                         "Opdateret": "—"})
+            continue
+        rows.append(
+            {
+                "Eksekvering": _display(receipt.get("execution_id")),
+                "Task": _display(receipt.get("task_type")),
+                "Status": _display(receipt.get("status")),
+                "Aktor": _display(receipt.get("actor_id")),
+                "Opdateret": _display(receipt.get("updated_at")),
+            }
+        )
+    return rows
+
+
 # --------------------------------------------------------------------- #
 # Authority (issue #348): grants, denials and derived threshold alerts
 # --------------------------------------------------------------------- #
@@ -816,6 +841,16 @@ def render_evidence_chain(
     else:
         st.info(
             "Ingen kø-beskeder med en persisted workflow-kant for denne "
+            "eksekvering endnu."
+        )
+
+    st.markdown("#### Execution receipts (workflowets kvitteringer)")
+    receipt_rows = correlation_receipt_rows(payload.get("receipts"))
+    if receipt_rows:
+        st.dataframe(receipt_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Ingen execution receipts med en persisted workflow-kant for denne "
             "eksekvering endnu."
         )
 

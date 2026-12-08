@@ -123,6 +123,9 @@ class PipelineTaskSynthesizer:
                     task_type=task_type,
                     capability_id=f"pipeline.{task_type}",
                     payload=payload,
+                    workflow_id=(
+                        str(meta["workflow_id"]) if meta.get("workflow_id") else None
+                    ),
                 ),
             )
         if (

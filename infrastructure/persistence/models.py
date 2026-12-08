@@ -255,6 +255,7 @@ class TaskExecutionModel(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     resource_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     resource_organization_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    workflow_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
