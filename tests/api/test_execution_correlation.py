@@ -8,6 +8,8 @@ an authoritative edge to the workflow are named as gaps, never guessed.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -84,6 +86,59 @@ def _seed_events(runtime: DORRuntime, workflow_id: str, count: int = 3) -> None:
                     metadata={"payload": f"secret-{index}"},
                 )
             )
+        session.commit()
+
+
+def _seed_workflow_queue(runtime: DORRuntime, workflow_id: str) -> None:
+    """Seed queue messages around the workflow's persisted queue edge."""
+    from infrastructure.runtime.queue import QueueMessageModel
+
+    now = datetime.now(timezone.utc)
+    with runtime.database.session("org-a") as session:
+        session.add(
+            QueueMessageModel(
+                organization_id="org-a",
+                id="m-workflow",
+                topic="factory.work",
+                payload={"work_package_id": "pkg-secret"},
+                status="pending",
+                attempts=0,
+                available_at=now,
+                workflow_id=workflow_id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            QueueMessageModel(
+                organization_id="org-a",
+                id="m-unkeyed",
+                topic="execution",
+                payload={"execution_id": "exec-1"},
+                status="pending",
+                attempts=0,
+                available_at=now,
+                workflow_id=None,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+    with runtime.database.session("org-b") as session:
+        session.add(
+            QueueMessageModel(
+                organization_id="org-b",
+                id="m-foreign",
+                topic="factory.work",
+                payload={"work_package_id": "foreign-secret"},
+                status="pending",
+                attempts=0,
+                available_at=now,
+                workflow_id=workflow_id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
         session.commit()
 
 
@@ -199,6 +254,41 @@ def test_the_chain_is_truncated_at_the_requested_limit(tmp_path, monkeypatch) ->
     assert body["total_recorded_events"] == 3
     assert body["truncated"] is True
     assert len(body["events"]) == 2
+
+
+def test_the_queue_section_follows_the_workflows_messages(
+    tmp_path, monkeypatch
+) -> None:
+    """Only the persisted workflow edge joins queue messages; never a guess."""
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    _seed_workflow_queue(runtime, workflow_id)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    queue = body["queue"]
+    assert [row["message_id"] for row in queue["messages"]] == ["m-workflow"]
+    assert queue["message_count"] == 1
+    assert queue["note"]
+    row = queue["messages"][0]
+    assert row["workflow_id"] == workflow_id
+    assert row["topic"] == "factory.work"
+    # Redaction: queue payloads are never exposed in the correlation view.
+    assert all("payload" not in row for row in queue["messages"])
+    assert "pkg-secret" not in str(body)
+    assert "foreign-secret" not in str(body)
+
+
+def test_the_queue_section_is_empty_without_a_persisted_edge(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    assert body["queue"]["messages"] == []
+    assert body["queue"]["message_count"] == 0
 
 
 def test_unlinked_sources_are_named_as_explicit_gaps(tmp_path, monkeypatch) -> None:

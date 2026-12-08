@@ -23,4 +23,5 @@ class FactoryScheduler:
                 "fingerprint": package.content_fingerprint,
             },
             message_id=f"factory:{package.work_package_id}",
+            workflow_id=package.workflow_id,
         )

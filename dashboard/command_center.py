@@ -288,6 +288,13 @@ def unlinked_gap_lines(unlinked: Any) -> list[str]:
     ]
 
 
+def correlation_queue_rows(queue: Any) -> list[dict[str, Any]]:
+    """Project the workflow-keyed queue messages from the correlation payload."""
+    if not isinstance(queue, Mapping):
+        return []
+    return queue_message_rows(queue.get("messages"))
+
+
 def fetch_queue_ops(
     client: DORAPIClient, organization_id: str
 ) -> dict[str, Any]:
@@ -478,6 +485,16 @@ def render_evidence_chain(
         st.warning(
             f"Kæden er trunkeret: {count} af {total} hændelser vises "
             f"(grænse {payload.get('limit') or CORRELATION_EVENT_LIMIT})."
+        )
+
+    st.markdown("#### Kø (workflowets beskeder)")
+    queue_rows = correlation_queue_rows(payload.get("queue"))
+    if queue_rows:
+        st.dataframe(queue_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Ingen kø-beskeder med en persisted workflow-kant for denne "
+            "eksekvering endnu."
         )
 
     st.markdown("#### Kilder uden autoritativ workflow-kant")

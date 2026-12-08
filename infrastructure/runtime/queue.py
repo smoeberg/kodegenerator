@@ -35,6 +35,9 @@ class QueueMessageModel(Base):
     worker_id: Mapped[str | None] = mapped_column(
         String(128), nullable=True, index=True
     )
+    workflow_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, index=True
+    )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False)
     updated_at: Mapped[datetime] = mapped_column(nullable=False)
@@ -83,6 +86,8 @@ class DatabaseQueue:
         topic: str,
         payload: dict[str, Any],
         message_id: str | None = None,
+        *,
+        workflow_id: str | None = None,
     ) -> str:
         apply_tenant_context(session, self.organization_id)
         now = datetime.now(timezone.utc)
@@ -96,6 +101,7 @@ class DatabaseQueue:
                 status="pending",
                 attempts=0,
                 available_at=now,
+                workflow_id=workflow_id,
                 created_at=now,
                 updated_at=now,
             )
@@ -103,13 +109,18 @@ class DatabaseQueue:
         return message_id
 
     def publish(
-        self, topic: str, payload: dict[str, Any], message_id: str | None = None
+        self,
+        topic: str,
+        payload: dict[str, Any],
+        message_id: str | None = None,
+        *,
+        workflow_id: str | None = None,
     ) -> str:
         try:
             with self.session_factory() as session:
                 apply_tenant_context(session, self.organization_id)
                 message_id = self.enqueue_in_session(
-                    session, topic, payload, message_id
+                    session, topic, payload, message_id, workflow_id=workflow_id
                 )
                 session.commit()
                 return message_id

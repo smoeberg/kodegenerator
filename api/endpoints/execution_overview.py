@@ -208,10 +208,20 @@ def get_execution_correlation(
 
     with dor.database.session(context.organization_id) as session:
         recorded = EventStore(session).for_aggregate(workflow_id, organization_id)
+        queue_rows = session.scalars(
+            select(QueueMessageModel)
+            .where(
+                QueueMessageModel.organization_id == organization_id,
+                QueueMessageModel.workflow_id == workflow_id,
+            )
+            .order_by(QueueMessageModel.updated_at.desc())
+            .limit(_QUEUE_ROW_LIMIT)
+        ).all()
 
     events = [_correlation_event_row(event) for event in recorded]
     truncated = len(events) > limit
     events = events[:limit]
+    now = datetime.now(timezone.utc)
 
     return {
         "workflow": workflow_block,
@@ -220,10 +230,18 @@ def get_execution_correlation(
         "total_recorded_events": len(recorded),
         "truncated": truncated,
         "limit": limit,
+        "queue": {
+            "messages": [_queue_row(row, now) for row in queue_rows],
+            "message_count": len(queue_rows),
+            "note": (
+                "only messages enqueued with a persisted workflow_id edge appear "
+                "here; organization-keyed messages remain in the queue projection"
+            ),
+        },
         "unlinked": {name: reason for name, reason in _UNLINKED_SOURCES.items()},
         "freshness": {
-            "source": "pipeline runtime snapshot + event store",
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "source": "pipeline runtime snapshot + event store + runtime_queue_messages",
+            "fetched_at": now.isoformat(),
         },
     }
 
@@ -243,6 +261,7 @@ def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
         "status": row.status,
         "attempts": row.attempts,
         "worker_id": row.worker_id,
+        "workflow_id": row.workflow_id,
         "lease_until": row.lease_until.isoformat() if row.lease_until else None,
         "lease_state": lease_state,
         "last_error": last_error[:_MAX_LAST_ERROR_CHARS] or None,
@@ -254,6 +273,7 @@ def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
 @router.get("/queue")
 def get_execution_queue(
     organization_id: str = Query(...),
+    workflow_id: str | None = Query(None),
     limit: int = Query(_QUEUE_ROW_LIMIT, ge=1, le=200),
     dor: DORRuntime = Depends(get_dor),
     current_user: User = Depends(get_current_active_user),
@@ -262,16 +282,21 @@ def get_execution_queue(
 
     Issue #348 layer: the durable queue (`runtime_queue_messages`) and the
     registered worker service identities are tenant-keyed and therefore
-    projectable. Worker freshness is NOT persisted anywhere; it is reported
-    as a named gap instead of being derived from unrelated tables.
+    projectable. An optional `workflow_id` filters to messages carrying the
+    persisted authoritative edge recorded at enqueue time. Worker freshness
+    is NOT persisted anywhere; it is reported as a named gap instead of being
+    derived from unrelated tables.
     """
     context = _pipeline_context(dor, current_user, organization_id)
     now = datetime.now(timezone.utc)
 
     with dor.database.session(context.organization_id) as session:
+        scope = [QueueMessageModel.organization_id == organization_id]
+        if workflow_id is not None:
+            scope.append(QueueMessageModel.workflow_id == workflow_id)
         status_counts = session.execute(
             select(QueueMessageModel.status, func.count())
-            .where(QueueMessageModel.organization_id == organization_id)
+            .where(*scope)
             .group_by(QueueMessageModel.status)
         ).all()
         counts: dict[str, int] = {
@@ -279,7 +304,7 @@ def get_execution_queue(
         }
         rows = session.scalars(
             select(QueueMessageModel)
-            .where(QueueMessageModel.organization_id == organization_id)
+            .where(*scope)
             .order_by(QueueMessageModel.updated_at.desc())
             .limit(limit)
         ).all()
