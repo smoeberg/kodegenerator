@@ -13,22 +13,22 @@ _SECRET_FIELD = re.compile(
 )
 _PATTERNS = (
     (
-        re.compile(r"(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+"),
+        re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"),
         "Bearer [REDACTED]",
     ),
     (
         re.compile(
-            r"(?i)\\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|"
+            r"(?i)\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|"
             r"github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|"
-            r"AKIA[0-9A-Z]{16})\\b"
+            r"AKIA[0-9A-Z]{16})\b"
         ),
         "[REDACTED]",
     ),
     (
         re.compile(
-            r"""(?i)(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|authorization|cookie)["']?\\s*[:=]\\s*["']?)([^"'\\s,;}]+)"""
+            r"""(?i)(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|authorization|cookie)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)"""
         ),
-        r"\\1[REDACTED]",
+        r"\1[REDACTED]",
     ),
 )
 
