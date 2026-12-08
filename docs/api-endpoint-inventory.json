@@ -575,11 +575,6 @@
       "path": "/api/v1/execution/queue",
       "tags": [
         "execution"
-      ],
-      "query_parameters": [
-        "organization_id",
-        "limit",
-        "workflow_id"
       ]
     },
     {
