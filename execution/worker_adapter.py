@@ -42,13 +42,13 @@ from typing import Any
 
 from domain.factory_work import WriteScope
 from domain.prompt_registry import prompt as prompt_for
+from execution.agent_sandbox import AgentSandboxUnavailable, run_agent_isolated
 from execution.regression_report import regression_report
 from execution.resource_usage import child_rusage, disk_usage, resources_between
 from services.agent_log_store import FileAgentLogStore
 from services.secret_redaction import redact_text, redact_value
 from services.error_classification import classify_test_failure
 from services.factory_workspace import FactoryWorkspaceError, FactoryWorkspaceManager
-from execution.agent_sandbox import AgentSandboxUnavailable, run_agent_isolated
 
 CODER_ROLE = "coder"
 TEST_DESIGNER_ROLE = "test_designer"
@@ -331,22 +331,22 @@ def _output_text(value: str | bytes | None) -> str:
 
 
 def _agent_git_metadata_paths(cwd: Path) -> tuple[Path, ...]:
-    """Expose worktree Git metadata read-only so the agent can inspect status/diffs."""
-    paths: list[Path] = []
-    for option in ("--git-common-dir", "--git-dir"):
-        result = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", option],
-            cwd=cwd,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            path = Path(result.stdout.strip()).resolve()
-            if path.is_dir() and path != cwd and cwd not in path.parents:
-                if not any(path == existing or existing in path.parents for existing in paths):
-                    paths.append(path)
-    return tuple(paths)
+    """Expose only this checkout's shared Git metadata, read-only."""
+    common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=cwd,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if common.returncode != 0 or not common.stdout.strip():
+        return ()
+    path = Path(common.stdout.strip()).resolve()
+    # A linked worktree's common directory must be inside the repository
+    # containing the worktree. Refuse to mount an arbitrary external path.
+    if not path.is_dir() or path.parent not in cwd.resolve().parents:
+        return ()
+    return (path,)
 
 
 def run_agent(
