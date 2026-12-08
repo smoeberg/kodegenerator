@@ -21,9 +21,9 @@
     }
   },
   "summary": {
-    "total": 165,
+    "total": 166,
     "covered": 97,
-    "planned": 26,
+    "planned": 27,
     "internal": 42
   },
   "endpoints": [
@@ -502,6 +502,13 @@
       "surface": "sag",
       "status": "covered",
       "capability": "Execution detail"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/execution/{workflow_id}/correlation",
+      "surface": "sag",
+      "status": "planned",
+      "capability": "Execution correlation chain"
     },
     {
       "method": "POST",
