@@ -501,20 +501,28 @@ class WorkerAdapter:
                 if status == "delivered":
                     tests = self._gate_on_tests(workspace.path)
                     if tests["status"] not in ("passed", "not_run"):
-                        status = "failed"
-                        detail = tests.get("reason") or f"exit {tests.get('exit_code')}"
-                        origin = classify_test_failure(tests).origin.name.lower()
-                        reason = f"tests {tests['status']} [{origin}]: {detail}"
-                        # GAP-21: the same suite on the untouched base
-                        # attributes the failure - regression carried by
-                        # the patch, inherited from the base, or
-                        # unavailable (which is never a pass).
+                        # GAP-21: compare the same discovered suite on the
+                        # untouched base before deciding whether this patch
+                        # introduced a failure. A known inherited failure is
+                        # not a regression; an unavailable comparison remains
+                        # fail-closed.
+                        baseline = self._baseline_run(base_sha)
+                        attribution = regression_report(baseline, dict(tests))
                         tests = {
                             **tests,
-                            "regression": regression_report(
-                                self._baseline_run(base_sha), dict(tests)
+                            "regression": attribution,
+                            "gate_decision": (
+                                "accepted_inherited_failures"
+                                if attribution["classification"] == "inherited"
+                                and attribution["regression"] is False
+                                else "rejected"
                             ),
                         }
+                        if tests["gate_decision"] != "accepted_inherited_failures":
+                            status = "failed"
+                            detail = tests.get("reason") or f"exit {tests.get('exit_code')}"
+                            origin = classify_test_failure(tests).origin.name.lower()
+                            reason = f"tests {tests['status']} [{origin}]: {detail}"
         except WorkerAdapterError as exc:
             reason = str(exc)
         finally:
