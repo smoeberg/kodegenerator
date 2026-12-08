@@ -99,7 +99,7 @@ def _sandbox_command(
     for directory in ("/etc", "/etc/ssl", "/etc/ssl/certs"):
         command.extend(("--dir", directory))
         known.add(directory)
-    for path in (
+    for config_path in (
         "/etc/resolv.conf",
         "/etc/hosts",
         "/etc/nsswitch.conf",
@@ -108,8 +108,8 @@ def _sandbox_command(
         "/etc/os-release",
         "/etc/ssl/certs/ca-certificates.crt",
     ):
-        if os.path.isfile(path):
-            command.extend(("--ro-bind", path, path))
+        if os.path.isfile(config_path):
+            command.extend(("--ro-bind", config_path, config_path))
 
     # Explicit empty mount points make it clear that host service and secret
     # trees are not inherited into the sandbox.
@@ -125,14 +125,14 @@ def _sandbox_command(
         mounts.append((resolved, "ro"))
     mounts.extend(((workspace, "rw"), (home, "rw")))
 
-    for path, _mode in mounts:
-        _add_parent_directories(command, path, known)
-        if path.is_dir() and str(path) not in known:
-            command.extend(("--dir", str(path)))
-            known.add(str(path))
-    for path, mode in mounts:
+    for mount_path, _mode in mounts:
+        _add_parent_directories(command, mount_path, known)
+        if mount_path.is_dir() and str(mount_path) not in known:
+            command.extend(("--dir", str(mount_path)))
+            known.add(str(mount_path))
+    for mount_path, mode in mounts:
         command.extend(
-            ("--ro-bind" if mode == "ro" else "--bind", str(path), str(path))
+            ("--ro-bind" if mode == "ro" else "--bind", str(mount_path), str(mount_path))
         )
 
     # Fake CLIs used by unit tests can live outside /usr. Expose only the
