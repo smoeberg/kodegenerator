@@ -8,6 +8,7 @@ their own; ``render_factory_run`` draws them.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -366,7 +367,10 @@ def tool_call_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
                 if not isinstance(part, Mapping):
                     continue
                 if event_type == "assistant" and part.get("type") == "tool_use":
-                    add_call(part.get("id"), part.get("name"), part.get("input"), source="claude")
+                    add_call(
+                        part.get("id"), part.get("name"), part.get("input"),
+                        source="claude",
+                    )
                 elif event_type == "user" and part.get("type") == "tool_result":
                     call_id = part.get("tool_use_id")
                     row = by_id.get(str(call_id)) if call_id is not None else None
@@ -383,7 +387,9 @@ def tool_call_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
                         })
                     else:
                         row["output"] = result
-                        row["status"] = "failed" if part.get("is_error") else "completed"
+                        row["status"] = (
+                            "failed" if part.get("is_error") else "completed"
+                        )
             continue
 
         if tool == "codex":
@@ -915,7 +921,9 @@ def _render_agent_log(st, entry: Mapping[str, Any]) -> None:
             st.code(entry["stdout"])
     tool_rows = tool_call_rows(entry)
     if tool_rows:
-        with st.expander(f"Værktøjskald og resultater ({len(tool_rows)})", expanded=True):
+        with st.expander(
+            f"Værktøjskald og resultater ({len(tool_rows)})", expanded=True
+        ):
             st.dataframe(tool_rows, hide_index=True, use_container_width=True)
     with st.expander("Prompt"):
         st.code(sections["prompt"], language="markdown")
