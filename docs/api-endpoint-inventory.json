@@ -1,5 +1,5 @@
 {
-  "count": 166,
+  "count": 167,
   "endpoints": [
     {
       "method": "GET",
@@ -566,6 +566,15 @@
       "path": "/api/v1/execution/events/{workflow_id}",
       "tags": [
         "execution-realtime"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.execution_overview",
+      "name": "get_execution_queue",
+      "path": "/api/v1/execution/queue",
+      "tags": [
+        "execution"
       ]
     },
     {

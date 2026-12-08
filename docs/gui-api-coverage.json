@@ -21,8 +21,8 @@
     }
   },
   "summary": {
-    "total": 166,
-    "covered": 98,
+    "total": 167,
+    "covered": 99,
     "planned": 26,
     "internal": 42
   },
@@ -509,6 +509,13 @@
       "surface": "sag",
       "status": "covered",
       "capability": "Execution correlation chain"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/execution/queue",
+      "surface": "sag",
+      "status": "covered",
+      "capability": "Execution queue and worker projection"
     },
     {
       "method": "POST",
