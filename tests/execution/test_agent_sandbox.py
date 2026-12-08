@@ -55,6 +55,7 @@ def test_agent_sandbox_fails_closed_without_bubblewrap(tmp_path, monkeypatch):
         return original(name, path=path)
 
     monkeypatch.setattr(sandbox.shutil, "which", no_bwrap)
+    monkeypatch.setattr(sandbox.os, "geteuid", lambda: 1000)
     with pytest.raises(AgentSandboxUnavailable, match="bubblewrap"):
         sandbox.run_agent_isolated(
             (sys.executable, "-c", "pass"),
