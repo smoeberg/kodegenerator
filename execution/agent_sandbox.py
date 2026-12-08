@@ -103,6 +103,9 @@ def _sandbox_command(
         "/etc/resolv.conf",
         "/etc/hosts",
         "/etc/nsswitch.conf",
+        "/etc/passwd",
+        "/etc/group",
+        "/etc/os-release",
         "/etc/ssl/certs/ca-certificates.crt",
     ):
         if os.path.isfile(path):
