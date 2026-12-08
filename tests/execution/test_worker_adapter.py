@@ -68,6 +68,7 @@ pathlib.Path("src/rules").mkdir(parents=True, exist_ok=True)
 pathlib.Path("src/rules/store.py").write_text("def create():\\n    return 1\\n")
 pathlib.Path("tests/rules").mkdir(parents=True, exist_ok=True)
 pathlib.Path("tests/rules/test_store.py").write_text("def test_ac_reg_01_1():\\n    assert True\\n")
+print(json.dumps({"type": "assistant", "text": os.environ["ANTHROPIC_API_KEY"]}))
 print(json.dumps({"type": "result", "session_id": "claude-session-1", "usage": {"input_tokens": 1200, "output_tokens": 300}, "total_cost_usd": 0.04}))
 """
 
@@ -243,13 +244,16 @@ def test_delivered_package_is_committed_attested_and_logged(setup, plan) -> None
     assert log["status"] == "delivered" and "src/rules/store.py" in log["diff"]
     assert log["context_packet"]["work_package"]["logical_task_id"] == "module-rules"
     assert len(log["stream"]) == 2
-    assert log["stdout"] == "\\n".join(log["stream"])
+    assert log["stdout"].splitlines() == log["stream"]
+    assert log["stdout"].endswith("\n")
     assert log["stderr"] == ""
     assert log["command"]["tool"] == "claude-code"
     assert "<prompt stored separately>" in log["command"]["argv"]
     assert log["prompt"] not in log["command"]["argv"]
     assert log["duration_seconds"] >= 0
     assert log["timed_out"] is False
+    assert "sk-test" not in json.dumps(log)
+    assert "[REDACTED]" in log["stdout"]
     assert job["execution"]["argv"] == log["command"]["argv"]
     assert job["execution"]["duration_seconds"] == log["duration_seconds"]
 
