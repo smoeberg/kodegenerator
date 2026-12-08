@@ -557,12 +557,12 @@ def test_a_failing_delivery_carries_the_regression_attribution(
     assert result.agent_job["tests"]["regression"]["classification"] == "regression"
 
 
-def test_a_failing_delivery_that_inherits_the_red_base_is_not_a_regression(
+def test_a_failing_delivery_that_inherits_the_red_base_is_accepted(
     setup, plan
 ) -> None:
     _, base, bin_dir, store, adapter = setup
     fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
-    tail = "FAILED tests/rules/test_old.py::test_was_red - AssertionError\n"
+    tail = "FAILED tests/rules/test_old.py::test_was_red - AssertionError\\n"
     seen: list[Path] = []
 
     def runner(root):
@@ -579,12 +579,16 @@ def test_a_failing_delivery_that_inherits_the_red_base_is_not_a_regression(
     adapter._test_runner = runner
     result = run(adapter, plan, base)
 
-    assert result.status == "failed"
-    report = store.get(result.log_reference)["tests"]["regression"]
-    assert report["classification"] == "inherited"
-    assert report["regression"] is False
-    assert report["still_failing"] == ["tests/rules/test_old.py::test_was_red"]
-
+    assert result.status == "delivered", result.reason
+    assert result.branch is not None
+    assert len(seen) == 2 and seen[0] != seen[1]
+    tests = store.get(result.log_reference)["tests"]
+    assert tests["regression"]["classification"] == "inherited"
+    assert tests["regression"]["regression"] is False
+    assert tests["gate_decision"] == "accepted_inherited_failures"
+    assert tests["regression"]["still_failing"] == [
+        "tests/rules/test_old.py::test_was_red"
+    ]
 
 def test_a_passing_gate_never_runs_a_baseline(setup, plan) -> None:
     _, base, bin_dir, store, adapter = setup
