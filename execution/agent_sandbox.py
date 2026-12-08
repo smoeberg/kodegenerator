@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import signal
+import sys
 import subprocess
 import tempfile
 import time
@@ -51,6 +52,7 @@ def _sandbox_command(
     workspace: Path,
     home: Path,
     read_only_paths: Sequence[Path],
+    runtime_roots: Sequence[Path] = (),
 ) -> list[str]:
     bwrap = shutil.which("bwrap")
     if not bwrap:
@@ -74,6 +76,21 @@ def _sandbox_command(
         if os.path.exists(system_path):
             command.extend(("--ro-bind", system_path, system_path))
             known.add(system_path)
+    for root in runtime_roots:
+        resolved = root.resolve(strict=True)
+        if resolved == Path("/") or not resolved.is_dir():
+            raise AgentSandboxUnavailable("agent runtime roots must be existing directories")
+        if any(blocked == resolved or blocked in resolved.parents for blocked in (
+            Path("/app"), Path("/etc"), Path("/home"), Path("/root")
+        )):
+            raise AgentSandboxUnavailable("agent runtime root exposes a blocked host path")
+        if any(resolved == Path(system) or Path(system) in resolved.parents for system in (
+            "/usr", "/lib", "/lib64", "/bin"
+        )):
+            continue
+        _add_parent_directories(command, resolved, known)
+        command.extend(("--ro-bind", str(resolved), str(resolved)))
+        known.add(str(resolved))
 
     # Minimal network configuration and TLS trust; do not bind the host's
     # /etc tree, which may contain machine-specific credentials/configuration.
@@ -122,6 +139,22 @@ def _sandbox_command(
     return command
 
 
+def _runtime_roots(executable: str) -> tuple[Path, ...]:
+    """Return only interpreter prefixes that contain the selected executable."""
+    given = Path(executable).resolve()
+    roots: set[Path] = set()
+    for prefix in {sys.prefix, sys.base_prefix}:
+        root = Path(prefix).resolve()
+        if (
+            root != Path("/usr")
+            and Path("/usr") not in root.parents
+            and (given == root or root in given.parents)
+            and root.is_dir()
+        ):
+            roots.add(root)
+    return tuple(sorted(roots))
+
+
 def run_agent_isolated(
     argv: Sequence[str],
     workspace: Path,
@@ -166,6 +199,7 @@ def run_agent_isolated(
             workspace,
             home,
             read_only_paths,
+            _runtime_roots(executable),
         )
         with tempfile.TemporaryFile(mode="w+b") as stdout_file, tempfile.TemporaryFile(
             mode="w+b"
