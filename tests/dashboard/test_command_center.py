@@ -1,16 +1,20 @@
 from dashboard.api_client import DORAPIError
 from dashboard.command_center import (
     CORRELATION_EVENT_LIMIT,
+    EVENT_FEED_LIMIT,
     FACTORY_MILESTONE_LIMIT,
     QUEUE_ROW_LIMIT,
     correlation_event_rows,
+    event_feed_rows,
     factory_assignment_rows,
     factory_incident_rows,
     fetch_correlation,
+    fetch_event_feed,
     fetch_factory_ops,
     fetch_queue_ops,
     queue_message_rows,
     render_evidence_chain,
+    render_event_feed,
     render_queue_ops,
     summarize_executions,
     summarize_factory_ops,
@@ -348,6 +352,126 @@ def _queue_payload():
         "freshness": {"source": "runtime_queue_messages",
                       "fetched_at": "2026-12-08T09:36:00+00:00"},
     }
+
+
+def _feed_payload():
+    return {
+        "events": [
+            {
+                "event_id": "e-1", "event_type": "WORKFLOW_CREATED",
+                "aggregate_id": "w-1", "aggregate_type": "workflow",
+                "actor_id": "alice", "timestamp": "2026-12-08T09:00:00+00:00",
+                "correlation_id": "corr-1", "causation_id": None,
+                "sequence": 1, "schema_version": "1.0",
+            },
+            {
+                "event_id": "e-2", "event_type": "WORKFLOW_STATE_CHANGED",
+                "aggregate_id": "w-1", "aggregate_type": "workflow",
+                "actor_id": "alice", "timestamp": "2026-12-08T09:01:00+00:00",
+                "correlation_id": "corr-1", "causation_id": "cause-1",
+                "sequence": 2, "schema_version": "1.0",
+            },
+        ],
+        "event_count": 2,
+        "limit": EVENT_FEED_LIMIT,
+        "has_more": False,
+        "cursor": {"timestamp": "2026-12-08T09:01:00+00:00", "id": "e-2"},
+        "freshness": {"source": "domain_events",
+                      "fetched_at": "2026-12-08T09:36:00+00:00"},
+    }
+
+
+def test_fetch_event_feed_requests_tenant_scoped_projection():
+    client = FakeFactoryClient({"/api/v1/execution/feed": _feed_payload()})
+
+    payload = fetch_event_feed(client, "org-a")
+
+    assert client.calls == [
+        ("/api/v1/execution/feed",
+         {"organization_id": "org-a", "limit": EVENT_FEED_LIMIT})
+    ]
+    assert payload["event_count"] == 2
+
+
+def test_fetch_event_feed_replays_from_a_complete_cursor():
+    client = FakeFactoryClient({"/api/v1/execution/feed": _feed_payload()})
+    cursor = {"timestamp": "2026-12-08T09:01:00+00:00", "id": "e-2"}
+
+    fetch_event_feed(client, "org-a", cursor)
+
+    assert client.calls[-1][1] == {
+        "organization_id": "org-a",
+        "limit": EVENT_FEED_LIMIT,
+        "after_timestamp": "2026-12-08T09:01:00+00:00",
+        "after_id": "e-2",
+    }
+
+
+def test_fetch_event_feed_ignores_incomplete_cursors():
+    client = FakeFactoryClient({"/api/v1/execution/feed": _feed_payload()})
+
+    fetch_event_feed(client, "org-a", {"id": "e-2"})
+    fetch_event_feed(client, "org-a", "garbage")
+
+    assert all(
+        "after_id" not in params for _, params in client.calls
+    )
+
+
+def test_fetch_event_feed_rejects_a_non_mapping_payload():
+    client = FakeFactoryClient({"/api/v1/execution/feed": ["not-a-mapping"]})
+
+    try:
+        fetch_event_feed(client, "org-a")
+    except DORAPIError as exc:
+        assert exc.status_code == 502
+    else:
+        raise AssertionError("expected DORAPIError")
+
+
+def test_event_feed_rows_project_redacted_events_in_feed_order():
+    rows = event_feed_rows(_feed_payload()["events"])
+
+    assert [row["Hændelse"] for row in rows] == [
+        "WORKFLOW_CREATED", "WORKFLOW_STATE_CHANGED",
+    ]
+    assert rows[0]["Workflow"] == "w-1"
+    assert rows[0]["Aktor"] == "alice"
+
+
+def test_event_feed_rows_fail_closed_on_unexpected_shapes():
+    assert event_feed_rows(None) == []
+    rows = event_feed_rows([None, "garbage"])
+    assert [row["Hændelse"] for row in rows] == ["unknown", "unknown"]
+
+
+def test_render_event_feed_requires_an_organization():
+    client = FakeFactoryClient({})
+    render_event_feed(client, "", "2026-12-08")
+
+    assert client.calls == []  # fail-closed: nothing requested, nothing shown
+
+
+def test_render_event_feed_requests_the_tenant_scoped_feed():
+    client = FakeFactoryClient({"/api/v1/execution/feed": _feed_payload()})
+
+    render_event_feed(client, "org-a", "2026-12-08")
+
+    assert client.calls == [
+        ("/api/v1/execution/feed",
+         {"organization_id": "org-a", "limit": EVENT_FEED_LIMIT})
+    ]
+
+
+def test_render_event_feed_reports_unreadable_projections_visibly():
+    client = FakeFactoryClient({}, failures={"/api/v1/execution/feed"})
+
+    render_event_feed(client, "org-a", "2026-12-08")
+
+    assert client.calls == [
+        ("/api/v1/execution/feed",
+         {"organization_id": "org-a", "limit": EVENT_FEED_LIMIT})
+    ]
 
 
 def test_fetch_queue_ops_requests_tenant_scoped_projection():

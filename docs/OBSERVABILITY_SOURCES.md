@@ -16,7 +16,7 @@ documented design and a separate approval before it is bridged.
 | Kilde (tabel/domæne) | Eksponerende endpoint | Tenant-scope | Freshness | Korrelationskant |
 | --- | --- | --- | --- | --- |
 | Pipeline-tilstand (WorkflowModel + registry snapshot, `PipelineRuntimeStateModel`) | `GET /api/v1/execution`, `GET /api/v1/execution/{workflow_id}`, `GET /pipeline/{workflow_id}/status` | `organization_id` på workflow-kontekst; registry er én instans pr. tenant | Live snapshot fra orchestratoren (API og worker deler persistert state) | **linked** (workflow.id er nøglen) |
-| Event chain (`EventModel` med `correlation_id`/`causation_id`/`sequence`) | `GET /api/v1/execution/{workflow_id}/correlation` (redigeret projektion, ingen metadata; vist i Command Center under "Evidence chain"); realtid: `GET /api/v1/execution/events/{workflow_id}` (SSE) og WS | Tenant-filtreret via `EventStore.for_aggregate(aggregate_id, organization_id)`; RLS på PostgreSQL | Append-only ved skrivning; læsning er live | **linked** via `aggregate_id = workflow_id` |
+| Event chain (`EventModel` med `correlation_id`/`causation_id`/`sequence`) | `GET /api/v1/execution/{workflow_id}/correlation` (redigeret projektion, ingen metadata; vist i Command Center under "Evidence chain"); globalt, autoriseret feed med replay: `GET /api/v1/execution/feed` (vist i Command Center under "Hændelsesfeed"); realtid: `GET /api/v1/execution/events/{workflow_id}` (SSE) og WS | Tenant-filtreret via `EventStore.for_aggregate(aggregate_id, organization_id)` samt feedets eksplicitte `organization_id`-filter; RLS på PostgreSQL | Append-only ved skrivning; læsning er live | **linked** via `aggregate_id = workflow_id` |
 | Task execution receipts (`TaskExecutionModel`, `TaskExecutionReceipt`) | Execution- og factory-run endpoints (`/api/v1/factory/.../execution-receipts`) | Tenant-scopet pr. endpoint | Ved receipt-append | **gap**: ingen autoritativ `workflow_id`-kant på receipts (payload-baseret, ikke authoritative) |
 | Agent logs (`agent_logs`, content-adresseret) | `GET/PUT /api/v1/factory/organizations/{org}/agent-logs/{digest}` | Tenant-scopet pr. endpoint | Ved log-upload | **gap**: content-adresseret, ikke workflow-keyed |
 | Artifacts (`ArtifactAcceptanceModel`, `DeliveryCertificateModel`) | `POST/GET /api/v1/control-plane/artifact-acceptances`, `POST/GET /api/v1/control-plane/delivery-certificates` | Tenant-scopet pr. endpoint | Ved acceptance/certificering | **gap**: project-keyed, ikke workflow-keyed |
@@ -46,3 +46,20 @@ returns, fail-closed:
 
 Fail-closed semantics: non-member → 403, unknown or cross-tenant workflow →
 404 ("Pipeline not found"), no silent empty results.
+
+## The event feed's contract
+
+`GET /api/v1/execution/feed?organization_id={org}&limit={n}` returns the
+organization's persisted events (`domain_events`) as a redacted, authorized
+feed — the same projection keys as the correlation chain, never metadata
+payloads.
+
+- Reconnect/replay: a keyset cursor over the persisted ordering
+  `(timestamp, id)`. Pass the returned `cursor` as `after_timestamp` and
+  `after_id` to resume exactly where the previous read stopped; an
+  incomplete cursor is rejected with 422.
+- `has_more` and `limit` make pagination deterministic; `sequence` stays
+  per-aggregate (its authoritative meaning), so the feed never pretends to
+  have a global sequence it does not persist.
+- Fail-closed semantics: non-member → 403, no cross-tenant rows, missing
+  projection sources surface as errors — never as an empty green feed.

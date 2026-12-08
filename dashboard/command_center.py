@@ -31,6 +31,10 @@ CORRELATION_EVENT_LIMIT = 200
 #: The queue section mirrors the queue projection's row cap.
 QUEUE_ROW_LIMIT = 50
 
+#: The event feed reads the authorized tenant-scoped feed projection and
+#: mirrors its default page size.
+EVENT_FEED_LIMIT = 100
+
 
 def summarize_executions(rows: list[dict[str, Any]]) -> dict[str, int]:
     """Derive deterministic headline counts from canonical execution summaries."""
@@ -286,6 +290,108 @@ def unlinked_gap_lines(unlinked: Any) -> list[str]:
     return [
         f"{name}: {reason}" for name, reason in sorted(unlinked.items())
     ]
+
+
+# --------------------------------------------------------------------- #
+# Event feed (issue #348): authorized tenant-scoped replayable feed
+# --------------------------------------------------------------------- #
+
+
+def fetch_event_feed(
+    client: DORAPIClient,
+    organization_id: str,
+    cursor: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Fetch one page of the tenant-scoped event feed, optionally replaying."""
+    params: dict[str, Any] = {
+        "organization_id": organization_id,
+        "limit": EVENT_FEED_LIMIT,
+    }
+    if isinstance(cursor, Mapping) and cursor.get("timestamp") and cursor.get("id"):
+        params["after_timestamp"] = cursor["timestamp"]
+        params["after_id"] = cursor["id"]
+    payload = client.get("/api/v1/execution/feed", params=params)
+    if not isinstance(payload, Mapping):
+        raise DORAPIError(502, "event feed returned an invalid format", None)
+    return dict(payload)
+
+
+def event_feed_rows(events: Any) -> list[dict[str, Any]]:
+    """Project redacted feed events into display rows, feed order kept."""
+    if not isinstance(events, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for event in events:
+        if not isinstance(event, Mapping):
+            rows.append({"Tidspunkt": "—", "Hændelse": "unknown",
+                         "Workflow": "—", "Aktor": "—"})
+            continue
+        rows.append(
+            {
+                "Tidspunkt": _display(event.get("timestamp")),
+                "Hændelse": _display(event.get("event_type")),
+                "Workflow": _display(event.get("aggregate_id")),
+                "Aktor": _display(event.get("actor_id")),
+            }
+        )
+    return rows
+
+
+def render_event_feed(
+    client: DORAPIClient,
+    organization_id: str | None,
+    captured_at: str,
+) -> None:
+    """Read-only event feed; replay resumes from the last shown cursor.
+
+    Fail-closed: without an organization or a readable projection the section
+    reports "ukendt", never green.
+    """
+    st.markdown("### Hændelsesfeed (tenant-scopet)")
+    if not organization_id:
+        st.warning("Hændelsesfeedet er ukendt: ingen aktiv organisation er valgt.")
+        return
+
+    cursor = st.session_state.get("event_feed_cursor")
+    resume = bool(st.session_state.get("event_feed_resume")) and isinstance(
+        cursor, Mapping
+    )
+    try:
+        payload = fetch_event_feed(
+            client, organization_id, cursor if resume else None
+        )
+    except Exception:
+        st.warning(
+            "Hændelsesfeedet kunne ikke hentes - sektionen er ukendt, ikke grøn."
+        )
+        return
+
+    rows = event_feed_rows(payload.get("events"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen hændelser at vise for dette udsnit endnu.")
+
+    new_cursor = payload.get("cursor")
+    if isinstance(new_cursor, Mapping) and new_cursor.get("id"):
+        st.session_state["event_feed_cursor"] = dict(new_cursor)
+        st.session_state["event_feed_resume"] = False
+    if bool(payload.get("has_more")) and isinstance(new_cursor, Mapping) and new_cursor.get("id"):
+        if st.button("Hent næste side fra cursoren"):
+            st.session_state["event_feed_resume"] = True
+            st.rerun()
+
+    freshness = payload.get("freshness")
+    fetched_at = (
+        _display(freshness.get("fetched_at"))
+        if isinstance(freshness, Mapping)
+        else "—"
+    )
+    st.caption(
+        "Kilde: DOR hændelsesfeed (domain_events, redigeret uden metadata) · "
+        "Replay: keyset-cursor · "
+        f"Hentet: {fetched_at} · Siden vist: {captured_at}"
+    )
 
 
 def fetch_queue_ops(
@@ -650,6 +756,8 @@ def render_command_center(
     st.caption(f"Senest hentet: {captured_at} · Kilde: DOR API")
 
     render_evidence_chain(client, organization_id, executions, captured_at)
+
+    render_event_feed(client, organization_id, captured_at)
 
     render_queue_ops(client, organization_id, captured_at)
 
