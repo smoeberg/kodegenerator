@@ -53,6 +53,7 @@ class QueueMessage:
     lease_id: str | None = None
     status: str = "pending"
     lease_until: datetime | None = None
+    workflow_id: str | None = None
     worker_id: str | None = None
     last_error: str | None = None
 
@@ -440,6 +441,7 @@ class DatabaseQueue:
             lease_id=row.lease_id,
             status=row.status,
             lease_until=row.lease_until,
+            workflow_id=row.workflow_id,
             worker_id=row.worker_id,
             last_error=row.last_error,
         )

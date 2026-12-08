@@ -703,6 +703,9 @@ def get_execution_queue(
 
     return {
         "summary": summary,
+        # Echo the applied workflow filter so readers can see which edge the
+        # rows are scoped to; null means the whole organization's queue.
+        "workflow_id": workflow_id,
         "messages": [_queue_row(row, now) for row in rows],
         "message_count": len(rows),
         "limit": limit,

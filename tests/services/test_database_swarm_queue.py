@@ -80,3 +80,20 @@ def test_stale_worker_cannot_complete_after_lease_reassignment(tmp_path) -> None
         pass
     else:
         raise AssertionError("stale worker completed a reassigned task")
+
+
+def test_pipeline_workflow_id_is_persisted_as_an_authoritative_queue_edge(tmp_path) -> None:
+    queue = _queue(tmp_path)
+    queue.enqueue_wbs_plan(
+        [{
+            "task_id": "workflow-task",
+            "name": "Workflow task",
+            "metadata": {"workflow_id": "workflow-123"},
+        }]
+    )
+
+    message = queue._queue.get("swarm:workflow-task")
+
+    assert message is not None
+    assert message.workflow_id == "workflow-123"
+    assert message.payload["metadata"]["workflow_id"] == "workflow-123"
