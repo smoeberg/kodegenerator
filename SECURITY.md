@@ -177,7 +177,11 @@ reason — instead of blanket CI skips.
 
 CodeQL Advanced (`.github/workflows/codeql.yml`) runs on pull requests and on
 pushes to `main`. The workflow is gated behind the repository variable
-`CODEQL_ENABLED`; it must be `true` for CodeQL to run. CodeQL complements — it
+`CODEQL_ENABLED`; it must be `true` for CodeQL to run. It is a *repository*
+variable: create it under Settings → Secrets and variables → Actions → the
+**Variables** tab (not the Secrets tab, and not Settings → Environments —
+environment-scoped variables are only delivered to jobs that declare an
+`environment:`, which `codeql.yml` does not). CodeQL complements — it
 does not replace — Bandit and pip-audit in the Phase 7 gates: Bandit covers
 Python-specific anti-patterns on every push, pip-audit covers known
 vulnerabilities in the pinned dependency set (`requirements.lock`). A green CI
