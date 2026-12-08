@@ -388,6 +388,7 @@ def test_command_line_runs_one_package_from_a_pipeline_status(
     root, base, bin_dir, _, _ = setup
     fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
     monkeypatch.setenv("DOR_AGENT_LOG_DIR", str(tmp_path / "cli-logs"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     status = tmp_path / "status.json"
     status.write_text(
         json.dumps(
