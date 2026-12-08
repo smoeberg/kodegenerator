@@ -12,6 +12,12 @@ from sqlalchemy import func, select, tuple_
 from api.auth import User, get_current_active_user
 from api.dependencies import get_dor
 from api.endpoints.pipeline import _pipeline_context, _workflow_for_organization
+from infrastructure.persistence.artifact_acceptance_models import (
+    ArtifactAcceptanceModel,
+)
+from infrastructure.persistence.delivery_certificate_models import (
+    DeliveryCertificateModel,
+)
 from infrastructure.persistence.models import (
     EventModel,
     RoleAssignmentModel,
@@ -37,7 +43,6 @@ _COMPLETED_TASK_STATES = {"succeeded", "success", "completed", "done"}
 # edge today. They are reported honestly instead of being guessed together.
 _UNLINKED_SOURCES: dict[str, str] = {
     "agent_logs": "content-addressed, not workflow-keyed",
-    "artifacts": "project-keyed",
     "decisions": (
         "partial: gate decisions visible via the workflow snapshot's blocking gate"
     ),
@@ -265,6 +270,24 @@ def get_execution_correlation(
             .order_by(TaskExecutionModel.updated_at.desc())
             .limit(_QUEUE_ROW_LIMIT)
         ).all()
+        acceptance_rows = session.scalars(
+            select(ArtifactAcceptanceModel)
+            .where(
+                ArtifactAcceptanceModel.organization_id == organization_id,
+                ArtifactAcceptanceModel.workflow_id == workflow_id,
+            )
+            .order_by(ArtifactAcceptanceModel.accepted_at.desc())
+            .limit(_QUEUE_ROW_LIMIT)
+        ).all()
+        certificate_rows = session.scalars(
+            select(DeliveryCertificateModel)
+            .where(
+                DeliveryCertificateModel.organization_id == organization_id,
+                DeliveryCertificateModel.workflow_id == workflow_id,
+            )
+            .order_by(DeliveryCertificateModel.certified_at.desc())
+            .limit(_QUEUE_ROW_LIMIT)
+        ).all()
 
     events = [_correlation_event_row(event) for event in recorded]
     truncated = len(events) > limit
@@ -294,11 +317,27 @@ def get_execution_correlation(
                 "edge appear here; edgeless receipts remain organization-keyed"
             ),
         },
+        "artifacts": {
+            "acceptances": [_acceptance_row(row) for row in acceptance_rows],
+            "acceptance_count": len(acceptance_rows),
+            "note": (
+                "only artifact acceptances recorded with a persisted workflow_id "
+                "edge appear here; edgeless acceptances remain organization-keyed"
+            ),
+        },
+        "certificates": {
+            "certificates": [_certificate_row(row) for row in certificate_rows],
+            "certificate_count": len(certificate_rows),
+            "note": (
+                "only delivery certificates recorded with a persisted workflow_id "
+                "edge appear here; edgeless certificates remain organization-keyed"
+            ),
+        },
         "unlinked": {name: reason for name, reason in _UNLINKED_SOURCES.items()},
         "freshness": {
             "source": (
                 "pipeline runtime snapshot + event store + runtime_queue_messages "
-                "+ task_executions"
+                "+ task_executions + artifact_acceptances + delivery_certificates"
             ),
             "fetched_at": now.isoformat(),
         },
@@ -354,6 +393,32 @@ def _receipt_row(row: TaskExecutionModel) -> dict[str, Any]:
         "error_code": row.error_code,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _acceptance_row(row: ArtifactAcceptanceModel) -> dict[str, Any]:
+    """Project one acceptance without its specs or acceptance payloads."""
+    return {
+        "acceptance_id": row.acceptance_id,
+        "repository": row.repository,
+        "bundle_fingerprint": row.bundle_fingerprint,
+        "contract_id": row.contract_id,
+        "contract_version": row.contract_version,
+        "accepted_by": row.accepted_by,
+        "accepted_at": row.accepted_at.isoformat() if row.accepted_at else None,
+    }
+
+
+def _certificate_row(row: DeliveryCertificateModel) -> dict[str, Any]:
+    """Project one certificate without its candidate or certificate payloads."""
+    return {
+        "certificate_id": row.certificate_id,
+        "candidate_id": row.candidate_id,
+        "result": row.result,
+        "contract_id": row.contract_id,
+        "contract_version": row.contract_version,
+        "certified_by": row.certified_by,
+        "certified_at": row.certified_at.isoformat() if row.certified_at else None,
     }
 
 

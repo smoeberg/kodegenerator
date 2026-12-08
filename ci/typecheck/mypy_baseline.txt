@@ -149,7 +149,7 @@ execution/task_council.py:128: error: Argument 3 to "RoleDialogue" has incompati
 execution/task_council.py:130: error: Argument 2 to "change_input" has incompatible type "Mapping[str, Any] | None"; expected "Mapping[str, Any]"  [arg-type]
 generation/requirement_analysis.py:11: error: Library stubs not installed for "yaml"  [import-untyped]
 generation/scaffold_engine.py:104: error: Incompatible types in assignment (expression has type "tuple[ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile]", variable has type "tuple[ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile, ScaffoldFile]")  [assignment]
-infrastructure/persistence/artifact_acceptance_store.py:102: error: No overload variant of "list" matches argument type "object"  [call-overload]
+infrastructure/persistence/artifact_acceptance_store.py:104: error: No overload variant of "list" matches argument type "object"  [call-overload]
 infrastructure/persistence/change_request_store.py:224: error: Function "infrastructure.persistence.change_request_store.ChangeRequestStore.list" is not valid as a type  [valid-type]
 infrastructure/persistence/factory_integration_store.py:87: error: "Result[Any]" has no attribute "rowcount"  [attr-defined]
 infrastructure/persistence/factory_store.py:94: error: "Result[Any]" has no attribute "rowcount"  [attr-defined]

@@ -54,6 +54,7 @@ class ArtifactAcceptanceCreateRequest(BaseModel):
     manifest_ids: list[str] = Field(min_length=2, max_length=16)
     acceptance_assertion: Literal["accept_exact_multi_spec_artifact_bundle"]
     rationale: str = Field(default="", max_length=2_000)
+    workflow_id: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def validate_canonical(self) -> "ArtifactAcceptanceCreateRequest":
@@ -61,6 +62,14 @@ class ArtifactAcceptanceCreateRequest(BaseModel):
             raise ValueError("command_id must not contain outer whitespace")
         if self.organization_id != self.organization_id.strip():
             raise ValueError("organization_id must not contain outer whitespace")
+        if self.workflow_id is not None and (
+            not self.workflow_id
+            or self.workflow_id != self.workflow_id.strip()
+            or any(character.isspace() for character in self.workflow_id)
+        ):
+            raise ValueError(
+                "workflow_id must be a non-empty canonical identifier when set"
+            )
         if self.rationale != self.rationale.strip():
             raise ValueError("rationale must not contain outer whitespace")
         if len(self.manifest_ids) != len(set(self.manifest_ids)):
@@ -117,6 +126,21 @@ def _context(dor: DORRuntime, current_user: User, organization_id: str) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"error": "organization_context_denied"},
         ) from exc
+
+
+def _assert_acceptance_workflow_edge(
+    existing_workflow_id: str | None, request_workflow_id: str | None
+) -> None:
+    """Fail closed on a contradicting workflow edge; tolerate edgeless replay."""
+    if (
+        existing_workflow_id is not None
+        and request_workflow_id is not None
+        and existing_workflow_id != request_workflow_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "artifact_acceptance_workflow_conflict"},
+        )
 
 
 def _require_admin(dor: DORRuntime, current_user: User, organization_id: str) -> None:
@@ -363,6 +387,9 @@ def create_artifact_acceptance(
                         status_code=status.HTTP_409_CONFLICT,
                         detail={"error": "artifact_acceptance_command_conflict"},
                     )
+                _assert_acceptance_workflow_edge(
+                    existing_command.workflow_id, request.workflow_id
+                )
                 return ArtifactAcceptanceCreateResponse(
                     command_id=request.command_id,
                     replayed=True,
@@ -384,13 +411,20 @@ def create_artifact_acceptance(
                         status_code=status.HTTP_409_CONFLICT,
                         detail={"error": "artifact_acceptance_provenance_invalid"},
                     ) from exc
+                _assert_acceptance_workflow_edge(
+                    existing_bundle.workflow_id, request.workflow_id
+                )
                 return ArtifactAcceptanceCreateResponse(
                     command_id=request.command_id,
                     replayed=True,
                     acceptance=store.response_payload(existing_bundle),
                 )
 
-            row = store.add(command_id=request.command_id, acceptance=acceptance)
+            row = store.add(
+                command_id=request.command_id,
+                acceptance=acceptance,
+                workflow_id=request.workflow_id,
+            )
             session.commit()
             payload = store.response_payload(row)
     except HTTPException:

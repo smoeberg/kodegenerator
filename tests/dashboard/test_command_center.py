@@ -8,6 +8,8 @@ from dashboard.command_center import (
     alert_rows,
     authority_decision_rows,
     authority_grant_rows,
+    correlation_artifact_rows,
+    correlation_certificate_rows,
     correlation_event_rows,
     correlation_queue_rows,
     correlation_receipt_rows,
@@ -815,3 +817,63 @@ def test_correlation_receipt_rows_fail_closed_on_unexpected_shapes():
     assert correlation_receipt_rows(None) == []
     assert correlation_receipt_rows("garbage") == []
     assert correlation_receipt_rows({}) == []
+
+
+def test_correlation_artifact_rows_project_the_workflows_acceptances():
+    artifacts = {
+        "acceptances": [
+            {
+                "acceptance_id": "acc-1", "repository": "owner/repo",
+                "bundle_fingerprint": "b" * 64,
+                "contract_id": "artifact-acceptance-contract",
+                "contract_version": "1",
+                "accepted_by": "alice",
+                "accepted_at": "2026-12-08T09:30:00+00:00",
+            },
+            None,
+            "garbage",
+        ],
+        "acceptance_count": 3,
+    }
+
+    rows = correlation_artifact_rows(artifacts)
+
+    assert [row["Acceptance"] for row in rows] == ["acc-1", "unknown", "unknown"]
+    assert rows[0]["Godkendt af"] == "alice"
+
+
+def test_correlation_artifact_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_artifact_rows(None) == []
+    assert correlation_artifact_rows("garbage") == []
+    assert correlation_artifact_rows({}) == []
+
+
+def test_correlation_certificate_rows_project_the_workflows_certificates():
+    certificates = {
+        "certificates": [
+            {
+                "certificate_id": "cert-1", "candidate_id": "cand-1",
+                "result": "pass",
+                "contract_id": "delivery-contract",
+                "contract_version": "1",
+                "certified_by": "alice",
+                "certified_at": "2026-12-08T09:30:00+00:00",
+            },
+            None,
+            "garbage",
+        ],
+        "certificate_count": 3,
+    }
+
+    rows = correlation_certificate_rows(certificates)
+
+    assert [row["Certifikat"] for row in rows] == [
+        "cert-1", "unknown", "unknown",
+    ]
+    assert rows[0]["Resultat"] == "pass"
+
+
+def test_correlation_certificate_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_certificate_rows(None) == []
+    assert correlation_certificate_rows("garbage") == []
+    assert correlation_certificate_rows({}) == []

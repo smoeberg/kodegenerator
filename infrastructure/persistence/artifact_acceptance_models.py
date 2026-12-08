@@ -26,6 +26,7 @@ class ArtifactAcceptanceModel(Base):
     contract_version: Mapped[str] = mapped_column(String(32), nullable=False)
     contract_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     command_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    workflow_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     accepted_by: Mapped[str] = mapped_column(String(128), nullable=False)
     accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     rationale: Mapped[str] = mapped_column(String(2000), nullable=False, default="")
