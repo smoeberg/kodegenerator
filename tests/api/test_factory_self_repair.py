@@ -261,6 +261,58 @@ def test_the_chain_diagnoses_assigns_and_verifies_with_evidence(setup) -> None:
     )
     assert duplicate.status_code == 422
 
+    # Closed loop: the verified repair resolved its incident in the same
+    # transaction, audited in the incident's append-only history.
+    assert verified_json["incident"]["status"] == "resolved"
+    incident_detail = client.get(
+        f"{base()}/incidents/{incident_id}", headers=admin
+    ).json()
+    assert incident_detail["status"] == "resolved"
+    last = incident_detail["transitions"][-1]
+    assert last["to_status"] == "resolved"
+    assert assignment["assignment_id"] in last["note"]
+    assert "receipt-002" in last["note"]
+
+
+def test_a_resolved_incident_refuses_verification_fail_closed(setup) -> None:
+    """A repair cannot verify against an incident the board already closed."""
+    client, _ = setup
+    api = worker(client)
+    incident_id = _open_incident(client, api)
+    admin = {"Authorization": "Bearer token-alice"}
+    diagnosed = client.post(
+        f"{base()}/incidents/{incident_id}/diagnoses",
+        json={"exit_code": 1, "failed_tests": {"failed": ["t::one"]}},
+        headers=admin,
+    )
+    diagnosis = diagnosed.json()
+    assigned = client.post(
+        f"{base()}/diagnoses/{diagnosis['diagnosis_id']}/repair-assignments",
+        json={"repair_producer": "anthropic", "verifier_producer": "openai"},
+        headers=admin,
+    )
+    assignment = assigned.json()
+
+    # The board resolves the incident by hand before any repair is verified.
+    resolved = client.post(
+        f"{base()}/incidents/{incident_id}/transitions",
+        json={"to_status": "resolved", "note": "fixed by hand"},
+        headers=admin,
+    )
+    assert resolved.status_code == 200
+
+    api.record_execution_receipt(_manifest("execution-002", "receipt-002", "passed", 0))
+    refused = client.post(
+        f"{base()}/repair-assignments/{assignment['assignment_id']}/verification",
+        json={"verifier_producer": "openai", "evidence_receipt_id": "receipt-002"},
+        headers=admin,
+    )
+    assert refused.status_code == 409
+    state = client.get(
+        f"{base()}/repair-assignments/{assignment['assignment_id']}", headers=admin
+    ).json()
+    assert state["status"] == "open"
+
 
 def test_an_environment_failure_is_never_an_automatic_repair(setup) -> None:
     client, _ = setup

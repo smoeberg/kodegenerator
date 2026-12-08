@@ -970,6 +970,9 @@ class FactoryRunStore:
         in the same tenant for the same milestone and stage; the verifier
         is the appointed independent producer and not the repairer; a
         concurrent verification loses the version race, never the audit.
+        The verified repair closes its incident in the same transaction
+        (open or acknowledged -> resolved, audited in the transition
+        log); an already-resolved incident refuses the verification.
         """
         from execution.self_repair import SelfRepairError, verify_repair_assignment
 
@@ -1039,7 +1042,50 @@ class FactoryRunStore:
                 raise FactoryRunConflict(
                     "repair verification already exists"
                 ) from exc
-            return self._repair_assignment(row)
+            # Closed loop (GAP-SD-03): a verified repair resolves its
+            # incident in the same transaction - the board's verification
+            # decision is the only thing that closes it, and the move is
+            # audited in the incident's append-only transition log.
+            incident = session.get(
+                FactoryIncidentModel,
+                (organization_id, row.incident_id),
+                with_for_update=True,
+            )
+            if incident is None:
+                raise FactoryRunNotFound(f"no incident {row.incident_id}")
+            if (incident.status, "resolved") not in INCIDENT_TRANSITIONS:
+                raise FactoryRunConflict(
+                    f"incident is already {incident.status!r}"
+                )
+            from_status = incident.status
+            incident.status = "resolved"
+            incident.lifecycle_version += 1
+            incident.updated_at = _now()
+            session.add(
+                FactoryIncidentTransitionModel(
+                    organization_id=organization_id,
+                    incident_id=row.incident_id,
+                    seq=incident.lifecycle_version,
+                    from_status=from_status,
+                    to_status="resolved",
+                    actor=verified_by[:128],
+                    note=(
+                        f"resolved by verified repair {row.assignment_id} "
+                        f"(evidence {evidence_receipt_id}, verifier {verified_by} "
+                        f"on {verifier_producer})"
+                    )[:2000],
+                    recorded_at=_now(),
+                )
+            )
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                raise FactoryRunConflict(
+                    "incident transition already exists"
+                ) from exc
+            result = self._repair_assignment(row)
+            result["incident"] = self._incident(incident, [])
+            return result
 
     # ---------------------------------------------------------------- #
     # Agent logs
