@@ -298,7 +298,7 @@ def test_unlinked_sources_are_named_as_explicit_gaps(tmp_path, monkeypatch) -> N
     body = _correlation(client, workflow_id, "org-a").json()
 
     unlinked = body["unlinked"]
-    assert set(unlinked) == {"agent_logs", "artifacts", "decisions"}
+    assert set(unlinked) == {"agent_logs", "decisions"}
     assert all(unlinked.values())
 
 
@@ -390,6 +390,152 @@ def test_a_stranger_never_sees_the_workflows_receipts(
 ) -> None:
     runtime, workflow_id = _chain(tmp_path, monkeypatch)
     _seed_receipts(runtime, workflow_id)
+    client = _client(runtime, "bob")
+
+    response = _correlation(client, workflow_id, "org-b")
+
+    assert response.status_code == 404
+
+
+def _seed_artifacts(runtime: DORRuntime, workflow_id: str) -> None:
+    """Seed one workflow-keyed, one edgeless and one foreign acceptance/certificate."""
+    from infrastructure.persistence.artifact_acceptance_models import (
+        ArtifactAcceptanceModel,
+    )
+    from infrastructure.persistence.delivery_certificate_models import (
+        DeliveryCertificateModel,
+    )
+
+    now = datetime.now(timezone.utc)
+    with runtime.database.session("org-a") as session:
+        session.add(
+            ArtifactAcceptanceModel(
+                acceptance_id="acc-linked",
+                organization_id="org-a",
+                repository="owner/repo",
+                artifact_set_fingerprint="a" * 64,
+                bundle_fingerprint="b" * 64,
+                contract_id="artifact-acceptance-contract",
+                contract_version="1",
+                contract_fingerprint="c" * 64,
+                command_id="accept-command",
+                workflow_id=workflow_id,
+                accepted_by="alice",
+                accepted_at=now,
+                rationale="",
+                manifest_ids=["m-1", "m-2"],
+                specs_payload=[{"secret": "specs"}],
+                acceptance_payload={"secret": "bundle"},
+            )
+        )
+        session.add(
+            ArtifactAcceptanceModel(
+                acceptance_id="acc-edgeless",
+                organization_id="org-a",
+                repository="owner/repo",
+                artifact_set_fingerprint="d" * 64,
+                bundle_fingerprint="e" * 64,
+                contract_id="artifact-acceptance-contract",
+                contract_version="1",
+                contract_fingerprint="f" * 64,
+                command_id="accept-command-edgeless",
+                workflow_id=None,
+                accepted_by="alice",
+                accepted_at=now,
+                rationale="",
+                manifest_ids=["m-3"],
+                specs_payload=[{"secret": "specs"}],
+                acceptance_payload={"secret": "bundle"},
+            )
+        )
+        session.add(
+            DeliveryCertificateModel(
+                certificate_id="cert-linked",
+                organization_id="org-a",
+                candidate_id="cand-1",
+                contract_id="delivery-contract",
+                contract_version="1",
+                contract_fingerprint="1" * 64,
+                result="pass",
+                command_id="certify-command",
+                workflow_id=workflow_id,
+                certified_by="alice",
+                certified_at=now,
+                reason_codes=["verified"],
+                candidate_payload={"secret": "candidate"},
+                certificate_payload={"secret": "certificate"},
+            )
+        )
+        session.commit()
+    with runtime.database.session("org-b") as session:
+        session.add(
+            ArtifactAcceptanceModel(
+                acceptance_id="acc-foreign",
+                organization_id="org-b",
+                repository="owner/repo",
+                artifact_set_fingerprint="a" * 64,
+                bundle_fingerprint="b" * 64,
+                contract_id="artifact-acceptance-contract",
+                contract_version="1",
+                contract_fingerprint="c" * 64,
+                command_id="accept-command",
+                workflow_id=workflow_id,
+                accepted_by="bob",
+                accepted_at=now,
+                rationale="",
+                manifest_ids=["m-1", "m-2"],
+                specs_payload=[{"secret": "foreign"}],
+                acceptance_payload={"secret": "foreign"},
+            )
+        )
+        session.commit()
+
+
+def test_artifacts_follow_the_workflow_persisted_edge(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    _seed_artifacts(runtime, workflow_id)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    acceptances = body["artifacts"]["acceptances"]
+    assert [row["acceptance_id"] for row in acceptances] == ["acc-linked"]
+    assert acceptances[0]["accepted_by"] == "alice"
+    # Redaction: specs and acceptance payloads are never projected.
+    assert all(
+        "specs_payload" not in row and "acceptance_payload" not in row
+        for row in acceptances
+    )
+    assert body["artifacts"]["acceptance_count"] == 1
+
+
+def test_certificates_follow_the_workflow_persisted_edge(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    _seed_artifacts(runtime, workflow_id)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    certificates = body["certificates"]["certificates"]
+    assert [row["certificate_id"] for row in certificates] == ["cert-linked"]
+    assert certificates[0]["result"] == "pass"
+    # Redaction: candidate and certificate payloads are never projected.
+    assert all(
+        "candidate_payload" not in row and "certificate_payload" not in row
+        for row in certificates
+    )
+    assert body["certificates"]["certificate_count"] == 1
+
+
+def test_a_stranger_never_sees_the_workflows_artifacts(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    _seed_artifacts(runtime, workflow_id)
     client = _client(runtime, "bob")
 
     response = _correlation(client, workflow_id, "org-b")

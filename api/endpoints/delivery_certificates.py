@@ -42,6 +42,7 @@ class DeliveryCertificationRequest(BaseModel):
     command_id: str = Field(min_length=1, max_length=128)
     organization_id: str = Field(min_length=1, max_length=128)
     candidate: dict[str, Any]
+    workflow_id: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def validate_canonical(self) -> "DeliveryCertificationRequest":
@@ -49,6 +50,14 @@ class DeliveryCertificationRequest(BaseModel):
             raise ValueError("command_id must not contain outer whitespace")
         if self.organization_id != self.organization_id.strip():
             raise ValueError("organization_id must not contain outer whitespace")
+        if self.workflow_id is not None and (
+            not self.workflow_id
+            or self.workflow_id != self.workflow_id.strip()
+            or any(character.isspace() for character in self.workflow_id)
+        ):
+            raise ValueError(
+                "workflow_id must be a non-empty canonical identifier when set"
+            )
         return self
 
 
@@ -60,6 +69,21 @@ class DeliveryCertificationResponse(BaseModel):
 
 class DeliveryCertificateReadResponse(BaseModel):
     certificate: dict[str, Any]
+
+
+def _assert_certificate_workflow_edge(
+    existing_workflow_id: str | None, request_workflow_id: str | None
+) -> None:
+    """Fail closed on a contradicting workflow edge; tolerate edgeless replay."""
+    if (
+        existing_workflow_id is not None
+        and request_workflow_id is not None
+        and existing_workflow_id != request_workflow_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "delivery_certification_workflow_conflict"},
+        )
 
 
 def _patch_runtime() -> GovernedPatchExecutionRuntime:
@@ -150,6 +174,9 @@ def certify_delivery(
                     status_code=status.HTTP_409_CONFLICT,
                     detail={"error": "delivery_certification_command_conflict"},
                 )
+            _assert_certificate_workflow_edge(
+                command_row.workflow_id, request.workflow_id
+            )
             return DeliveryCertificationResponse(
                 command_id=request.command_id,
                 replayed=True,
@@ -161,6 +188,9 @@ def certify_delivery(
             contract_fingerprint=DELIVERY_CONTRACT_FINGERPRINT,
         )
         if existing is not None:
+            _assert_certificate_workflow_edge(
+                existing.workflow_id, request.workflow_id
+            )
             return DeliveryCertificationResponse(
                 command_id=request.command_id,
                 replayed=True,
@@ -189,6 +219,7 @@ def certify_delivery(
                 command_id=request.command_id,
                 candidate=candidate,
                 certificate=certificate,
+                workflow_id=request.workflow_id,
             )
             replayed = row.certificate_id != certificate.certificate_id
             session.commit()

@@ -66,6 +66,7 @@ class ArtifactAcceptanceStore:
         *,
         command_id: str,
         acceptance: MultiSpecArtifactAcceptance,
+        workflow_id: str | None = None,
     ) -> ArtifactAcceptanceModel:
         existing_command = self.get_for_command(
             organization_id=acceptance.organization_id,
@@ -95,6 +96,7 @@ class ArtifactAcceptanceStore:
             contract_version=acceptance.contract_version,
             contract_fingerprint=acceptance.contract_fingerprint,
             command_id=command_id,
+            workflow_id=workflow_id,
             accepted_by=acceptance.accepted_by,
             accepted_at=acceptance.accepted_at,
             rationale=acceptance.rationale,

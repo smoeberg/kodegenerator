@@ -372,6 +372,56 @@ def correlation_receipt_rows(receipts: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def correlation_artifact_rows(artifacts: Any) -> list[dict[str, Any]]:
+    """Project the workflow-keyed artifact acceptances from the correlation payload."""
+    if not isinstance(artifacts, Mapping):
+        return []
+    if not isinstance(artifacts.get("acceptances"), list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for acceptance in artifacts["acceptances"]:
+        if not isinstance(acceptance, Mapping):
+            rows.append({"Acceptance": "unknown", "Repository": "—",
+                         "Kontrakt": "—", "Godkendt af": "—",
+                         "Godkendt": "—"})
+            continue
+        rows.append(
+            {
+                "Acceptance": _display(acceptance.get("acceptance_id")),
+                "Repository": _display(acceptance.get("repository")),
+                "Kontrakt": _display(acceptance.get("contract_id")),
+                "Godkendt af": _display(acceptance.get("accepted_by")),
+                "Godkendt": _display(acceptance.get("accepted_at")),
+            }
+        )
+    return rows
+
+
+def correlation_certificate_rows(certificates: Any) -> list[dict[str, Any]]:
+    """Project the workflow-keyed delivery certificates from the correlation payload."""
+    if not isinstance(certificates, Mapping):
+        return []
+    if not isinstance(certificates.get("certificates"), list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for certificate in certificates["certificates"]:
+        if not isinstance(certificate, Mapping):
+            rows.append({"Certifikat": "unknown", "Kandidat": "—",
+                         "Resultat": "unknown", "Kontrakt": "—",
+                         "Certificeret": "—"})
+            continue
+        rows.append(
+            {
+                "Certifikat": _display(certificate.get("certificate_id")),
+                "Kandidat": _display(certificate.get("candidate_id")),
+                "Resultat": _display(certificate.get("result")),
+                "Kontrakt": _display(certificate.get("contract_id")),
+                "Certificeret": _display(certificate.get("certified_at")),
+            }
+        )
+    return rows
+
+
 # --------------------------------------------------------------------- #
 # Authority (issue #348): grants, denials and derived threshold alerts
 # --------------------------------------------------------------------- #
@@ -851,6 +901,26 @@ def render_evidence_chain(
     else:
         st.info(
             "Ingen execution receipts med en persisted workflow-kant for denne "
+            "eksekvering endnu."
+        )
+
+    st.markdown("#### Artifact acceptances (workflowets accepter)")
+    artifact_rows = correlation_artifact_rows(payload.get("artifacts"))
+    if artifact_rows:
+        st.dataframe(artifact_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Ingen artifact acceptances med en persisted workflow-kant for denne "
+            "eksekvering endnu."
+        )
+
+    st.markdown("#### Delivery certificates (workflowets certifikater)")
+    certificate_rows = correlation_certificate_rows(payload.get("certificates"))
+    if certificate_rows:
+        st.dataframe(certificate_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Ingen delivery certificates med en persisted workflow-kant for denne "
             "eksekvering endnu."
         )
 

@@ -25,6 +25,7 @@ class DeliveryCertificateModel(Base):
     contract_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     result: Mapped[str] = mapped_column(String(16), nullable=False)
     command_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    workflow_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     certified_by: Mapped[str] = mapped_column(String(128), nullable=False)
     certified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     reason_codes: Mapped[list[str]] = mapped_column(JSON, nullable=False)

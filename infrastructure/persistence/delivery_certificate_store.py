@@ -68,6 +68,7 @@ class DeliveryCertificateStore:
         command_id: str,
         candidate: DeliveryVerificationCandidate,
         certificate: DeliveryCertificate,
+        workflow_id: str | None = None,
     ) -> DeliveryCertificateModel:
         if certificate.candidate_id != candidate.candidate_id:
             raise DeliveryCertificateConflictError(
@@ -99,6 +100,7 @@ class DeliveryCertificateStore:
             contract_fingerprint=certificate.contract_fingerprint,
             result=certificate.result.value,
             command_id=command_id,
+            workflow_id=workflow_id,
             certified_by=certificate.certified_by,
             certified_at=certificate.certified_at,
             reason_codes=list(certificate.reason_codes),
