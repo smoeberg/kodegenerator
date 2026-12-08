@@ -314,6 +314,115 @@ def agent_log_sections(entry: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+
+def tool_call_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Correlate tool invocations with their recorded results in an agent stream.
+
+    Claude stream-json uses tool_use.id / tool_result.tool_use_id. Codex JSONL
+    uses item.started / item.completed with item.id. Unknown or malformed
+    records are ignored; an invocation without a recorded result is explicit.
+    """
+    stream = entry.get("stream") or []
+    tool = str((entry.get("agent") or {}).get("tool") or "")
+    rows: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
+
+    def add_call(call_id: Any, name: Any, inputs: Any, *, source: str) -> None:
+        key = str(call_id) if call_id is not None else None
+        row = {
+            "id": key,
+            "tool": str(name or "unknown tool"),
+            "input": inputs,
+            "output": None,
+            "status": "missing_result",
+            "exit_code": None,
+            "source": source,
+        }
+        rows.append(row)
+        if key:
+            by_id[key] = row
+
+    for raw in stream:
+        if isinstance(raw, Mapping):
+            event = raw
+        elif isinstance(raw, str):
+            try:
+                event = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+        else:
+            continue
+        if not isinstance(event, Mapping):
+            continue
+
+        if tool == "claude-code":
+            event_type = event.get("type")
+            message = event.get("message")
+            message = message if isinstance(message, Mapping) else {}
+            content = message.get("content", event.get("content"))
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                if not isinstance(part, Mapping):
+                    continue
+                if event_type == "assistant" and part.get("type") == "tool_use":
+                    add_call(part.get("id"), part.get("name"), part.get("input"), source="claude")
+                elif event_type == "user" and part.get("type") == "tool_result":
+                    call_id = part.get("tool_use_id")
+                    row = by_id.get(str(call_id)) if call_id is not None else None
+                    result = part.get("content")
+                    if row is None:
+                        rows.append({
+                            "id": str(call_id) if call_id is not None else None,
+                            "tool": "unknown tool",
+                            "input": None,
+                            "output": result,
+                            "status": "orphan_result",
+                            "exit_code": None,
+                            "source": "claude",
+                        })
+                    else:
+                        row["output"] = result
+                        row["status"] = "failed" if part.get("is_error") else "completed"
+            continue
+
+        if tool == "codex":
+            event_type = event.get("type")
+            if event_type not in {"item.started", "item.completed"}:
+                continue
+            item = event.get("item")
+            if not isinstance(item, Mapping):
+                continue
+            item_type = str(item.get("type") or "")
+            if item_type in {"agent_message", "reasoning", "message"}:
+                continue
+            item_id = item.get("id")
+            key = str(item_id) if item_id is not None else None
+            row = by_id.get(key) if key else None
+            if row is None:
+                add_call(
+                    item_id, item_type or "unknown tool",
+                    item.get("command") or item.get("arguments") or item.get("query"),
+                    source="codex",
+                )
+                row = rows[-1]
+            if event_type == "item.completed":
+                row["output"] = (
+                    item.get("aggregated_output")
+                    if item.get("aggregated_output") is not None
+                    else item.get("output", item.get("content"))
+                )
+                row["exit_code"] = item.get("exit_code")
+                row["status"] = (
+                    "failed"
+                    if item.get("exit_code") not in (None, 0)
+                    or item.get("status") in {"failed", "error"}
+                    else "completed"
+                )
+
+    return rows
+
+
 def milestone_review_rows(state: Mapping[str, Any]) -> list[dict[str, Any]]:
     review = state.get("milestone_review") or {}
     return [
@@ -804,6 +913,10 @@ def _render_agent_log(st, entry: Mapping[str, Any]) -> None:
     if entry.get("stdout"):
         with st.expander("stdout (rå tekst)"):
             st.code(entry["stdout"])
+    tool_rows = tool_call_rows(entry)
+    if tool_rows:
+        with st.expander(f"Værktøjskald og resultater ({len(tool_rows)})", expanded=True):
+            st.dataframe(tool_rows, hide_index=True, use_container_width=True)
     with st.expander("Prompt"):
         st.code(sections["prompt"], language="markdown")
     with st.expander(f"Agentens forløb ({sections['stream_lines']} linjer)"):
