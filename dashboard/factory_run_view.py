@@ -618,6 +618,7 @@ def _render_body(
             st.dataframe(rows, hide_index=True, use_container_width=True)
         else:
             st.info("Ingen kommandoer udført endnu.")
+        _render_step_inspector(st, client, organization_id, events)
     with control_tab:
         st.caption(
             "Hver række er ét forsøg på en pakke: hvilke kontrolled der bestod, i rækkefølge."
@@ -639,6 +640,105 @@ def _render_body(
                     st.json(stats)
         else:
             st.info("Milestonen er ikke afsluttet endnu.")
+
+
+def _render_step_evidence(st, data: Mapping[str, Any]) -> None:
+    """Render only execution evidence that the event actually contains."""
+    import shlex
+
+    command = data.get("command") or data.get("argv")
+    if command:
+        rendered = shlex.join([str(part) for part in command]) if isinstance(command, (list, tuple)) else str(command)
+        st.markdown("**Kommando**")
+        st.code(rendered, language="bash")
+
+    for key, label in (
+        ("input", "Input"),
+        ("prompt", "Prompt"),
+        ("stdout", "stdout"),
+        ("stderr", "stderr"),
+        ("output", "Output (samlet/adapterleveret)"),
+    ):
+        value = data.get(key)
+        if value not in (None, "", [], {}):
+            with st.expander(label, expanded=key in {"stdout", "stderr", "output"}):
+                if isinstance(value, (dict, list)):
+                    st.json(value)
+                else:
+                    st.code(str(value))
+
+    metadata = {
+        label: data[key]
+        for key, label in (
+            ("status", "Status"),
+            ("exit_code", "Exitkode"),
+            ("duration_seconds", "Varighed (sek.)"),
+            ("sandbox", "Sandbox"),
+        )
+        if data.get(key) is not None
+    }
+    if metadata:
+        st.table([metadata])
+
+
+def _render_step_inspector(st, client, organization_id, events) -> None:
+    """Inspect one recorded step, including its raw payload and linked agent logs.
+
+    This deliberately displays the stored evidence verbatim. It does not infer
+    missing command output or turn an event summary into a fabricated transcript.
+    """
+    from dashboard.api_client import DORAPIError
+
+    inspectable = [
+        event for event in events
+        if event.get("event_id") is not None
+    ]
+    if not inspectable:
+        return
+
+    st.subheader("Trin-inspektør")
+    st.caption(
+        "Vælg et konkret trin for at se de registrerede input, kommandoer, "
+        "svar, output og kontrolresultater. Data vises, som de er gemt."
+    )
+    by_id = {event["event_id"]: event for event in inspectable}
+    selected = st.selectbox(
+        "Vælg trin",
+        [event["event_id"] for event in reversed(inspectable)],
+        format_func=lambda event_id: (
+            f"#{event_id} · {str(by_id[event_id].get('at') or '')[11:19]} · "
+            f"{by_id[event_id].get('kind', 'event')} · "
+            f"{str(by_id[event_id].get('message') or '')[:90]}"
+        ),
+        key="run_step_inspector_event",
+    )
+    event = by_id[selected]
+    st.write(
+        {
+            "tid": event.get("at"),
+            "hændelse": event.get("kind"),
+            "niveau": event.get("level"),
+            "sprint": event.get("sprint"),
+            "pakke": event.get("package"),
+            "rolle": event.get("role"),
+            "besked": event.get("message"),
+        }
+    )
+    data = event.get("data") or {}
+    _render_step_evidence(st, data)
+    with st.expander("Alle registrerede hændelsesdata (rå JSON)"):
+        st.json(data)
+
+    references = references_in(event)
+    for index, reference in enumerate(references):
+        if st.button(
+            f"Åbn agentens fulde log {reference[:19]}…",
+            key=f"step-agent-log-{selected}-{index}",
+        ):
+            try:
+                _render_agent_log(st, agent_log(client, organization_id, reference))
+            except (DORAPIError, FactoryRunViewError) as exc:
+                st.error(f"Agentloggen kunne ikke hentes: {exc}")
 
 
 def _render_log(st, client, organization_id, events) -> None:
@@ -682,6 +782,28 @@ def _render_log(st, client, organization_id, events) -> None:
 def _render_agent_log(st, entry: Mapping[str, Any]) -> None:
     sections = agent_log_sections(entry)
     st.table([{k: v for k, v in sections["header"].items() if v not in (None, "")}])
+    execution = entry.get("execution") or {}
+    command = entry.get("command") or {}
+    if command or execution:
+        with st.expander("Kommando og eksekveringsresultat", expanded=True):
+            argv = command.get("argv") or execution.get("argv")
+            if argv:
+                st.code(" ".join(str(part) for part in argv), language="bash")
+            st.json({
+                key: value
+                for key, value in {
+                    "værktøj": command.get("tool"),
+                    "exitkode": entry.get("exit_code", execution.get("exit_code")),
+                    "varighed_sekunder": entry.get("duration_seconds", execution.get("duration_seconds")),
+                    "timeout": entry.get("timed_out", execution.get("timed_out")),
+                    "timeout_grænse_sekunder": command.get("timeout_seconds", execution.get("timeout_seconds")),
+                    "arbejdsmappe": command.get("cwd"),
+                }.items()
+                if value is not None
+            })
+    if entry.get("stdout"):
+        with st.expander("stdout (rå tekst)"):
+            st.code(entry["stdout"])
     with st.expander("Prompt"):
         st.code(sections["prompt"], language="markdown")
     with st.expander(f"Agentens forløb ({sections['stream_lines']} linjer)"):

@@ -243,6 +243,15 @@ def test_delivered_package_is_committed_attested_and_logged(setup, plan) -> None
     assert log["status"] == "delivered" and "src/rules/store.py" in log["diff"]
     assert log["context_packet"]["work_package"]["logical_task_id"] == "module-rules"
     assert len(log["stream"]) == 2
+    assert log["stdout"] == "\\n".join(log["stream"])
+    assert log["stderr"] == ""
+    assert log["command"]["tool"] == "claude-code"
+    assert "<prompt stored separately>" in log["command"]["argv"]
+    assert log["prompt"] not in log["command"]["argv"]
+    assert log["duration_seconds"] >= 0
+    assert log["timed_out"] is False
+    assert job["execution"]["argv"] == log["command"]["argv"]
+    assert job["execution"]["duration_seconds"] == log["duration_seconds"]
 
 
 def test_a_run_captures_its_own_resources_tied_to_the_run_id(setup, plan) -> None:

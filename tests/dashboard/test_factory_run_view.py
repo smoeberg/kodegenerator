@@ -427,6 +427,8 @@ def test_the_page_renders_a_run(monkeypatch) -> None:
     assert app.metric[1].value == "1/2"
     assert any("Seneste hændelse #8" in c.value for c in app.caption)
     assert any("Hver række er ét botforsøg" in c.value for c in app.caption)
+    assert any(s.label == "Vælg trin" for s in app.selectbox)
+    assert any("Trin-inspektør" in h.value for h in app.subheader)
 
 
 def test_the_board_is_offered_the_next_decision_and_nothing_while_waiting() -> None:

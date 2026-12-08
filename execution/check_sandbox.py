@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -112,9 +113,12 @@ def run_isolated(
     did not hand over explicitly. The worktree itself stays the only
     project path the check can touch.
     """
+    started = time.monotonic()
     mode = sandbox_mode()
     if mode == "off":
-        return {**_unsandboxed(name, command, cwd, timeout), "sandbox": "none"}
+        result = {**_unsandboxed(name, command, cwd, timeout), "sandbox": "none"}
+        result["duration_seconds"] = round(time.monotonic() - started, 3)
+        return result
     try:
         adapter = adapter_factory([command[0]], _runtime_roots(command[0]))
         result = adapter.execute(
@@ -156,6 +160,7 @@ def run_isolated(
             "exit_code": None,
             "output": f"sandbox required but unavailable: {exc}",
             "sandbox": "unavailable",
+            "duration_seconds": round(time.monotonic() - started, 3),
         }
     return {
         "name": name,
@@ -173,6 +178,7 @@ def run_isolated(
             )
         ),
         "sandbox": adapter.adapter_id,
+        "duration_seconds": round(time.monotonic() - started, 3),
     }
 
 
@@ -197,12 +203,17 @@ def _unsandboxed(
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
+            # TimeoutExpired.stdout is typed str | bytes | None even under
+            # text=True; decode whatever arrived before it is formatted.
+            stdout = exc.stdout or ""
+            if isinstance(stdout, bytes):
+                stdout = stdout.decode("utf-8", "replace")
             return {
                 "name": name,
                 "status": "failed",
                 "command": list(command),
                 "exit_code": None,
-                "output": _truncate(f"timed out after {timeout} s\n{exc.stdout or ''}"),
+                "output": _truncate(f"timed out after {timeout} s\n{stdout}"),
             }
     return {
         "name": name,

@@ -284,7 +284,7 @@ def run_full_suite(
     # pytest exit code 5: no tests collected; an empty milestone is not "green".
     return {
         k: result.get(k)
-        for k in ("status", "exit_code", "command", "output", "sandbox")
+        for k in ("status", "exit_code", "command", "output", "sandbox", "duration_seconds")
     }
 
 
@@ -1088,6 +1088,8 @@ class MilestoneRunner:
                 level="info" if suite["status"] == "passed" else "warning",
                 status=suite["status"],
                 exit_code=suite.get("exit_code"),
+                command=suite.get("command"),
+                duration_seconds=suite.get("duration_seconds"),
                 sandbox=suite.get("sandbox"),
                 ignored=ignore,
                 output=tail(suite.get("output")),
@@ -1361,7 +1363,9 @@ class MilestoneRunner:
         jobs: list[dict[str, Any]] = []
 
         def outcome(status: str, reason: str | None = None) -> dict[str, Any]:
-            last = next(reversed(stages.values()), {}) if stages else {}
+            last: dict[str, Any] = (
+                next(reversed(stages.values()), {}) if stages else {}
+            )
             return {
                 "status": status,
                 "reason": reason or last.get("reason"),
@@ -1380,7 +1384,7 @@ class MilestoneRunner:
                 "agent_jobs": jobs,
             }
 
-        reviews = (
+        reviews: tuple[tuple[Any, ...], ...] = (
             (
                 "level2",
                 CONTEXT_CONTROLLER_ROLE,
@@ -2016,8 +2020,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     backend = factory_backend(args.organization)
     store = backend.milestones
-    runner = MilestoneRunner(  # type: ignore[arg-type]
-        workspaces, None, None, store, events=backend.events
+    runner = MilestoneRunner(
+        workspaces, None, None, store, events=backend.events  # type: ignore[arg-type]
     )
     try:
         if args.command == "show":

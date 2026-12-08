@@ -19,6 +19,8 @@ Uden registrering bliver tilstand og agentlogs i filer på arbejderen (`DOR_MILE
 **Fabrik → Kørsel** i operatørcentret viser den valgte milestone:
 - status, pakker flettet, nuværende sprint, antal advarsler og fejl, og den seneste hændelse;
 - **Kørselslog**: alle hændelser, filtrerbare på niveau, pakke, hændelse og tekst; en hændelses data, og knapper til de agentlogs, den peger på (prompt, agentens forløb, diff, stderr, kontekstpakke);
+- **Kommandofeed**: agentforsøg, testkommandoer og den samlede testsuite med start, varighed, status og exitkode;
+- **Trin-inspektør** under Kommandofeed: vælg en registreret hændelse og se dens rå data samt åbne tilknyttede agentlogs. Det er den konkrete dokumentation for et trin — der opfindes ikke output, som arbejderen ikke har registreret;
 - **Sprints og pakker**: sprintenes status, gennemsyn og undtagelser; hver pakkes status, hvem der leverede, antal forsøg og årsag;
 - **Kontroller**: ét forsøg pr. række med faktakontrol, niveau 1, sikkerhed og niveau 2;
 - **Fund**: alle fund fra kontrollerne og milestonens afsluttende led;
@@ -27,6 +29,12 @@ Uden registrering bliver tilstand og agentlogs i filer på arbejderen (`DOR_MILE
 Øverst står **styregruppens næste skridt**: GUI'en tilbyder det, der kan besluttes nu (køre den næste sprint, gennemse en sprint, afslutte eller godkende milestonen). Beslutningen gemmes i DOR (`factory_commands`), og arbejderen (`first_run follow`) udfører den. Fanen **Beslutninger** viser hvem der besluttede hvad, og med hvilket udfald.
 
 "Følg live" opdaterer hvert 5. sekund. Fabrik har også pipelines, godkendelsesindbakken og start af en pipeline.
+
+## Sporbarhed for første end-to-end-kørsel
+
+Trin-inspektøren gør den eksisterende hændelses- og agentlog tilgængelig fra ét sted. Den viser nu særskilt registrerede kommandoer/argv, input/prompt, stdout, stderr, output, exitkode, varighed og sandbox-status, når hændelsen indeholder felterne. Den integrerede testsuite gemmer kommando og målt varighed i `suite_finished`; `run_isolated` måler varigheden for både sandboxed og eksplicit udviklings-/testkørsel. Bubblewrap-adapterens `output` er fortsat én samlet outputstreng og må ikke præsenteres som adskilt stdout/stderr. Ved accept af første reelle gennemløb skal vi særskilt kontrollere, at alle faktiske eksekveringsadaptere registrerer præcist argv/kommando, input eller prompt, stdout, stderr, exitkode, varighed og tilknyttet rolle/job. Agentens stream skal kunne vise værktøjskald og værktøjssvar, hvor producenten leverer dem. Manglende felter skal vises som manglende evidens — aldrig udfyldes med en rekonstrueret forklaring.
+
+Hemmelige værdier (API-nøgler, tokens og credentials) må ikke skrives til hændelser eller agentlogs. Logning må ikke ændre kørselsresultatet; fejl i logtransport skal fortsat håndteres af den eksisterende lokale kø og API-sink.
 
 ## Hændelser
 
