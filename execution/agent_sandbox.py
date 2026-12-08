@@ -122,8 +122,13 @@ def _sandbox_command(
 
     for path, _mode in mounts:
         _add_parent_directories(command, path, known)
+        if path.is_dir() and str(path) not in known:
+            command.extend(("--dir", str(path)))
+            known.add(str(path))
     for path, mode in mounts:
-        command.extend(("--ro-bind" if mode == "ro" else "--bind", str(path), str(path)))
+        command.extend(
+            ("--ro-bind" if mode == "ro" else "--bind", str(path), str(path))
+        )
 
     # Fake CLIs used by unit tests can live outside /usr. Expose only the
     # executable itself, read-only, not its containing host directory.
