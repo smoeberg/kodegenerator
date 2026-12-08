@@ -48,6 +48,7 @@ from services.agent_log_store import FileAgentLogStore
 from services.secret_redaction import redact_text, redact_value
 from services.error_classification import classify_test_failure
 from services.factory_workspace import FactoryWorkspaceError, FactoryWorkspaceManager
+from execution.agent_sandbox import AgentSandboxUnavailable, run_agent_isolated
 
 CODER_ROLE = "coder"
 TEST_DESIGNER_ROLE = "test_designer"
@@ -329,6 +330,25 @@ def _output_text(value: str | bytes | None) -> str:
     return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
 
 
+def _agent_git_metadata_paths(cwd: Path) -> tuple[Path, ...]:
+    """Expose worktree Git metadata read-only so the agent can inspect status/diffs."""
+    paths: list[Path] = []
+    for option in ("--git-common-dir", "--git-dir"):
+        result = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", option],
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            path = Path(result.stdout.strip()).resolve()
+            if path.is_dir() and path != cwd and cwd not in path.parents:
+                if not any(path == existing or existing in path.parents for existing in paths):
+                    paths.append(path)
+    return tuple(paths)
+
+
 def run_agent(
     command: AgentCommand,
     prompt: str,
@@ -345,42 +365,28 @@ def run_agent(
         argv[index:index] = [
             part.replace("{model}", model) for part in command.model_argv
         ]
-    started = time.monotonic()
     rusage_before = child_rusage()
-    with tempfile.TemporaryDirectory(prefix="dor-worker-home-") as temporary_home:
-        env = scrubbed_environment(command, api_key, home or temporary_home)
-        try:
-            result = subprocess.run(
-                argv,
-                cwd=cwd,
-                env=env,
-                text=True,
-                capture_output=True,
-                timeout=timeout_seconds,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            stdout = _output_text(exc.stdout)
-            stream = stdout.splitlines()
-            return AgentRun(
-                None,
-                stream,
-                _output_text(exc.stderr),
-                time.monotonic() - started,
-                stdout=stdout,
-                timed_out=True,
-                resources=resources_between(rusage_before, child_rusage()),
-            )
-        except FileNotFoundError as exc:
-            raise WorkerAdapterError(f"agent executable not found: {argv[0]}") from exc
-    stream = result.stdout.splitlines()
+    env = scrubbed_environment(command, api_key, home or str(Path(tempfile.gettempdir())))
+    try:
+        result = run_agent_isolated(
+            argv,
+            cwd,
+            env,
+            timeout_seconds,
+            read_only_paths=_agent_git_metadata_paths(cwd),
+        )
+    except AgentSandboxUnavailable as exc:
+        raise WorkerAdapterError(f"agent isolation unavailable: {exc}") from exc
+    stdout = result["stdout"]
+    stream = stdout.splitlines()
     session_id, usage = parse_stream(command.tool, stream)
     return AgentRun(
-        result.returncode,
+        result["exit_code"],
         stream,
-        result.stderr,
-        time.monotonic() - started,
-        stdout=result.stdout,
+        result["stderr"],
+        result["duration_seconds"],
+        stdout=stdout,
+        timed_out=result["timed_out"],
         session_id=session_id,
         usage=usage,
         resources=resources_between(rusage_before, child_rusage()),
@@ -501,28 +507,20 @@ class WorkerAdapter:
                 if status == "delivered":
                     tests = self._gate_on_tests(workspace.path)
                     if tests["status"] not in ("passed", "not_run"):
-                        # GAP-21: compare the same discovered suite on the
-                        # untouched base before deciding whether this patch
-                        # introduced a failure. A known inherited failure is
-                        # not a regression; an unavailable comparison remains
-                        # fail-closed.
-                        baseline = self._baseline_run(base_sha)
-                        attribution = regression_report(baseline, dict(tests))
+                        status = "failed"
+                        detail = tests.get("reason") or f"exit {tests.get('exit_code')}"
+                        origin = classify_test_failure(tests).origin.name.lower()
+                        reason = f"tests {tests['status']} [{origin}]: {detail}"
+                        # GAP-21: the same suite on the untouched base
+                        # attributes the failure - regression carried by
+                        # the patch, inherited from the base, or
+                        # unavailable (which is never a pass).
                         tests = {
                             **tests,
-                            "regression": attribution,
-                            "gate_decision": (
-                                "accepted_inherited_failures"
-                                if attribution["classification"] == "inherited"
-                                and attribution["regression"] is False
-                                else "rejected"
+                            "regression": regression_report(
+                                self._baseline_run(base_sha), dict(tests)
                             ),
                         }
-                        if tests["gate_decision"] != "accepted_inherited_failures":
-                            status = "failed"
-                            detail = tests.get("reason") or f"exit {tests.get('exit_code')}"
-                            origin = classify_test_failure(tests).origin.name.lower()
-                            reason = f"tests {tests['status']} [{origin}]: {detail}"
         except WorkerAdapterError as exc:
             reason = str(exc)
         finally:
