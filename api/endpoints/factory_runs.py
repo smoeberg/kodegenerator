@@ -351,6 +351,55 @@ def worker_token(
     return WorkerTokenResponse(access_token=token, expires_in=WORKER_TOKEN_MINUTES * 60)
 
 
+@router.post("/worker-heartbeat")
+def worker_heartbeat(
+    organization_id: str,
+    authorization: str | None = Header(default=None),
+    identities: WorkerIdentityStore = Depends(get_worker_identity_store),
+) -> dict[str, Any]:
+    """A factory worker reports liveness for its own authenticated instance.
+
+    The heartbeat is bound to the worker token's own identity (org, service
+    and instance come from the verified claims, never from the request body),
+    so an instance can only ever refresh itself. Freshness is derived at read
+    time in the queue projection.
+    """
+    claims = _worker_claims(_bearer(authorization))
+    if claims is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Worker authentication failed",
+        )
+    if claims.get("org") != organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization access denied",
+        )
+    try:
+        identities.require_active(
+            organization_id=organization_id,
+            service_id=str(claims.get("svc")),
+            credential_version=claims.get("cv"),
+            capability=FACTORY_RUN_CAPABILITY,
+        )
+        last_seen_at = identities.record_heartbeat(
+            organization_id=organization_id,
+            service_id=str(claims.get("svc")),
+            instance_id=str(claims.get("inst")),
+        )
+    except WorkerIdentityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Worker identity is no longer valid",
+        ) from exc
+    return {
+        "organization_id": organization_id,
+        "service_id": claims.get("svc"),
+        "instance_id": claims.get("inst"),
+        "last_seen_at": last_seen_at.isoformat(),
+    }
+
+
 # --------------------------------------------------------------------- #
 # Milestones
 # --------------------------------------------------------------------- #

@@ -117,6 +117,35 @@ class WorkerIdentityStore:
             credential_version=row.credential_version,
         )
 
+    def record_heartbeat(
+        self,
+        *,
+        organization_id: str,
+        service_id: str,
+        instance_id: str,
+    ) -> datetime:
+        """Persist that ``instance_id`` of this identity is alive right now.
+
+        Only the authenticated worker can reach this through the API, and the
+        row is addressed by the identity bound to its own token, so an
+        instance can never report liveness for another identity. The row's
+        ``updated_at`` keeps tracking identity changes only; liveness lives
+        in ``last_seen_at``.
+        """
+        if not _ID.fullmatch(instance_id):
+            raise WorkerIdentityError("worker instance identity is invalid")
+        now = datetime.now(timezone.utc)
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            row = session.get(
+                WorkerServiceIdentityModel, (organization_id, service_id)
+            )
+            if row is None or row.disabled:
+                raise WorkerIdentityError("worker identity is not active")
+            row.last_instance_id = instance_id
+            row.last_seen_at = now
+        return now
+
     def require_active(
         self,
         *,
