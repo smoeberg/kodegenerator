@@ -22,6 +22,7 @@ from dashboard.factory_run_view import (
     references_in,
     run_timeline_rows,
     sprint_rows,
+    tool_call_rows,
 )
 from execution.factory_events import record
 
@@ -362,6 +363,109 @@ def test_run_timeline_is_read_in_one_request() -> None:
         None,
     )
     assert fetch_run_timeline(FakeClient(pages=[{}]), "org-a", "M1") == []
+
+
+
+def test_claude_tool_calls_are_correlated_by_tool_use_id() -> None:
+    entry = {
+        "agent": {"tool": "claude-code"},
+        "stream": [
+            json.dumps({
+                "type": "assistant",
+                "message": {"content": [
+                    {"type": "tool_use", "id": "call-1", "name": "Read",
+                     "input": {"file_path": "src/a.py"}},
+                    {"type": "tool_use", "id": "call-2", "name": "Bash",
+                     "input": {"command": "pytest -q"}},
+                ]},
+            }),
+            json.dumps({
+                "type": "user",
+                "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "call-1",
+                     "content": "file contents"},
+                    {"type": "tool_result", "tool_use_id": "orphan",
+                     "content": "unmatched result"},
+                ]},
+            }),
+        ],
+    }
+
+    rows = tool_call_rows(entry)
+
+    assert rows == [
+        {
+            "id": "call-1", "tool": "Read",
+            "input": {"file_path": "src/a.py"}, "output": "file contents",
+            "status": "completed", "exit_code": None, "source": "claude",
+        },
+        {
+            "id": "call-2", "tool": "Bash",
+            "input": {"command": "pytest -q"}, "output": None,
+            "status": "missing_result", "exit_code": None, "source": "claude",
+        },
+        {
+            "id": "orphan", "tool": "unknown tool", "input": None,
+            "output": "unmatched result", "status": "orphan_result",
+            "exit_code": None, "source": "claude",
+        },
+    ]
+
+
+def test_claude_tool_error_is_preserved_as_failed() -> None:
+    entry = {
+        "agent": {"tool": "claude-code"},
+        "stream": [
+            json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "call-1", "name": "Bash",
+                 "input": {"command": "false"}},
+            ]}}),
+            json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "call-1",
+                 "content": "exit 1", "is_error": True},
+            ]}}),
+        ],
+    }
+
+    assert tool_call_rows(entry)[0]["status"] == "failed"
+
+
+def test_codex_items_are_correlated_and_exit_status_is_kept() -> None:
+    entry = {
+        "agent": {"tool": "codex"},
+        "stream": [
+            json.dumps({"type": "item.started", "item": {
+                "id": "item-1", "type": "command_execution",
+                "command": "pytest -q",
+            }}),
+            json.dumps({"type": "item.completed", "item": {
+                "id": "item-1", "type": "command_execution",
+                "command": "pytest -q", "aggregated_output": "2 failed",
+                "exit_code": 1, "status": "failed",
+            }}),
+            json.dumps({"type": "item.started", "item": {
+                "id": "item-2", "type": "mcp_tool_call",
+                "arguments": {"query": "status"},
+            }}),
+        ],
+    }
+
+    rows = tool_call_rows(entry)
+
+    assert rows[0]["id"] == "item-1"
+    assert rows[0]["tool"] == "command_execution"
+    assert rows[0]["input"] == "pytest -q"
+    assert rows[0]["output"] == "2 failed"
+    assert rows[0]["exit_code"] == 1
+    assert rows[0]["status"] == "failed"
+    assert rows[1]["id"] == "item-2"
+    assert rows[1]["status"] == "missing_result"
+
+
+def test_unknown_agent_and_malformed_stream_produce_no_inferred_tool_calls() -> None:
+    assert tool_call_rows({"agent": {"tool": "unknown"}, "stream": [
+        "{not json}", {"type": "assistant"}, 17,
+    ]}) == []
 
 
 def test_agent_log_view_shows_prompt_stream_and_diff() -> None:
