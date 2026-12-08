@@ -21,8 +21,8 @@
     }
   },
   "summary": {
-    "total": 167,
-    "covered": 99,
+    "total": 169,
+    "covered": 101,
     "planned": 26,
     "internal": 42
   },
@@ -509,6 +509,20 @@
       "surface": "sag",
       "status": "covered",
       "capability": "Execution correlation chain"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/execution/authority",
+      "surface": "sag",
+      "status": "covered",
+      "capability": "Authority grants and denials projection"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/execution/alerts",
+      "surface": "sag",
+      "status": "covered",
+      "capability": "Derived threshold alerts"
     },
     {
       "method": "GET",

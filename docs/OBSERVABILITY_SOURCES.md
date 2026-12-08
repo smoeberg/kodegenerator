@@ -24,6 +24,7 @@ documented design and a separate approval before it is bridged.
 | Factory-kæden (milepæle, run logs, incidents, diagnoser, reparationsopdrag, verifikation) | `/api/v1/factory/organizations/{org}/milestones/...`, `.../incidents`, `.../diagnoses`, `.../repair-assignments` | Eksplicit `organization_id` i path + RLS | Ved hver append (migration 043/044) | **linked** (#387/#389/#391): execution receipt → incident → diagnosis → assignment → verificering i samme transaktion |
 | Kø (`QueueMessageModel`, `runtime_queue_messages`: status, attempts, lease, worker, workflow_id) | `GET /api/v1/execution/queue` (tenant-scopet projektion, valgfri `workflow_id`-filtrering; vist i Command Center under "Kø og workers") samt `/api/v1/swarm/workers/claim|complete|heartbeat` (worker-siden) | Tenant-scopet: `organization_id` er primærnøgle-del; PostgreSQL RLS + eksplicit repository-filtrering | Live (lease-status afledt af persisted `lease_until` ved læsetidspunkt) | **linked** pr. workflow via persisted `workflow_id` (migration 045): sat autoritativt ved enqueue af `FactoryScheduler` fra `WorkPackage.workflow_id`. Beskeder fra emner uden autoritativ workflow-kilde ved enqueue forbliver organisation-keyed og tælles som sådan — kanten gættes aldrig. |
 | Worker-identiteter (`WorkerServiceIdentityModel`) | `GET /api/v1/execution/queue` (workers-sektionen) | Tenant-scopet | Registrering/opdatering | **partial**: identitet og kapabiliteter er persisted, men worker-friskhed (heartbeat/last-seen) er **ikke** persisted — rapporteret som navngivet gap, aldrig afledt |
+| Authority-beslutninger (`AUTHORIZATION_GRANTED`/`AUTHORIZATION_DENIED` events + `role_assignments` ⋈ `role_definitions`) | `GET /api/v1/execution/authority` (vist i Command Center under "Authority (grants og denials)") | Tenant-scopet: events via `organization_id`-filter, grants via `organization_id`-nøgle + RLS | Append-only ved beslutning; grants ved tildeling | **linked**: audit-eventet er den autoritative beslutningskilde; projektionen eksponerer kun den faste metadata-kontrakt (kommando, kapabilitet, reason_code), aldrig vilkårlige payloads |
 | Governing LLM-kald (`GovernedLLMCallModel`) | Ingen dedikeret GUI-endpoint (backend/diagnostik) | Tenant-scopet | Ved kald | **gap**: ikke eksponeret i GUI-projektionen endnu |
 | Enterprise audit | Audit-endpoints (admin) | Tenant-scopet | Append-only | **partial**: auditstrøm er global, ikke joinet pr. workflow i projektionen |
 
@@ -49,3 +50,32 @@ returns, fail-closed:
 
 Fail-closed semantics: non-member → 403, unknown or cross-tenant workflow →
 404 ("Pipeline not found"), no silent empty results.
+
+## Alerts: derived metrics over authoritative facts
+
+`GET /api/v1/execution/alerts?organization_id={org}` derives threshold alerts
+from the persisted sources above — never from fixtures:
+
+- `dead_letter_messages > 0` → critical; `expired_leases > 0` and
+  `unknown_queue_statuses > 0` → warning (queue projection).
+- `failed_pipelines > 0` → critical (pipeline runtime snapshots).
+- `denied_authorizations_24h >= 5` → warning (authorization audit events,
+  24-hour window over persisted timestamps).
+
+Every threshold is fixed and echoed in the response, so the GUI never
+invents its own rule. A breach is always shown; an unreadable source is
+reported as unknown — never as green.
+
+## The authority projection's contract
+
+`GET /api/v1/execution/authority?organization_id={org}&decision={granted|denied}&limit={n}`
+projects, fail-closed:
+
+- `decisions`: the tenant-scoped authorization audit events, newest first,
+  reduced to the fixed audit metadata contract (`command_id`,
+  `command_type`, `capability_id`, `resource_id`, `reason_code`, `reason`
+  truncated) — never arbitrary metadata payloads. No secrets, tokens or
+  agent content are exposed.
+- `grants`: effective grants only — active `role_assignments` joined with
+  active `role_definitions`; inactive roles never appear as live authority.
+- `summary`: total granted/denied decision counts across the organization.
