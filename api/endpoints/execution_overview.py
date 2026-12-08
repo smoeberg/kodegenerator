@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections.abc import Mapping
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 
 from api.auth import User, get_current_active_user
 from api.dependencies import get_dor
 from api.endpoints.pipeline import _pipeline_context, _workflow_for_organization
+from infrastructure.persistence.models import (
+    EventModel,
+    RoleAssignmentModel,
+    RoleDefinitionModel,
+)
 from infrastructure.persistence.repositories import EventStore
 from infrastructure.persistence.worker_identity_models import (
     WorkerServiceIdentityModel,
@@ -24,6 +29,7 @@ from runtime.pipeline_registry import get_pipeline_registry
 router = APIRouter(prefix="/api/v1/execution", tags=["execution"])
 
 _TERMINAL_STATES = {"released", "failed", "cancelled"}
+_TERMINAL_FAILED_STATES = {"failed"}
 _COMPLETED_TASK_STATES = {"succeeded", "success", "completed", "done"}
 
 # Sources that cannot be joined onto a workflow id through an authoritative
@@ -39,6 +45,32 @@ _UNLINKED_SOURCES: dict[str, str] = {
 
 _QUEUE_ROW_LIMIT = 100
 _MAX_LAST_ERROR_CHARS = 200
+_AUTHORITY_ROW_LIMIT = 100
+_DENIED_AUTHORIZATIONS_THRESHOLD = 5
+_MAX_REASON_CHARS = 200
+
+#: Whitelisted authority-audit metadata keys. The audit event metadata is a
+#: fixed contract created by domain.authorization_audit; only these decision
+#: facts are projected, never arbitrary payloads.
+_AUTHORITY_METADATA_KEYS = (
+    "command_id",
+    "command_type",
+    "capability_id",
+    "resource_id",
+    "resource_organization_id",
+    "reason_code",
+    "reason",
+)
+
+#: Derived alert thresholds (issue #348): every threshold is fixed, echoed in
+#: the response, and evaluated over authoritative persisted sources only.
+_ALERT_THRESHOLDS = {
+    "dead_letter_messages": 0,
+    "expired_leases": 0,
+    "unknown_queue_statuses": 0,
+    "failed_pipelines": 0,
+    "denied_authorizations_24h": _DENIED_AUTHORIZATIONS_THRESHOLD,
+}
 
 
 def _orchestrator(dor: DORRuntime) -> PipelineOrchestrator:
@@ -208,10 +240,20 @@ def get_execution_correlation(
 
     with dor.database.session(context.organization_id) as session:
         recorded = EventStore(session).for_aggregate(workflow_id, organization_id)
+        queue_rows = session.scalars(
+            select(QueueMessageModel)
+            .where(
+                QueueMessageModel.organization_id == organization_id,
+                QueueMessageModel.workflow_id == workflow_id,
+            )
+            .order_by(QueueMessageModel.updated_at.desc())
+            .limit(_QUEUE_ROW_LIMIT)
+        ).all()
 
     events = [_correlation_event_row(event) for event in recorded]
     truncated = len(events) > limit
     events = events[:limit]
+    now = datetime.now(timezone.utc)
 
     return {
         "workflow": workflow_block,
@@ -220,10 +262,18 @@ def get_execution_correlation(
         "total_recorded_events": len(recorded),
         "truncated": truncated,
         "limit": limit,
+        "queue": {
+            "messages": [_queue_row(row, now) for row in queue_rows],
+            "message_count": len(queue_rows),
+            "note": (
+                "only messages enqueued with a persisted workflow_id edge appear "
+                "here; organization-keyed messages remain in the queue projection"
+            ),
+        },
         "unlinked": {name: reason for name, reason in _UNLINKED_SOURCES.items()},
         "freshness": {
-            "source": "pipeline runtime snapshot + event store",
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "source": "pipeline runtime snapshot + event store + runtime_queue_messages",
+            "fetched_at": now.isoformat(),
         },
     }
 
@@ -239,11 +289,11 @@ def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
     last_error = (row.last_error or "").strip()
     return {
         "message_id": row.id,
-        "workflow_id": row.workflow_id,
         "topic": row.topic,
         "status": row.status,
         "attempts": row.attempts,
         "worker_id": row.worker_id,
+        "workflow_id": row.workflow_id,
         "lease_until": row.lease_until.isoformat() if row.lease_until else None,
         "lease_state": lease_state,
         "last_error": last_error[:_MAX_LAST_ERROR_CHARS] or None,
@@ -252,11 +302,266 @@ def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
     }
 
 
+def _authority_decision_row(row: EventModel) -> dict[str, Any]:
+    """Project one persisted authorization decision from its audit contract."""
+    metadata = dict(row.event_metadata or {})
+    reason = str(metadata.get("reason") or "").strip()
+    return {
+        "event_id": row.id,
+        "decision": "granted"
+        if row.event_type == "AUTHORIZATION_GRANTED"
+        else "denied",
+        "timestamp": row.timestamp.isoformat() if row.timestamp else None,
+        "actor_id": row.actor_id,
+        "aggregate_id": row.aggregate_id,
+        "aggregate_type": row.aggregate_type,
+        "correlation_id": row.correlation_id,
+        **{
+            key: metadata.get(key) for key in _AUTHORITY_METADATA_KEYS
+        },
+        "reason": reason[:_MAX_REASON_CHARS] or None,
+    }
+
+
+@router.get("/authority")
+def get_execution_authority(
+    organization_id: str = Query(...),
+    decision: str | None = Query(None),
+    limit: int = Query(_AUTHORITY_ROW_LIMIT, ge=1, le=200),
+    dor: DORRuntime = Depends(get_dor),
+    current_user: User = Depends(get_current_active_user),
+) -> dict[str, Any]:
+    """Read-only authority grants and denials for the authenticated organization.
+
+    Issue #348 layer: authorization decisions are already persisted as
+    immutable domain events (`AUTHORIZATION_GRANTED`/`AUTHORIZATION_DENIED`)
+    and effective grants as role assignments joined with their role
+    definitions. This endpoint projects both without adding a source.
+    `decision` filters to `granted` or `denied`; anything else is rejected.
+    """
+    context = _pipeline_context(dor, current_user, organization_id)
+    now = datetime.now(timezone.utc)
+
+    decision_filter: list[str]
+    if decision is None:
+        decision_filter = ["AUTHORIZATION_GRANTED", "AUTHORIZATION_DENIED"]
+    elif decision == "granted":
+        decision_filter = ["AUTHORIZATION_GRANTED"]
+    elif decision == "denied":
+        decision_filter = ["AUTHORIZATION_DENIED"]
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="decision must be 'granted' or 'denied'",
+        )
+
+    with dor.database.session(context.organization_id) as session:
+        rows = session.scalars(
+            select(EventModel)
+            .where(
+                EventModel.organization_id == organization_id,
+                EventModel.event_type.in_(decision_filter),
+            )
+            .order_by(EventModel.timestamp.desc(), EventModel.id.desc())
+            .limit(limit)
+        ).all()
+        granted = session.scalar(
+            select(func.count())
+            .select_from(EventModel)
+            .where(
+                EventModel.organization_id == organization_id,
+                EventModel.event_type == "AUTHORIZATION_GRANTED",
+            )
+        )
+        denied = session.scalar(
+            select(func.count())
+            .select_from(EventModel)
+            .where(
+                EventModel.organization_id == organization_id,
+                EventModel.event_type == "AUTHORIZATION_DENIED",
+            )
+        )
+        assignment_rows = session.execute(
+            select(RoleAssignmentModel, RoleDefinitionModel)
+            .join(
+                RoleDefinitionModel,
+                (RoleAssignmentModel.organization_id == RoleDefinitionModel.organization_id)
+                & (RoleAssignmentModel.role_definition_id == RoleDefinitionModel.id),
+            )
+            .where(
+                RoleAssignmentModel.organization_id == organization_id,
+                RoleAssignmentModel.status == "active",
+                RoleDefinitionModel.status == "active",
+            )
+            .order_by(RoleAssignmentModel.actor_id, RoleAssignmentModel.role_definition_id)
+        ).all()
+
+    return {
+        "summary": {
+            "granted": int(granted or 0),
+            "denied": int(denied or 0),
+        },
+        "decisions": [_authority_decision_row(row) for row in rows],
+        "decision_count": len(rows),
+        "limit": limit,
+        "grants": [
+            {
+                "actor_id": assignment.actor_id,
+                "role_definition_id": assignment.role_definition_id,
+                "role_name": definition.name,
+                "capabilities": list(definition.capabilities or []),
+                "assigned_at": assignment.created_at.isoformat()
+                if assignment.created_at
+                else None,
+            }
+            for assignment, definition in assignment_rows
+        ],
+        "grant_count": len(assignment_rows),
+        "freshness": {
+            "source": "domain_events (authorization audit) + role_assignments + role_definitions",
+            "fetched_at": now.isoformat(),
+        },
+    }
+
+
+@router.get("/alerts")
+def get_execution_alerts(
+    organization_id: str = Query(...),
+    dor: DORRuntime = Depends(get_dor),
+    current_user: User = Depends(get_current_active_user),
+) -> dict[str, Any]:
+    """Derived threshold alerts over authoritative, tenant-scoped sources.
+
+    Issue #348 layer: alerts are derived metrics, kept separate from the
+    facts they read (queue projection, pipeline snapshots, authorization
+    audit events). Every threshold is fixed and echoed in the response; a
+    threshold breach is never hidden, and an unreadable source is reported
+    as unknown instead of green.
+    """
+    context = _pipeline_context(dor, current_user, organization_id)
+    now = datetime.now(timezone.utc)
+    alerts: list[dict[str, Any]] = []
+
+    with dor.database.session(context.organization_id) as session:
+        status_counts = session.execute(
+            select(QueueMessageModel.status, func.count())
+            .where(QueueMessageModel.organization_id == organization_id)
+            .group_by(QueueMessageModel.status)
+        ).all()
+        counts = {str(status): int(value) for status, value in status_counts}
+        expired_leases = session.scalar(
+            select(func.count())
+            .select_from(QueueMessageModel)
+            .where(
+                QueueMessageModel.organization_id == organization_id,
+                QueueMessageModel.status == "leased",
+                QueueMessageModel.lease_until.is_not(None),
+                QueueMessageModel.lease_until < now,
+            )
+        )
+        denied_24h = session.scalar(
+            select(func.count())
+            .select_from(EventModel)
+            .where(
+                EventModel.organization_id == organization_id,
+                EventModel.event_type == "AUTHORIZATION_DENIED",
+                EventModel.timestamp >= now - timedelta(hours=24),
+            )
+        )
+
+    known_statuses = ("pending", "leased", "completed", "dead_letter")
+    dead_letter = int(counts.get("dead_letter", 0))
+    unknown_statuses = sum(
+        value for key, value in counts.items() if key not in known_statuses
+    )
+    if dead_letter > _ALERT_THRESHOLDS["dead_letter_messages"]:
+        alerts.append(
+            {
+                "component": "queue",
+                "severity": "critical",
+                "observed": dead_letter,
+                "threshold": _ALERT_THRESHOLDS["dead_letter_messages"],
+                "detail": "dead-letter messages require operator attention",
+            }
+        )
+    expired = int(expired_leases or 0)
+    if expired > _ALERT_THRESHOLDS["expired_leases"]:
+        alerts.append(
+            {
+                "component": "queue",
+                "severity": "warning",
+                "observed": expired,
+                "threshold": _ALERT_THRESHOLDS["expired_leases"],
+                "detail": "leased messages have expired leases",
+            }
+        )
+    if unknown_statuses > _ALERT_THRESHOLDS["unknown_queue_statuses"]:
+        alerts.append(
+            {
+                "component": "queue",
+                "severity": "warning",
+                "observed": unknown_statuses,
+                "threshold": _ALERT_THRESHOLDS["unknown_queue_statuses"],
+                "detail": "queue messages carry unknown statuses",
+            }
+        )
+
+    orchestrator = get_pipeline_registry(
+        dor, organization_id=organization_id
+    ).orchestrator
+    orchestrator._restore()
+    failed_pipelines = 0
+    for workflow in orchestrator._workflows.values():
+        if _workflow_organization_id(workflow) != organization_id:
+            continue
+        snapshot = orchestrator.get_pipeline_status(workflow.id)
+        if (
+            str(snapshot.get("current_state") or "").strip().lower()
+            in _TERMINAL_FAILED_STATES
+        ):
+            failed_pipelines += 1
+    if failed_pipelines > _ALERT_THRESHOLDS["failed_pipelines"]:
+        alerts.append(
+            {
+                "component": "pipelines",
+                "severity": "critical",
+                "observed": failed_pipelines,
+                "threshold": _ALERT_THRESHOLDS["failed_pipelines"],
+                "detail": "pipelines are in the failed state",
+            }
+        )
+
+    denied = int(denied_24h or 0)
+    if denied >= _ALERT_THRESHOLDS["denied_authorizations_24h"]:
+        alerts.append(
+            {
+                "component": "authority",
+                "severity": "warning",
+                "observed": denied,
+                "threshold": _ALERT_THRESHOLDS["denied_authorizations_24h"],
+                "detail": "authorization denials within the last 24 hours",
+            }
+        )
+
+    return {
+        "alerts": alerts,
+        "alert_count": len(alerts),
+        "thresholds": dict(_ALERT_THRESHOLDS),
+        "freshness": {
+            "source": (
+                "runtime_queue_messages + pipeline runtime snapshot "
+                "+ domain_events (authorization audit)"
+            ),
+            "fetched_at": now.isoformat(),
+        },
+    }
+
+
 @router.get("/queue")
 def get_execution_queue(
     organization_id: str = Query(...),
+    workflow_id: str | None = Query(None),
     limit: int = Query(_QUEUE_ROW_LIMIT, ge=1, le=200),
-    workflow_id: str | None = Query(None, min_length=1, max_length=128),
     dor: DORRuntime = Depends(get_dor),
     current_user: User = Depends(get_current_active_user),
 ) -> dict[str, Any]:
@@ -264,19 +569,21 @@ def get_execution_queue(
 
     Issue #348 layer: the durable queue (`runtime_queue_messages`) and the
     registered worker service identities are tenant-keyed and therefore
-    projectable. Worker freshness is NOT persisted anywhere; it is reported
-    as a named gap instead of being derived from unrelated tables.
+    projectable. An optional `workflow_id` filters to messages carrying the
+    persisted authoritative edge recorded at enqueue time. Worker freshness
+    is NOT persisted anywhere; it is reported as a named gap instead of being
+    derived from unrelated tables.
     """
     context = _pipeline_context(dor, current_user, organization_id)
     now = datetime.now(timezone.utc)
 
     with dor.database.session(context.organization_id) as session:
-        queue_filters = [QueueMessageModel.organization_id == organization_id]
+        scope = [QueueMessageModel.organization_id == organization_id]
         if workflow_id is not None:
-            queue_filters.append(QueueMessageModel.workflow_id == workflow_id)
+            scope.append(QueueMessageModel.workflow_id == workflow_id)
         status_counts = session.execute(
             select(QueueMessageModel.status, func.count())
-            .where(*queue_filters)
+            .where(*scope)
             .group_by(QueueMessageModel.status)
         ).all()
         counts: dict[str, int] = {
@@ -284,7 +591,7 @@ def get_execution_queue(
         }
         rows = session.scalars(
             select(QueueMessageModel)
-            .where(*queue_filters)
+            .where(*scope)
             .order_by(QueueMessageModel.updated_at.desc())
             .limit(limit)
         ).all()
@@ -307,10 +614,12 @@ def get_execution_queue(
 
     return {
         "summary": summary,
+        # Echo the applied workflow filter so readers can see which edge the
+        # rows are scoped to; null means the whole organization's queue.
+        "workflow_id": workflow_id,
         "messages": [_queue_row(row, now) for row in rows],
         "message_count": len(rows),
         "limit": limit,
-        "workflow_id": workflow_id,
         "workers": [
             {
                 "service_id": identity.service_id,

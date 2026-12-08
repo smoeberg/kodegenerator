@@ -1,5 +1,5 @@
 {
-  "count": 167,
+  "count": 169,
   "endpoints": [
     {
       "method": "GET",
@@ -555,6 +555,24 @@
       "module": "api.endpoints.execution_overview",
       "name": "list_executions",
       "path": "/api/v1/execution",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.execution_overview",
+      "name": "get_execution_alerts",
+      "path": "/api/v1/execution/alerts",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.execution_overview",
+      "name": "get_execution_authority",
+      "path": "/api/v1/execution/authority",
       "tags": [
         "execution"
       ]

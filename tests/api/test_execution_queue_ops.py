@@ -217,6 +217,94 @@ def test_the_queue_projection_is_tenant_scoped_and_honest(tmp_path, monkeypatch)
     assert body["freshness"]["fetched_at"]
 
 
+def test_workflow_keyed_messages_carry_the_persisted_edge(
+    tmp_path, monkeypatch
+):
+    runtime = _runtime(tmp_path, monkeypatch)
+    now = datetime.now(timezone.utc)
+    with runtime.database.session("org-a") as session:
+        session.add(
+            QueueMessageModel(
+                organization_id="org-a",
+                id="m-workflow",
+                topic="factory.work",
+                payload={"work_package_id": "pkg-1"},
+                status="pending",
+                attempts=0,
+                available_at=now,
+                workflow_id="wf-1",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+    client = _client(runtime, "alice")
+
+    body = _queue_ops(client, "org-a").json()
+
+    by_id = {row["message_id"]: row for row in body["messages"]}
+    assert by_id["m-workflow"]["workflow_id"] == "wf-1"
+
+
+def test_the_workflow_filter_returns_only_that_workflows_messages(
+    tmp_path, monkeypatch
+):
+    """The workflow edge filters honestly; other tenants stay excluded."""
+    runtime = _runtime(tmp_path, monkeypatch)
+    now = datetime.now(timezone.utc)
+    with runtime.database.session("org-a") as session:
+        for message_id, workflow_id in (
+            ("m-wf-a", "wf-1"),
+            ("m-wf-b", "wf-2"),
+            ("m-org-only", None),
+        ):
+            session.add(
+                QueueMessageModel(
+                    organization_id="org-a",
+                    id=message_id,
+                    topic="factory.work",
+                    payload={"work_package_id": message_id},
+                    status="pending",
+                    attempts=0,
+                    available_at=now,
+                    workflow_id=workflow_id,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        session.commit()
+    with runtime.database.session("org-b") as session:
+        session.add(
+            QueueMessageModel(
+                organization_id="org-b",
+                id="m-wf-foreign",
+                topic="factory.work",
+                payload={"work_package_id": "foreign"},
+                status="pending",
+                attempts=0,
+                available_at=now,
+                workflow_id="wf-1",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+    client = _client(runtime, "alice")
+
+    body = _queue_ops(client, "org-a", workflow_id="wf-1").json()
+
+    assert [row["message_id"] for row in body["messages"]] == ["m-wf-a"]
+    assert body["summary"] == {
+        "pending": 1, "leased": 0, "completed": 0,
+        "dead_letter": 0, "unknown": 0, "total": 1,
+    }
+
+    unfiltered = _queue_ops(client, "org-a").json()
+    assert {row["message_id"] for row in unfiltered["messages"]} == {
+        "m-wf-a", "m-wf-b", "m-org-only"
+    }
+
+
 def test_worker_identities_are_listed_with_disabled_state(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path, monkeypatch)
     _seed_worker_identities(runtime)

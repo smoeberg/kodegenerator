@@ -11,8 +11,8 @@ class Queue:
     organization_id = "org-1"
     calls = []
 
-    def publish(self, topic, payload, message_id=None):
-        self.calls.append((topic, payload, message_id))
+    def publish(self, topic, payload, message_id=None, *, workflow_id=None):
+        self.calls.append((topic, payload, message_id, workflow_id))
         return message_id
 
 
@@ -48,3 +48,4 @@ def test_scheduler_publishes_only_identity_payload() -> None:
         "work_package_id",
         "fingerprint",
     }
+    assert queue.calls[-1][3] == "workflow"

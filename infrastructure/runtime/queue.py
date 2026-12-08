@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import Index, JSON, Integer, String, Text, select, update
+from sqlalchemy import JSON, Integer, String, Text, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -23,7 +23,6 @@ class QueueMessageModel(Base):
         String(128), primary_key=True, nullable=False, index=True
     )
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
-    workflow_id: Mapped[str | None] = mapped_column(String(128), nullable=True)  # Historical rows stay explicitly unlinked; never infer this edge.
     topic: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     status: Mapped[str] = mapped_column(
@@ -36,17 +35,12 @@ class QueueMessageModel(Base):
     worker_id: Mapped[str | None] = mapped_column(
         String(128), nullable=True, index=True
     )
+    workflow_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, index=True
+    )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False)
     updated_at: Mapped[datetime] = mapped_column(nullable=False)
-
-    __table_args__ = (
-        Index(
-            "ix_runtime_queue_messages_org_workflow",
-            "organization_id",
-            "workflow_id",
-        ),
-    )
 
 
 @dataclass(frozen=True)
@@ -59,9 +53,9 @@ class QueueMessage:
     lease_id: str | None = None
     status: str = "pending"
     lease_until: datetime | None = None
+    workflow_id: str | None = None
     worker_id: str | None = None
     last_error: str | None = None
-    workflow_id: str | None = None
 
 
 class DatabaseQueue:
@@ -96,12 +90,6 @@ class DatabaseQueue:
         *,
         workflow_id: str | None = None,
     ) -> str:
-        if workflow_id is not None and (
-            not isinstance(workflow_id, str)
-            or not workflow_id.strip()
-            or len(workflow_id) > 128
-        ):
-            raise ValueError("workflow_id must contain 1-128 characters")
         apply_tenant_context(session, self.organization_id)
         now = datetime.now(timezone.utc)
         message_id = message_id or str(uuid4())
@@ -109,12 +97,12 @@ class DatabaseQueue:
             QueueMessageModel(
                 id=message_id,
                 organization_id=self.organization_id,
-                workflow_id=workflow_id,
                 topic=topic,
                 payload=payload,
                 status="pending",
                 attempts=0,
                 available_at=now,
+                workflow_id=workflow_id,
                 created_at=now,
                 updated_at=now,
             )
@@ -145,7 +133,6 @@ class DatabaseQueue:
                 existing is None
                 or existing.topic != topic
                 or existing.payload != payload
-                or existing.workflow_id != workflow_id
             ):
                 raise ValueError("queue message ID conflicts with existing payload")
             return message_id
@@ -247,7 +234,6 @@ class DatabaseQueue:
                     payload = dict(row.payload)
                     message_id = row.id
                     organization_id = row.organization_id
-                    workflow_id = row.workflow_id
                     session.commit()
                     return QueueMessage(
                         message_id,
@@ -259,7 +245,6 @@ class DatabaseQueue:
                         "leased",
                         now + timedelta(seconds=self.lease_seconds),
                         worker_id,
-                        workflow_id=workflow_id,
                     )
                 session.rollback()
         raise RuntimeError("queue claim contention exceeded retry limit")
@@ -456,7 +441,7 @@ class DatabaseQueue:
             lease_id=row.lease_id,
             status=row.status,
             lease_until=row.lease_until,
+            workflow_id=row.workflow_id,
             worker_id=row.worker_id,
             last_error=row.last_error,
-            workflow_id=row.workflow_id,
         )
