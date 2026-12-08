@@ -2,15 +2,21 @@ from dashboard.api_client import DORAPIError
 from dashboard.command_center import (
     CORRELATION_EVENT_LIMIT,
     FACTORY_MILESTONE_LIMIT,
+    QUEUE_ROW_LIMIT,
     correlation_event_rows,
     factory_assignment_rows,
     factory_incident_rows,
     fetch_correlation,
     fetch_factory_ops,
+    fetch_queue_ops,
+    queue_message_rows,
     render_evidence_chain,
+    render_queue_ops,
     summarize_executions,
     summarize_factory_ops,
+    summarize_queue_ops,
     unlinked_gap_lines,
+    worker_rows,
 )
 
 
@@ -300,4 +306,124 @@ def test_render_evidence_chain_reports_unreadable_projections_visibly():
     assert client.calls == [
         ("/api/v1/execution/w-1/correlation",
          {"organization_id": "org-a", "limit": CORRELATION_EVENT_LIMIT})
+    ]
+
+
+# --------------------------------------------------------------------- #
+# Queue and workers (issue #348): the durable queue projection
+# --------------------------------------------------------------------- #
+
+
+def _queue_payload():
+    return {
+        "summary": {"pending": 1, "leased": 2, "completed": 0,
+                    "dead_letter": 1, "unknown": 0, "total": 4},
+        "messages": [
+            {
+                "message_id": "m-1", "topic": "domain", "status": "leased",
+                "attempts": 1, "worker_id": "worker-a",
+                "lease_until": "2026-12-08T09:40:00+00:00",
+                "lease_state": "active", "last_error": None,
+                "created_at": "2026-12-08T09:30:00+00:00",
+                "updated_at": "2026-12-08T09:35:00+00:00",
+            },
+            {
+                "message_id": "m-2", "topic": "security", "status": "dead_letter",
+                "attempts": 5, "worker_id": None, "lease_until": None,
+                "lease_state": "none", "last_error": "worker crashed",
+                "created_at": "2026-12-08T09:30:00+00:00",
+                "updated_at": "2026-12-08T09:31:00+00:00",
+            },
+        ],
+        "message_count": 2,
+        "limit": 50,
+        "workers": [
+            {"service_id": "worker-a", "capabilities": ["domain", "arch"],
+             "disabled": False, "registered_at": "2026-12-01", "updated_at": "2026-12-08"},
+            {"service_id": "worker-old", "capabilities": [], "disabled": True,
+             "registered_at": "2026-12-01", "updated_at": "2026-12-02"},
+        ],
+        "worker_freshness": {"status": "not persisted",
+                             "note": "worker heartbeats are not persisted"},
+        "freshness": {"source": "runtime_queue_messages",
+                      "fetched_at": "2026-12-08T09:36:00+00:00"},
+    }
+
+
+def test_fetch_queue_ops_requests_tenant_scoped_projection():
+    client = FakeFactoryClient({"/api/v1/execution/queue": _queue_payload()})
+
+    payload = fetch_queue_ops(client, "org-a")
+
+    assert client.calls == [
+        ("/api/v1/execution/queue",
+         {"organization_id": "org-a", "limit": QUEUE_ROW_LIMIT})
+    ]
+    assert payload["summary"]["total"] == 4
+
+
+def test_fetch_queue_ops_rejects_a_non_mapping_payload():
+    client = FakeFactoryClient({"/api/v1/execution/queue": ["nope"]})
+
+    try:
+        fetch_queue_ops(client, "org-a")
+    except DORAPIError:
+        pass
+    else:
+        raise AssertionError("invalid queue format was accepted")
+
+
+def test_queue_message_rows_show_lease_and_missing_values():
+    rows = queue_message_rows(_queue_payload()["messages"])
+
+    assert rows[0]["Lease"] == "aktiv til 2026-12-08T09:40:00+00:00"
+    assert rows[0]["Worker"] == "worker-a"
+    assert rows[1]["Lease"] == "none"
+    assert rows[1]["Worker"] == "—"
+
+
+def test_queue_message_rows_fail_closed_on_unexpected_shapes():
+    assert queue_message_rows(None) == []
+    rows = queue_message_rows([None, "garbage"])
+    assert [row["Status"] for row in rows] == ["unknown", "unknown"]
+
+
+def test_worker_rows_keep_disabled_workers_visible():
+    rows = worker_rows(_queue_payload()["workers"])
+
+    assert rows[0] == {"Worker": "worker-a",
+                       "Kapabiliteter": "domain, arch", "Status": "aktiv"}
+    assert rows[1] == {"Worker": "worker-old",
+                       "Kapabiliteter": "—", "Status": "deaktiveret"}
+
+
+def test_worker_rows_fail_closed_on_unexpected_shapes():
+    assert worker_rows(None) == []
+    rows = worker_rows([None])
+    assert rows == [{"Worker": "unknown", "Kapabiliteter": "—", "Status": "unknown"}]
+
+
+def test_queue_summary_never_counts_unknowns_as_green():
+    counts = summarize_queue_ops({"pending": 1, "leased": "bad", "dead_letter": 2,
+                                  "unknown": 3, "total": 9})
+
+    assert counts == {"pending": 1, "leased": 0, "dead_letter": 2,
+                      "unknown": 3, "total": 9}
+    assert summarize_queue_ops(None)["unknown"] == 0
+
+
+def test_render_queue_ops_requires_an_organization():
+    client = FakeFactoryClient({})
+    render_queue_ops(client, "", "2026-12-08")
+
+    assert client.calls == []
+
+
+def test_render_queue_ops_reports_unreadable_projections_visibly():
+    client = FakeFactoryClient({}, failures={"/api/v1/execution/queue"})
+    render_queue_ops(client, "org-a", "2026-12-08")
+
+    assert client.calls == [
+        ("/api/v1/execution/queue",
+         {"organization_id": "org-a", "limit": QUEUE_ROW_LIMIT})
     ]

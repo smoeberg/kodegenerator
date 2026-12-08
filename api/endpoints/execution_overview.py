@@ -7,11 +7,16 @@ from collections.abc import Mapping
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
 
 from api.auth import User, get_current_active_user
 from api.dependencies import get_dor
 from api.endpoints.pipeline import _pipeline_context, _workflow_for_organization
 from infrastructure.persistence.repositories import EventStore
+from infrastructure.persistence.worker_identity_models import (
+    WorkerServiceIdentityModel,
+)
+from infrastructure.runtime.queue import QueueMessageModel
 from runtime.core import DORRuntime
 from runtime.pipeline_orchestrator import PipelineOrchestrator
 from runtime.pipeline_registry import get_pipeline_registry
@@ -31,6 +36,9 @@ _UNLINKED_SOURCES: dict[str, str] = {
         "partial: gate decisions visible via the workflow snapshot's blocking gate"
     ),
 }
+
+_QUEUE_ROW_LIMIT = 100
+_MAX_LAST_ERROR_CHARS = 200
 
 
 def _orchestrator(dor: DORRuntime) -> PipelineOrchestrator:
@@ -216,6 +224,111 @@ def get_execution_correlation(
         "freshness": {
             "source": "pipeline runtime snapshot + event store",
             "fetched_at": datetime.now(timezone.utc).isoformat(),
+        },
+    }
+
+
+def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
+    """Project one queued message without its payload (redaction principle)."""
+    lease_state = "none"
+    if row.lease_until is not None:
+        lease_until = row.lease_until
+        if lease_until.tzinfo is None:
+            lease_until = lease_until.replace(tzinfo=timezone.utc)
+        lease_state = "active" if lease_until > now else "expired"
+    last_error = (row.last_error or "").strip()
+    return {
+        "message_id": row.id,
+        "topic": row.topic,
+        "status": row.status,
+        "attempts": row.attempts,
+        "worker_id": row.worker_id,
+        "lease_until": row.lease_until.isoformat() if row.lease_until else None,
+        "lease_state": lease_state,
+        "last_error": last_error[:_MAX_LAST_ERROR_CHARS] or None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@router.get("/queue")
+def get_execution_queue(
+    organization_id: str = Query(...),
+    limit: int = Query(_QUEUE_ROW_LIMIT, ge=1, le=200),
+    dor: DORRuntime = Depends(get_dor),
+    current_user: User = Depends(get_current_active_user),
+) -> dict[str, Any]:
+    """Read-only queue and worker projection for the authenticated organization.
+
+    Issue #348 layer: the durable queue (`runtime_queue_messages`) and the
+    registered worker service identities are tenant-keyed and therefore
+    projectable. Worker freshness is NOT persisted anywhere; it is reported
+    as a named gap instead of being derived from unrelated tables.
+    """
+    context = _pipeline_context(dor, current_user, organization_id)
+    now = datetime.now(timezone.utc)
+
+    with dor.database.session(context.organization_id) as session:
+        status_counts = session.execute(
+            select(QueueMessageModel.status, func.count())
+            .where(QueueMessageModel.organization_id == organization_id)
+            .group_by(QueueMessageModel.status)
+        ).all()
+        counts: dict[str, int] = {
+            str(status): int(value) for status, value in status_counts
+        }
+        rows = session.scalars(
+            select(QueueMessageModel)
+            .where(QueueMessageModel.organization_id == organization_id)
+            .order_by(QueueMessageModel.updated_at.desc())
+            .limit(limit)
+        ).all()
+        identities = session.scalars(
+            select(WorkerServiceIdentityModel)
+            .where(WorkerServiceIdentityModel.organization_id == organization_id)
+            .order_by(WorkerServiceIdentityModel.updated_at.desc())
+        ).all()
+
+    known_statuses = ("pending", "leased", "completed", "dead_letter")
+    summary = {status_name: int(counts.get(status_name, 0)) for status_name in known_statuses}
+    unknown = 0
+    total = 0
+    for key, value in counts.items():
+        total += value
+        if key not in known_statuses:
+            unknown += value
+    summary["unknown"] = unknown
+    summary["total"] = total
+
+    return {
+        "summary": summary,
+        "messages": [_queue_row(row, now) for row in rows],
+        "message_count": len(rows),
+        "limit": limit,
+        "workers": [
+            {
+                "service_id": identity.service_id,
+                "capabilities": list(identity.capabilities or []),
+                "disabled": bool(identity.disabled),
+                "registered_at": identity.created_at.isoformat()
+                if identity.created_at
+                else None,
+                "updated_at": identity.updated_at.isoformat()
+                if identity.updated_at
+                else None,
+            }
+            for identity in identities
+        ],
+        "worker_freshness": {
+            "status": "not persisted",
+            "note": (
+                "worker heartbeats are not persisted; worker freshness is a "
+                "documented gap (issue #348)"
+            ),
+        },
+        "freshness": {
+            "source": "runtime_queue_messages + worker_service_identities",
+            "fetched_at": now.isoformat(),
         },
     }
 

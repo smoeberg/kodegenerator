@@ -28,6 +28,9 @@ REPAIR_STATUSES = ("open", "verified", "rejected", "escalated")
 #: mirrors the endpoint's default page size.
 CORRELATION_EVENT_LIMIT = 200
 
+#: The queue section mirrors the queue projection's row cap.
+QUEUE_ROW_LIMIT = 50
+
 
 def summarize_executions(rows: list[dict[str, Any]]) -> dict[str, int]:
     """Derive deterministic headline counts from canonical execution summaries."""
@@ -285,6 +288,139 @@ def unlinked_gap_lines(unlinked: Any) -> list[str]:
     ]
 
 
+def fetch_queue_ops(
+    client: DORAPIClient, organization_id: str
+) -> dict[str, Any]:
+    """Fetch the tenant-scoped queue and worker projection."""
+    payload = client.get(
+        "/api/v1/execution/queue",
+        params={"organization_id": organization_id, "limit": QUEUE_ROW_LIMIT},
+    )
+    if not isinstance(payload, Mapping):
+        raise DORAPIError(502, "queue projection returned an invalid format", None)
+    return dict(payload)
+
+
+def queue_message_rows(messages: Any) -> list[dict[str, Any]]:
+    """Project queued messages into display rows, newest first.
+
+    The endpoint never exposes payloads or credentials; missing values
+    render as "—".
+    """
+    if not isinstance(messages, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, Mapping):
+            rows.append({"Emne": "unknown", "Status": "unknown",
+                         "Forsøg": "—", "Worker": "—", "Lease": "—",
+                         "Opdateret": "—"})
+            continue
+        lease_text = _display(message.get("lease_state"))
+        if lease_text == "active" and message.get("lease_until"):
+            lease_text = f"aktiv til {message['lease_until']}"
+        rows.append(
+            {
+                "Emne": _display(message.get("topic")),
+                "Status": _display(message.get("status")),
+                "Forsøg": _display(message.get("attempts")),
+                "Worker": _display(message.get("worker_id")),
+                "Lease": lease_text,
+                "Opdateret": _display(message.get("updated_at")),
+            }
+        )
+    return rows
+
+
+def worker_rows(workers: Any) -> list[dict[str, Any]]:
+    """Project registered worker identities; disabled workers stay visible."""
+    if not isinstance(workers, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for worker in workers:
+        if not isinstance(worker, Mapping):
+            rows.append({"Worker": "unknown", "Kapabiliteter": "—",
+                         "Status": "unknown"})
+            continue
+        capabilities = worker.get("capabilities")
+        capability_text = (
+            ", ".join(str(item) for item in capabilities)
+            if isinstance(capabilities, list) and capabilities
+            else "—"
+        )
+        rows.append(
+            {
+                "Worker": _display(worker.get("service_id")),
+                "Kapabiliteter": capability_text,
+                "Status": "deaktiveret" if worker.get("disabled") else "aktiv",
+            }
+        )
+    return rows
+
+
+def summarize_queue_ops(summary: Any) -> dict[str, int]:
+    """Derive headline counts; unknown statuses never count as green."""
+    if not isinstance(summary, Mapping):
+        return {"pending": 0, "leased": 0, "dead_letter": 0, "unknown": 0, "total": 0}
+    return {
+        "pending": _nonnegative_int(summary.get("pending")),
+        "leased": _nonnegative_int(summary.get("leased")),
+        "dead_letter": _nonnegative_int(summary.get("dead_letter")),
+        "unknown": _nonnegative_int(summary.get("unknown")),
+        "total": _nonnegative_int(summary.get("total")),
+    }
+
+
+def render_queue_ops(
+    client: DORAPIClient, organization_id: str | None, captured_at: str
+) -> None:
+    """Read-only queue and worker operations, fail-closed like every section."""
+    st.markdown("### Kø og workers")
+    if not organization_id:
+        st.warning("Kø-sektionen er ukendt: ingen aktiv organisation er valgt.")
+        return
+    try:
+        payload = fetch_queue_ops(client, organization_id)
+    except Exception:
+        st.warning("Kø-data kunne ikke hentes - sektionen er ukendt, ikke grøn.")
+        return
+
+    counts = summarize_queue_ops(payload.get("summary"))
+    columns = st.columns(5)
+    columns[0].metric("I kø (pending)", counts["pending"])
+    columns[1].metric("Under udførelse (leased)", counts["leased"])
+    columns[2].metric("Dødbog (dead letter)", counts["dead_letter"])
+    columns[3].metric("Ukendt status", counts["unknown"])
+    columns[4].metric("Beskeder i alt", counts["total"])
+
+    rows = queue_message_rows(payload.get("messages"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Der er ingen beskeder i organisationens kø endnu.")
+
+    st.markdown("#### Registrerede workers")
+    rows = worker_rows(payload.get("workers"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen workers registreret i organisationen.")
+
+    freshness = payload.get("worker_freshness")
+    if isinstance(freshness, Mapping):
+        st.caption(
+            f"Worker-friskhed: {freshness.get('status') or 'ukendt'} — "
+            f"{freshness.get('note') or ''}"
+        )
+    else:
+        st.caption("Worker-friskhed: ukendt (responsen manglede worker_freshness).")
+
+    st.caption(
+        f"Kilde: DOR kø-projektion (tenant-scopet, uden payloads og nøgler) · "
+        f"Senest hentet: {captured_at} · Seneste {QUEUE_ROW_LIMIT} beskeder"
+    )
+
+
 def render_evidence_chain(
     client: DORAPIClient,
     organization_id: str | None,
@@ -515,6 +651,8 @@ def render_command_center(
 
     render_evidence_chain(client, organization_id, executions, captured_at)
 
+    render_queue_ops(client, organization_id, captured_at)
+
     render_factory_ops(client, organization_id or "", captured_at)
 
     with st.expander("Datadækning og begrænsninger"):
@@ -522,11 +660,13 @@ def render_command_center(
             "Denne version viser verificerbare API- og database-healthchecks, "
             "pipeline-eksekveringer fra den aktive organisation, den seneste "
             "eksekverings evidence chain (korrelationsprojektion uden metadata-"
-            "payloads, med eksplicitte unlinked-gaps) samt fabrikens incidenter "
-            "og selvreparationskæde (diagnose, reparationsopdrag, uafhængig "
-            "verificering) fra de seneste milepæle. Alt er read-only og "
-            "tenant-scopet. Den viser endnu ikke et globalt hændelsesfeed, "
-            "individuelle agentjob, worker-heartbeats, køhistorik, audit-søgning "
-            "eller distribuerede traces. De eksisterende OperationsMetrics-"
-            "standardværdier er demo-fixtures og vises derfor ikke som live-tal."
+            "payloads, med eksplicitte unlinked-gaps), den durable kø og de "
+            "registrerede workers (uden payloads/nøgler; worker-friskhed er "
+            "ikke persisted og vises som navngivet gap) samt fabrikens "
+            "incidenter og selvreparationskæde (diagnose, reparationsopdrag, "
+            "uafhængig verificering) fra de seneste milepæle. Alt er read-only "
+            "og tenant-scopet. Den viser endnu ikke et globalt hændelsesfeed, "
+            "individuelle agentjob, audit-søgning eller distribuerede traces. "
+            "De eksisterende OperationsMetrics-standardværdier er demo-fixtures "
+            "og vises derfor ikke som live-tal."
         )
