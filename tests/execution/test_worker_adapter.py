@@ -594,6 +594,7 @@ def test_a_failing_delivery_that_inherits_the_red_base_is_accepted(
         "tests/rules/test_old.py::test_was_red"
     ]
 
+
 def test_a_passing_gate_never_runs_a_baseline(setup, plan) -> None:
     _, base, bin_dir, store, adapter = setup
     fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
