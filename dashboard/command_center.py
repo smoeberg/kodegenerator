@@ -24,6 +24,10 @@ FACTORY_ROW_LIMIT = 100
 INCIDENT_STATUSES = ("open", "acknowledged", "resolved")
 REPAIR_STATUSES = ("open", "verified", "rejected", "escalated")
 
+#: The evidence-chain section reads the redacted correlation projection and
+#: mirrors the endpoint's default page size.
+CORRELATION_EVENT_LIMIT = 200
+
 
 def summarize_executions(rows: list[dict[str, Any]]) -> dict[str, int]:
     """Derive deterministic headline counts from canonical execution summaries."""
@@ -227,6 +231,135 @@ def _mapping(payload: Any) -> Mapping[str, Any] | None:
     return payload if isinstance(payload, Mapping) else None
 
 
+# --------------------------------------------------------------------- #
+# Evidence chain (issue #348): the redacted correlation projection in the GUI
+# --------------------------------------------------------------------- #
+
+
+def fetch_correlation(
+    client: DORAPIClient, organization_id: str, workflow_id: str
+) -> dict[str, Any]:
+    """Fetch the tenant-scoped correlation projection for one workflow."""
+    payload = client.get(
+        f"/api/v1/execution/{workflow_id}/correlation",
+        params={"organization_id": organization_id, "limit": CORRELATION_EVENT_LIMIT},
+    )
+    if not isinstance(payload, Mapping):
+        raise DORAPIError(502, "correlation projection returned an invalid format", None)
+    return dict(payload)
+
+
+def correlation_event_rows(events: Any) -> list[dict[str, Any]]:
+    """Project redacted events into display rows, chain order kept.
+
+    The endpoint never exposes metadata payloads; this row projection reads
+    only the ten redacted contract keys. Missing values render as "—".
+    """
+    if not isinstance(events, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for event in events:
+        if not isinstance(event, Mapping):
+            rows.append({"#": "—", "Hændelse": "unknown", "Aktor": "—",
+                         "Tidspunkt": "—", "Korrelation": "—", "Kausalitet": "—"})
+            continue
+        rows.append(
+            {
+                "#": _display(event.get("sequence")),
+                "Hændelse": _display(event.get("event_type")),
+                "Aktor": _display(event.get("actor_id")),
+                "Tidspunkt": _display(event.get("timestamp")),
+                "Korrelation": _display(event.get("correlation_id")),
+                "Kausalitet": _display(event.get("causation_id")),
+            }
+        )
+    return rows
+
+
+def unlinked_gap_lines(unlinked: Any) -> list[str]:
+    """Name each source without an authoritative workflow edge, fail-closed."""
+    if not isinstance(unlinked, Mapping) or not unlinked:
+        return ["Kilder uden workflow-kant: ukendt (responsen manglede unlinked-sektionen)."]
+    return [
+        f"{name}: {reason}" for name, reason in sorted(unlinked.items())
+    ]
+
+
+def render_evidence_chain(
+    client: DORAPIClient,
+    organization_id: str | None,
+    executions: list[dict[str, Any]],
+    captured_at: str,
+) -> None:
+    """Read-only evidence chain for the most recent execution.
+
+    Fail-closed: without an organization, an execution, or a readable
+    projection the section reports "ukendt", never green.
+    """
+    st.markdown("### Evidence chain (seneste eksekvering)")
+    if not organization_id:
+        st.warning("Evidence chain er ukendt: ingen aktiv organisation er valgt.")
+        return
+    candidate = next(
+        (row for row in executions if isinstance(row, Mapping) and row.get("workflow_id")),
+        None,
+    )
+    if candidate is None:
+        st.info("Ingen eksekvering at følge i den aktive organisations pipeline.")
+        return
+    workflow_id = str(candidate["workflow_id"])
+
+    try:
+        payload = fetch_correlation(client, organization_id, workflow_id)
+    except Exception:
+        st.warning(
+            f"Evidence chain for {workflow_id} kunne ikke hentes - sektionen er "
+            "ukendt, ikke grøn."
+        )
+        return
+
+    workflow = payload.get("workflow")
+    if isinstance(workflow, Mapping):
+        state = _display(workflow.get("current_state"))
+        project = _display(workflow.get("project_name"))
+        gate = workflow.get("blocking_gate")
+        gate_text = "—"
+        if isinstance(gate, Mapping) and gate.get("gate_id"):
+            gate_text = f"{gate.get('gate_id')} ({_display(gate.get('decision'))})"
+        st.caption(
+            f"Projekt: {project} · Tilstand: {state} · Blocking gate: {gate_text}"
+        )
+
+    total = payload.get("total_recorded_events")
+    count = payload.get("event_count")
+    truncated = bool(payload.get("truncated"))
+    rows = correlation_event_rows(payload.get("events"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen hændelser registreret på workflowets aggregate endnu.")
+    if truncated:
+        st.warning(
+            f"Kæden er trunkeret: {count} af {total} hændelser vises "
+            f"(grænse {payload.get('limit') or CORRELATION_EVENT_LIMIT})."
+        )
+
+    st.markdown("#### Kilder uden autoritativ workflow-kant")
+    for line in unlinked_gap_lines(payload.get("unlinked")):
+        st.caption(line)
+
+    freshness = payload.get("freshness")
+    fetched_at = (
+        _display(freshness.get("fetched_at"))
+        if isinstance(freshness, Mapping)
+        else "—"
+    )
+    st.caption(
+        f"Kilde: DOR korrelationsprojektion (tenant-scopet, redigeret uden "
+        f"metadata-payloads) · Hentet: {fetched_at} · Siden vist: {captured_at}"
+    )
+
+
 def _render_service_state(label: str, payload: Any, *, expected: str) -> None:
     data = _mapping(payload)
     status = data.get("status") if data else None
@@ -380,14 +513,18 @@ def render_command_center(
 
     st.caption(f"Senest hentet: {captured_at} · Kilde: DOR API")
 
+    render_evidence_chain(client, organization_id, executions, captured_at)
+
     render_factory_ops(client, organization_id or "", captured_at)
 
     with st.expander("Datadækning og begrænsninger"):
         st.write(
             "Denne version viser verificerbare API- og database-healthchecks, "
-            "pipeline-eksekveringer fra den aktive organisation samt fabrikens "
-            "incidenter og selvreparationskæde (diagnose, reparationsopdrag, "
-            "uafhængig verificering) fra de seneste milepæle. Alt er read-only og "
+            "pipeline-eksekveringer fra den aktive organisation, den seneste "
+            "eksekverings evidence chain (korrelationsprojektion uden metadata-"
+            "payloads, med eksplicitte unlinked-gaps) samt fabrikens incidenter "
+            "og selvreparationskæde (diagnose, reparationsopdrag, uafhængig "
+            "verificering) fra de seneste milepæle. Alt er read-only og "
             "tenant-scopet. Den viser endnu ikke et globalt hændelsesfeed, "
             "individuelle agentjob, worker-heartbeats, køhistorik, audit-søgning "
             "eller distribuerede traces. De eksisterende OperationsMetrics-"

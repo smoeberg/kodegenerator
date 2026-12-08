@@ -1,11 +1,16 @@
 from dashboard.api_client import DORAPIError
 from dashboard.command_center import (
+    CORRELATION_EVENT_LIMIT,
     FACTORY_MILESTONE_LIMIT,
+    correlation_event_rows,
     factory_assignment_rows,
     factory_incident_rows,
+    fetch_correlation,
     fetch_factory_ops,
+    render_evidence_chain,
     summarize_executions,
     summarize_factory_ops,
+    unlinked_gap_lines,
 )
 
 
@@ -166,3 +171,133 @@ def test_fetch_factory_ops_caps_milestones_and_reports_failures_visibly():
     # The unreadable milestone is an explicit error, never silent or green.
     assert errors == ["incidenter for M1 kunne ikke hentes (HTTP 403)."]
     assert incidents == [] and assignments == []
+
+
+# --------------------------------------------------------------------- #
+# Evidence chain (issue #348): the redacted correlation projection
+# --------------------------------------------------------------------- #
+
+
+def _correlation_payload():
+    return {
+        "workflow": {
+            "workflow_id": "w-1",
+            "organization_id": "org-a",
+            "project_name": "correlation-chain",
+            "current_state": "awaiting_gate",
+            "task_total": 2,
+            "task_open": 1,
+            "blocking_gate": {"gate_id": "gate_requirements_approval",
+                              "decision": "pending"},
+        },
+        "events": [
+            {
+                "event_id": "e-1", "event_type": "WORKFLOW_CREATED",
+                "aggregate_id": "w-1", "aggregate_type": "workflow",
+                "actor_id": "alice", "timestamp": "2026-12-08T09:00:00+00:00",
+                "correlation_id": "corr-1", "causation_id": None,
+                "sequence": 1, "schema_version": "1.0",
+            },
+            {
+                "event_id": "e-2", "event_type": "WORKFLOW_STATE_CHANGED",
+                "aggregate_id": "w-1", "aggregate_type": "workflow",
+                "actor_id": "alice", "timestamp": "2026-12-08T09:01:00+00:00",
+                "correlation_id": "corr-1", "causation_id": "cause-1",
+                "sequence": 2, "schema_version": "1.0",
+            },
+        ],
+        "event_count": 2,
+        "total_recorded_events": 2,
+        "truncated": False,
+        "limit": 200,
+        "unlinked": {
+            "task_executions": "no authoritative workflow_id edge",
+            "artifacts": "project-keyed",
+        },
+        "freshness": {"source": "pipeline runtime snapshot + event store",
+                      "fetched_at": "2026-12-08T09:05:00+00:00"},
+    }
+
+
+def test_fetch_correlation_requests_tenant_scoped_projection_with_limit():
+    client = FakeFactoryClient(
+        {"/api/v1/execution/w-1/correlation": _correlation_payload()}
+    )
+
+    payload = fetch_correlation(client, "org-a", "w-1")
+
+    assert client.calls == [
+        ("/api/v1/execution/w-1/correlation",
+         {"organization_id": "org-a", "limit": CORRELATION_EVENT_LIMIT})
+    ]
+    assert payload["workflow"]["workflow_id"] == "w-1"
+
+
+def test_fetch_correlation_rejects_a_non_mapping_payload():
+    client = FakeFactoryClient({"/api/v1/execution/w-1/correlation": ["nope"]})
+
+    try:
+        fetch_correlation(client, "org-a", "w-1")
+    except DORAPIError:
+        pass
+    else:
+        raise AssertionError("invalid correlation format was accepted")
+
+
+def test_correlation_event_rows_show_chain_order_and_missing_values():
+    rows = correlation_event_rows(_correlation_payload()["events"])
+
+    assert [row["#"] for row in rows] == ["1", "2"]
+    assert rows[0]["Korrelation"] == "corr-1"
+    assert rows[0]["Kausalitet"] == "—"  # None renders as an explicit dash
+    assert rows[1]["Kausalitet"] == "cause-1"
+
+
+def test_correlation_event_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_event_rows(None) == []
+    rows = correlation_event_rows([None, "garbage"])
+    assert [row["Hændelse"] for row in rows] == ["unknown", "unknown"]
+
+
+def test_unlinked_gaps_are_named_with_their_reasons():
+    lines = unlinked_gap_lines(_correlation_payload()["unlinked"])
+
+    assert lines == [
+        "artifacts: project-keyed",
+        "task_executions: no authoritative workflow_id edge",
+    ]
+
+
+def test_unlinked_gaps_fail_closed_when_section_is_missing():
+    lines = unlinked_gap_lines(None)
+    assert lines == [
+        "Kilder uden workflow-kant: ukendt (responsen manglede unlinked-sektionen)."
+    ]
+
+
+def test_render_evidence_chain_requires_an_organization():
+    client = FakeFactoryClient({})
+    render_evidence_chain(client, "", [{"workflow_id": "w-1"}], "2026-12-08")
+
+    assert client.calls == []  # fail-closed: nothing requested, nothing shown
+
+
+def test_render_evidence_chain_without_executions_requests_nothing():
+    client = FakeFactoryClient({})
+    render_evidence_chain(client, "org-a", [], "2026-12-08")
+
+    assert client.calls == []
+
+
+def test_render_evidence_chain_reports_unreadable_projections_visibly():
+    client = FakeFactoryClient(
+        {}, failures={"/api/v1/execution/w-1/correlation"}
+    )
+    render_evidence_chain(
+        client, "org-a", [{"workflow_id": "w-1"}], "2026-12-08"
+    )
+
+    assert client.calls == [
+        ("/api/v1/execution/w-1/correlation",
+         {"organization_id": "org-a", "limit": CORRELATION_EVENT_LIMIT})
+    ]

@@ -43,8 +43,8 @@ def test_coverage_summary_is_derived_from_classifications() -> None:
     }
     assert coverage["summary"] == {
         "total": 166,
-        "covered": 97,
-        "planned": 27,
+        "covered": 98,
+        "planned": 26,
         "internal": 42,
     }
 
