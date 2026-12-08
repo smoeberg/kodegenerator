@@ -1,0 +1,45 @@
+# Observability sources: where each runtime path can be read
+
+Issue #348, deliverable 1. This inventory states, for every persisted runtime
+path, which endpoint exposes it, how it is tenant-scoped, how fresh it is, and
+whether an authoritative edge joins it to a workflow. The correlation
+projection (`GET /api/v1/execution/{workflow_id}/correlation`) is built only
+from sources marked **linked**; sources marked **gap** or **partial** are
+named honestly in its `unlinked` section and are never guessed together.
+
+House rule (issue #348, principle 2): no new event source, event bus, or
+synthetic join is introduced to close a gap below. Each gap needs a
+documented design and a separate approval before it is bridged.
+
+## Inventory
+
+| Kilde (tabel/domæne) | Eksponerende endpoint | Tenant-scope | Freshness | Korrelationskant |
+| --- | --- | --- | --- | --- |
+| Pipeline-tilstand (WorkflowModel + registry snapshot, `PipelineRuntimeStateModel`) | `GET /api/v1/execution`, `GET /api/v1/execution/{workflow_id}`, `GET /pipeline/{workflow_id}/status` | `organization_id` på workflow-kontekst; registry er én instans pr. tenant | Live snapshot fra orchestratoren (API og worker deler persistert state) | **linked** (workflow.id er nøglen) |
+| Event chain (`EventModel` med `correlation_id`/`causation_id`/`sequence`) | `GET /api/v1/execution/{workflow_id}/correlation` (redigeret projektion, ingen metadata); realtid: `GET /api/v1/execution/events/{workflow_id}` (SSE) og WS | Tenant-filtreret via `EventStore.for_aggregate(aggregate_id, organization_id)`; RLS på PostgreSQL | Append-only ved skrivning; læsning er live | **linked** via `aggregate_id = workflow_id` |
+| Task execution receipts (`TaskExecutionModel`, `TaskExecutionReceipt`) | Execution- og factory-run endpoints (`/api/v1/factory/.../execution-receipts`) | Tenant-scopet pr. endpoint | Ved receipt-append | **gap**: ingen autoritativ `workflow_id`-kant på receipts (payload-baseret, ikke authoritative) |
+| Agent logs (`agent_logs`, content-adresseret) | `GET/PUT /api/v1/factory/organizations/{org}/agent-logs/{digest}` | Tenant-scopet pr. endpoint | Ved log-upload | **gap**: content-adresseret, ikke workflow-keyed |
+| Artifacts (`ArtifactAcceptanceModel`, `DeliveryCertificateModel`) | `POST/GET /api/v1/control-plane/artifact-acceptances`, `POST/GET /api/v1/control-plane/delivery-certificates` | Tenant-scopet pr. endpoint | Ved acceptance/certificering | **gap**: project-keyed, ikke workflow-keyed |
+| Gate decisions (workflow-snapshot) | `GET /api/v1/execution/{workflow_id}/gates`, blocking gate i overview/correlation | Tenant-scopet via workflow | Live snapshot | **partial**: beslutninger ses via workflow-snapshotets `blocking_gate`, ikke som selvstændig decision-feed |
+| Factory-kæden (milepæle, run logs, incidents, diagnoser, reparationsopdrag, verifikation) | `/api/v1/factory/organizations/{org}/milestones/...`, `.../incidents`, `.../diagnoses`, `.../repair-assignments` | Eksplicit `organization_id` i path + RLS | Ved hver append (migration 043/044) | **linked** (#387/#389/#391): execution receipt → incident → diagnosis → assignment → verificering i samme transaktion |
+| Kø og worker-hjerteslag (`WorkUnitModel`, worker identity/leases) | `/api/v1/swarm/workers/claim|complete|heartbeat`, `/api/v1/swarm/ops/*`, `GET /api/v1/swarm/events/{project_id}` | Tenant-scopet (database-kø er organisation-gated) | Lease/heartbeat-perioder | **gap** (ikke workflow-keyed pr. i dag); worker heartbeats/leases er et restende #348-lag |
+| Governing LLM-kald (`GovernedLLMCallModel`) | Ingen dedikeret GUI-endpoint (backend/diagnostik) | Tenant-scopet | Ved kald | **gap**: ikke eksponeret i GUI-projektionen endnu |
+| Enterprise audit | Audit-endpoints (admin) | Tenant-scopet | Append-only | **partial**: auditstrøm er global, ikke joinet pr. workflow i projektionen |
+
+## The correlation endpoint's contract
+
+`GET /api/v1/execution/{workflow_id}/correlation?organization_id={org}&limit={n}`
+returns, fail-closed:
+
+- `workflow`: the authoritative pipeline snapshot (id, organization, project,
+  state, timestamps, task counts, blocking gate).
+- `events`: the tenant-scoped, sequence-ordered event chain with
+  `event_id`, `event_type`, `aggregate_id`, `aggregate_type`, `actor_id`,
+  `timestamp`, `correlation_id`, `causation_id`, `sequence`,
+  `schema_version` — never the metadata payload.
+- `unlinked`: the sources above without an authoritative edge, each with its
+  reason.
+- `freshness`: source identity and `fetched_at`.
+
+Fail-closed semantics: non-member → 403, unknown or cross-tenant workflow →
+404 ("Pipeline not found"), no silent empty results.

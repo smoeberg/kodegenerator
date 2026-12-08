@@ -158,7 +158,10 @@ class PipelineOrchestrator:
             return None
         try:
             return getter(None, workflow_id)  # context may be unknown here
-        except TypeError:
+        except (TypeError, AttributeError):
+            # AttributeError: the runtime requires an organization context, so
+            # the unknown-context fallback must fail closed (return None) and
+            # let callers surface "not found" instead of a server error.
             try:
                 return getter(workflow_id)
             except Exception:

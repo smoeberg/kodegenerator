@@ -1,0 +1,220 @@
+"""The execution correlation projection follows one workflow's evidence chain.
+
+Issue #348 deliverable 2: a read-only correlation endpoint that joins the
+authoritative pipeline snapshot with the tenant-scoped, sequence-ordered
+event chain, without ever exposing event metadata payloads. Sources without
+an authoritative edge to the workflow are named as gaps, never guessed.
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api.auth import User, get_current_active_user
+from api.dependencies import get_dor
+from api.endpoints import execution_overview
+from domain.actor import Actor, ActorType
+from domain.event import Event, EventType
+from domain.organization import Organization
+from infrastructure.persistence.repositories import EventStore
+from runtime.core import DORRuntime
+from runtime.pipeline_registry import get_pipeline_registry, reset_pipeline_registry
+from tests.kravspec_fixtures import ready_yaml
+
+_REQUIREMENTS = ready_yaml(
+    """
+project_name: correlation-chain
+project_description: prove the execution correlation projection
+requirements:
+  - id: REQ-001
+    description: follow one evidence chain
+    acceptance_criteria:
+      - the chain is tenant-scoped and never leaks event payloads
+"""
+)
+
+USERS = {
+    "alice": User(username="alice", organization_id="org-a", full_name="alice"),
+    "bob": User(username="bob", organization_id="org-b", full_name="bob"),
+}
+
+
+def _runtime(tmp_path, monkeypatch) -> DORRuntime:
+    database_url = f"sqlite:///{tmp_path / 'correlation.db'}"
+    monkeypatch.setenv("DOR_ENV", "development")
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("DOR_PIPELINE_DATABASE_URL", database_url)
+    monkeypatch.setenv("DOR_QUEUE_BACKEND", "database")
+    monkeypatch.delenv("DOR_PIPELINE_STATE_ORGANIZATION_ID", raising=False)
+    reset_pipeline_registry()
+    runtime = DORRuntime(database_url)
+    runtime.boot()
+    return runtime
+
+
+def _seed_identity(runtime: DORRuntime) -> None:
+    for organization_id in ("org-a", "org-b"):
+        runtime.create_organization(
+            Organization(id=organization_id, name=organization_id)
+        )
+    runtime.register_actor(
+        Actor(id="alice", type=ActorType.HUMAN, identity="alice"),
+        organization_id="org-a",
+    )
+    runtime.register_actor(
+        Actor(id="bob", type=ActorType.HUMAN, identity="bob"),
+        organization_id="org-b",
+    )
+
+
+def _seed_events(runtime: DORRuntime, workflow_id: str, count: int = 3) -> None:
+    with runtime.database.session("org-a") as session:
+        store = EventStore(session)
+        for index in range(count):
+            store.append(
+                Event(
+                    event_type=EventType.WORKFLOW_STATE_CHANGED,
+                    aggregate_id=workflow_id,
+                    aggregate_type="workflow",
+                    organization_id="org-a",
+                    actor_id="alice",
+                    correlation_id=f"corr-{workflow_id[:8]}",
+                    causation_id=f"cause-{index}",
+                    metadata={"payload": f"secret-{index}"},
+                )
+            )
+        session.commit()
+
+
+def _chain(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path, monkeypatch)
+    _seed_identity(runtime)
+    workflow_id = get_pipeline_registry(
+        runtime, organization_id="org-a"
+    ).orchestrator.start_pipeline(
+        _REQUIREMENTS,
+        organization_id="org-a",
+        created_by="alice",
+    )
+    _seed_events(runtime, workflow_id)
+    return runtime, workflow_id
+
+
+def _client(runtime: DORRuntime, username: str) -> TestClient:
+    app = FastAPI()
+    app.include_router(execution_overview.router)
+    app.dependency_overrides[get_dor] = lambda: runtime
+    app.dependency_overrides[get_current_active_user] = lambda: USERS[username]
+    return TestClient(app)
+
+
+def _correlation(client: TestClient, workflow_id: str, organization_id: str, **params):
+    query = {"organization_id": organization_id, **params}
+    return client.get(f"/api/v1/execution/{workflow_id}/correlation", params=query)
+
+
+def test_the_correlation_chain_is_green_for_the_owning_organization(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    response = _correlation(client, workflow_id, "org-a")
+
+    assert response.status_code == 200
+    body = response.json()
+    workflow = body["workflow"]
+    assert workflow["workflow_id"] == workflow_id
+    assert workflow["organization_id"] == "org-a"
+    assert workflow["project_name"] == "correlation-chain"
+    assert workflow["current_state"]
+    assert isinstance(workflow["blocking_gate"], dict) or workflow["blocking_gate"] is None
+    assert body["event_count"] == 3
+    assert body["total_recorded_events"] == 3
+    assert body["truncated"] is False
+    sequences = [event["sequence"] for event in body["events"]]
+    assert sequences == sorted(sequences)
+    assert [event["correlation_id"] for event in body["events"]] == [
+        f"corr-{workflow_id[:8]}"
+    ] * 3
+    assert [event["causation_id"] for event in body["events"]] == [
+        "cause-0",
+        "cause-1",
+        "cause-2",
+    ]
+    assert body["freshness"]["fetched_at"]
+
+
+def test_the_projection_never_exposes_event_metadata_payloads(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    for event in body["events"]:
+        assert "metadata" not in event
+    assert "secret-0" not in str(body)
+
+
+def test_a_cross_tenant_workflow_is_not_found(tmp_path, monkeypatch) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "bob")
+
+    response = _correlation(client, workflow_id, "org-b")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Pipeline not found"
+
+
+def test_a_non_member_of_the_organization_is_forbidden(tmp_path, monkeypatch) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "bob")
+
+    response = _correlation(client, workflow_id, "org-a")
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Organization access denied"
+
+
+def test_an_unknown_workflow_is_not_found(tmp_path, monkeypatch) -> None:
+    runtime, _ = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    response = _correlation(client, "workflow-missing", "org-a")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Pipeline not found"
+
+
+def test_the_chain_is_truncated_at_the_requested_limit(tmp_path, monkeypatch) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a", limit=2).json()
+
+    assert body["event_count"] == 2
+    assert body["total_recorded_events"] == 3
+    assert body["truncated"] is True
+    assert len(body["events"]) == 2
+
+
+def test_unlinked_sources_are_named_as_explicit_gaps(tmp_path, monkeypatch) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    unlinked = body["unlinked"]
+    assert set(unlinked) == {"task_executions", "agent_logs", "artifacts", "decisions"}
+    assert all(unlinked.values())
+
+
+def test_the_limit_rejects_out_of_range_requests(tmp_path, monkeypatch) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    assert _correlation(client, workflow_id, "org-a", limit=0).status_code == 422
+    assert _correlation(client, workflow_id, "org-a", limit=501).status_code == 422

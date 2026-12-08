@@ -1,5 +1,5 @@
 {
-  "count": 165,
+  "count": 166,
   "endpoints": [
     {
       "method": "GET",
@@ -616,6 +616,15 @@
       "module": "api.endpoints.execution",
       "name": "advance_execution",
       "path": "/api/v1/execution/{workflow_id}/advance",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.execution_overview",
+      "name": "get_execution_correlation",
+      "path": "/api/v1/execution/{workflow_id}/correlation",
       "tags": [
         "execution"
       ]
