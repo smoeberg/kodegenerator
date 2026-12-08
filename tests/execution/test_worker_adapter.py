@@ -243,7 +243,7 @@ def test_delivered_package_is_committed_attested_and_logged(setup, plan) -> None
     log = store.get(result.log_reference)
     assert log["status"] == "delivered" and "src/rules/store.py" in log["diff"]
     assert log["context_packet"]["work_package"]["logical_task_id"] == "module-rules"
-    assert len(log["stream"]) == 2
+    assert len(log["stream"]) == 3
     assert log["stdout"].splitlines() == log["stream"]
     assert log["stdout"].endswith("\n")
     assert log["stderr"] == ""
