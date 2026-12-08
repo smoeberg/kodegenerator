@@ -17,6 +17,13 @@ from dashboard.api_client import DORAPIClient, DORAPIError
 _TERMINAL_STATES = {"released", "failed", "cancelled"}
 _ATTENTION_ACTIONS = {"human_decision", "rejected"}
 
+#: The factory operations section reads only authoritative, tenant-scoped
+#: endpoints and caps how many milestones it inspects per refresh.
+FACTORY_MILESTONE_LIMIT = 10
+FACTORY_ROW_LIMIT = 100
+INCIDENT_STATUSES = ("open", "acknowledged", "resolved")
+REPAIR_STATUSES = ("open", "verified", "rejected", "escalated")
+
 
 def summarize_executions(rows: list[dict[str, Any]]) -> dict[str, int]:
     """Derive deterministic headline counts from canonical execution summaries."""
@@ -50,6 +57,172 @@ def _nonnegative_int(value: Any) -> int:
         return 0
 
 
+def _status_counts(
+    rows: list[dict[str, Any]], statuses: tuple[str, ...]
+) -> dict[str, int]:
+    """Deterministic status counts; unknown values never inflate a known one."""
+    counts = {status: 0 for status in statuses}
+    unknown = 0
+    for row in rows:
+        if not isinstance(row, Mapping):
+            unknown += 1
+            continue
+        status = str(row.get("status") or "unknown").strip().lower()
+        if status in counts:
+            counts[status] += 1
+        else:
+            unknown += 1
+    return {**counts, "unknown": unknown}
+
+
+def summarize_factory_ops(
+    incidents: list[dict[str, Any]], assignments: list[dict[str, Any]]
+) -> dict[str, int]:
+    """Derive deterministic headline counts for the factory ops section."""
+    incident_counts = _status_counts(incidents, INCIDENT_STATUSES)
+    assignment_counts = _status_counts(assignments, REPAIR_STATUSES)
+    verified = [
+        row
+        for row in assignments
+        if isinstance(row, Mapping)
+        and row.get("status") == "verified"
+        and row.get("evidence_receipt_id")
+    ]
+    return {
+        "incidents": len(incidents),
+        **{f"incidents_{status}": incident_counts[status] for status in INCIDENT_STATUSES},
+        "incidents_unknown": incident_counts["unknown"],
+        "assignments": len(assignments),
+        **{
+            f"assignments_{status}": assignment_counts[status]
+            for status in REPAIR_STATUSES
+        },
+        "assignments_unknown": assignment_counts["unknown"],
+        "verified_with_evidence": len(verified),
+    }
+
+
+def _display(value: Any) -> str:
+    text = str(value or "").strip()
+    return text or "—"
+
+
+def factory_incident_rows(
+    incidents: list[dict[str, Any]], *, limit: int = 25
+) -> list[dict[str, str]]:
+    """Display rows for incidents, newest first, every cell explicit."""
+    valid = [
+        row
+        for row in incidents
+        if isinstance(row, Mapping) and row.get("registered_at")
+    ]
+    valid.sort(key=lambda row: str(row.get("registered_at")), reverse=True)
+    return [
+        {
+            "Incident": _display(row.get("incident_id"))[:16],
+            "Milepæl": _display(row.get("milestone_id")),
+            "Stadie": _display(row.get("stage")),
+            "Status": _display(row.get("status")),
+            "Resume": _display(row.get("summary")),
+            "Registreret": _display(row.get("registered_at")),
+        }
+        for row in valid[: max(0, limit)]
+    ]
+
+
+def factory_assignment_rows(
+    assignments: list[dict[str, Any]], *, limit: int = 25
+) -> list[dict[str, str]]:
+    """Display rows for repair assignments, newest first."""
+    valid = [
+        row
+        for row in assignments
+        if isinstance(row, Mapping) and row.get("created_at")
+    ]
+    valid.sort(key=lambda row: str(row.get("created_at")), reverse=True)
+    return [
+        {
+            "Opdrag": _display(row.get("assignment_id"))[:16],
+            "Milepæl": _display(row.get("milestone_id")),
+            "Stadie": _display(row.get("stage")),
+            "Status": _display(row.get("status")),
+            "Reparatør": _display(row.get("repair_producer")),
+            "Verificerer": _display(row.get("verifier_producer")),
+            "Evidens": _display(row.get("evidence_receipt_id")),
+            "Oprettet": _display(row.get("created_at")),
+        }
+        for row in valid[: max(0, limit)]
+    ]
+
+
+def fetch_factory_ops(
+    client: DORAPIClient, organization_id: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Read incidents and repair assignments for the org's recent milestones.
+
+    Read-only and tenant-scoped by construction: every path is under the
+    organization's own factory scope. A milestone whose data cannot be
+    read is reported as an error and skipped - its absence must be
+    visible, never rendered as green.
+    """
+    base = f"/api/v1/factory/organizations/{organization_id}"
+    errors: list[str] = []
+    milestones: list[dict[str, Any]] = []
+    try:
+        payload = client.get(f"{base}/milestones")
+        listed = payload.get("milestones") if isinstance(payload, Mapping) else None
+        if isinstance(listed, list):
+            milestones = [dict(row) for row in listed if isinstance(row, Mapping)]
+        else:
+            errors.append("Milepælslisten returnerede et ugyldigt format.")
+    except DORAPIError as exc:
+        errors.append(f"Milepælslisten kunne ikke hentes (HTTP {exc.status_code}).")
+    except Exception:
+        errors.append("Milepælslisten kunne ikke hentes.")
+
+    milestones.sort(key=lambda row: str(row.get("updated_at") or ""), reverse=True)
+    incidents: list[dict[str, Any]] = []
+    assignments: list[dict[str, Any]] = []
+    for milestone in milestones[:FACTORY_MILESTONE_LIMIT]:
+        milestone_id = str(milestone.get("milestone_id") or "").strip()
+        if not milestone_id:
+            continue
+        for path, bucket, label in (
+            (
+                f"{base}/milestones/{milestone_id}/incidents",
+                incidents,
+                "incidenter",
+            ),
+            (
+                f"{base}/milestones/{milestone_id}/repair-assignments",
+                assignments,
+                "reparationsopdrag",
+            ),
+        ):
+            try:
+                payload = client.get(path, params={"limit": FACTORY_ROW_LIMIT})
+                key = "incidents" if bucket is incidents else "repair_assignments"
+                listed = (
+                    payload.get(key) if isinstance(payload, Mapping) else None
+                )
+                if isinstance(listed, list):
+                    bucket.extend(
+                        dict(row) for row in listed if isinstance(row, Mapping)
+                    )
+                else:
+                    errors.append(
+                        f"{label} for {milestone_id} returnerede et ugyldigt format."
+                    )
+            except DORAPIError as exc:
+                errors.append(
+                    f"{label} for {milestone_id} kunne ikke hentes "
+                    f"(HTTP {exc.status_code})."
+                )
+            except Exception:
+                errors.append(f"{label} for {milestone_id} kunne ikke hentes.")
+    return incidents, assignments, errors
+
+
 def _mapping(payload: Any) -> Mapping[str, Any] | None:
     return payload if isinstance(payload, Mapping) else None
 
@@ -66,7 +239,66 @@ def _render_service_state(label: str, payload: Any, *, expected: str) -> None:
 
 
 @st.fragment(run_every="15s")
-def render_command_center(client: DORAPIClient) -> None:
+def render_factory_ops(
+    client: DORAPIClient, organization_id: str, captured_at: str
+) -> None:
+    """Read-only factory operations: incidents and the self-repair chain.
+
+    Every value names its source and freshness; an unreadable milestone
+    is shown as an error, never as green.
+    """
+    st.markdown("### Fabrik: incidenter og selvreparation")
+    if not organization_id:
+        st.warning(
+            "Fabrik-sektionen er ukendt: ingen aktiv organisation er valgt."
+        )
+        return
+    try:
+        incidents, assignments, errors = fetch_factory_ops(client, organization_id)
+    except Exception:
+        st.warning("Fabrik-data kunne ikke hentes - sektionen er ukendt, ikke grøn.")
+        return
+
+    counts = summarize_factory_ops(incidents, assignments)
+    columns = st.columns(5)
+    columns[0].metric("Åbne incidenter", counts["incidents_open"])
+    columns[1].metric("Anerkendte", counts["incidents_acknowledged"])
+    columns[2].metric("Løste", counts["incidents_resolved"])
+    columns[3].metric("Åbne opdrag", counts["assignments_open"])
+    columns[4].metric(
+        "Verificerede med evidens", counts["verified_with_evidence"]
+    )
+    if counts["incidents_unknown"] or counts["assignments_unknown"]:
+        st.warning(
+            f"{counts['incidents_unknown'] + counts['assignments_unknown']} "
+            "rækker har ukendt status og tælles ikke som grønne."
+        )
+
+    st.markdown("#### Incidenter")
+    rows = factory_incident_rows(incidents)
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen incidenter registreret på de seneste milepæle.")
+
+    st.markdown("#### Reparationsopdrag")
+    rows = factory_assignment_rows(assignments)
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen reparationsopdrag registreret på de seneste milepæle.")
+
+    for error in errors:
+        st.warning(error)
+    st.caption(
+        f"Kilde: DOR API (tenant-scopede factory-endpoints) · Senest hentet: "
+        f"{captured_at} · Seneste {FACTORY_MILESTONE_LIMIT} milepæle"
+    )
+
+
+def render_command_center(
+    client: DORAPIClient, organization_id: str | None = None
+) -> None:
     """Render a read-only, auto-refreshing operational overview."""
     st.markdown('<div class="eyebrow">DOR / OPERATIONS</div>', unsafe_allow_html=True)
     st.title("DOR Command Center")
@@ -148,12 +380,16 @@ def render_command_center(client: DORAPIClient) -> None:
 
     st.caption(f"Senest hentet: {captured_at} · Kilde: DOR API")
 
+    render_factory_ops(client, organization_id or "", captured_at)
+
     with st.expander("Datadækning og begrænsninger"):
         st.write(
-            "Denne første version viser verificerbare API- og database-healthchecks "
-            "samt pipeline-eksekveringer fra den aktive organisation. Den viser endnu "
-            "ikke et globalt hændelsesfeed, individuelle agentjob, worker-heartbeats, "
-            "køhistorik, audit-søgning eller distribuerede traces. De eksisterende "
-            "OperationsMetrics-standardværdier er demo-fixtures og vises derfor ikke "
-            "som live-tal."
+            "Denne version viser verificerbare API- og database-healthchecks, "
+            "pipeline-eksekveringer fra den aktive organisation samt fabrikens "
+            "incidenter og selvreparationskæde (diagnose, reparationsopdrag, "
+            "uafhængig verificering) fra de seneste milepæle. Alt er read-only og "
+            "tenant-scopet. Den viser endnu ikke et globalt hændelsesfeed, "
+            "individuelle agentjob, worker-heartbeats, køhistorik, audit-søgning "
+            "eller distribuerede traces. De eksisterende OperationsMetrics-"
+            "standardværdier er demo-fixtures og vises derfor ikke som live-tal."
         )

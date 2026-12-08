@@ -382,7 +382,7 @@ def main() -> None:
         if admin_status is not True:
             _render_admin_denied(admin_status)
             return
-        render_command_center(client)
+        render_command_center(client, organization_id)
         return
 
     if nav in WORK_NAV and not organization_id:
