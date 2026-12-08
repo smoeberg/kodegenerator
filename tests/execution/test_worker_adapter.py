@@ -566,7 +566,7 @@ def test_a_failing_delivery_that_inherits_the_red_base_is_accepted(
 ) -> None:
     _, base, bin_dir, store, adapter = setup
     fake_agent(bin_dir, "claude", CLAUDE_WRITES_RULES)
-    tail = "FAILED tests/rules/test_old.py::test_was_red - AssertionError\\n"
+    tail = "FAILED tests/rules/test_old.py::test_was_red - AssertionError\n"
     seen: list[Path] = []
 
     def runner(root):
