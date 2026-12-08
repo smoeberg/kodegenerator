@@ -37,6 +37,7 @@ class TaskExecutionRequest:
     payload: dict[str, Any] = field(default_factory=dict)
     resource_id: str | None = None
     resource_organization_id: str | None = None
+    workflow_id: str | None = None
 
     def __post_init__(self) -> None:
         required = {
@@ -50,6 +51,12 @@ class TaskExecutionRequest:
             raise ValueError("TaskExecutionRequest requires non-empty canonical identifiers")
         if self.resource_id is not None and self.resource_organization_id is None:
             raise ValueError("resource_organization_id is required when resource_id is set")
+        if self.workflow_id is not None and (
+            not self.workflow_id
+            or self.workflow_id.strip() != self.workflow_id
+            or any(char.isspace() for char in self.workflow_id)
+        ):
+            raise ValueError("workflow_id must be a non-empty canonical identifier when set")
 
 
 @dataclass
@@ -68,6 +75,7 @@ class TaskExecutionReceipt:
     error_message: str | None = None
     resource_id: str | None = None
     resource_organization_id: str | None = None
+    workflow_id: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 

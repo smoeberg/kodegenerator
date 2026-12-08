@@ -41,6 +41,7 @@ class TaskExecutionRepository:
                 error_message=receipt.error_message,
                 resource_id=receipt.resource_id,
                 resource_organization_id=receipt.resource_organization_id,
+                workflow_id=receipt.workflow_id,
                 created_at=receipt.created_at,
                 updated_at=receipt.updated_at,
             )
@@ -78,6 +79,7 @@ class TaskExecutionRepository:
             error_message=row.error_message,
             resource_id=row.resource_id,
             resource_organization_id=row.resource_organization_id,
+            workflow_id=row.workflow_id,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )

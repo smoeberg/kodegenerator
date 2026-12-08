@@ -10,6 +10,7 @@ from dashboard.command_center import (
     authority_grant_rows,
     correlation_event_rows,
     correlation_queue_rows,
+    correlation_receipt_rows,
     event_feed_rows,
     factory_assignment_rows,
     factory_incident_rows,
@@ -784,3 +785,33 @@ def test_render_queue_ops_reports_unreadable_projections_visibly():
         ("/api/v1/execution/queue",
          {"organization_id": "org-a", "limit": QUEUE_ROW_LIMIT})
     ]
+
+
+def test_correlation_receipt_rows_project_the_workflows_receipts():
+    receipts = {
+        "executions": [
+            {
+                "execution_id": "exec-linked", "task_type": "code",
+                "capability_id": "pipeline.code", "status": "succeeded",
+                "actor_id": "actor-1", "error_code": None,
+                "created_at": "2026-12-08T09:30:00+00:00",
+                "updated_at": "2026-12-08T09:31:00+00:00",
+            },
+            None,
+            "garbage",
+        ],
+        "receipt_count": 3,
+    }
+
+    rows = correlation_receipt_rows(receipts)
+
+    assert [row["Eksekvering"] for row in rows] == [
+        "exec-linked", "unknown", "unknown",
+    ]
+    assert rows[0]["Status"] == "succeeded"
+
+
+def test_correlation_receipt_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_receipt_rows(None) == []
+    assert correlation_receipt_rows("garbage") == []
+    assert correlation_receipt_rows({}) == []

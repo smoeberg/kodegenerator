@@ -81,6 +81,7 @@ class PipelineIntegration:
             task_type=task_type,
             capability_id=f"pipeline.{task_type}",
             payload=payload or {},
+            workflow_id=workflow_id,
         )
         result = self._task_execution_service.execute(principal, request)
         return {"execution_id": result.execution_id, "status": result.status}
