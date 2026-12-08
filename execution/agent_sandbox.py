@@ -89,8 +89,10 @@ def _sandbox_command(
         )):
             continue
         _add_parent_directories(command, resolved, known)
+        if str(resolved) not in known:
+            command.extend(("--dir", str(resolved)))
+            known.add(str(resolved))
         command.extend(("--ro-bind", str(resolved), str(resolved)))
-        known.add(str(resolved))
 
     # Minimal network configuration and TLS trust; do not bind the host's
     # /etc tree, which may contain machine-specific credentials/configuration.
