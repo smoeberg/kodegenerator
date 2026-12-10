@@ -17,6 +17,8 @@ from dashboard.command_center import (
     evidence_workflow_candidates,
     select_evidence_workflow,
     event_feed_rows,
+    event_trend_rows,
+    execution_state_options,
     factory_assignment_rows,
     factory_incident_rows,
     fetch_alerts,
@@ -25,6 +27,7 @@ from dashboard.command_center import (
     fetch_event_feed,
     fetch_factory_ops,
     fetch_queue_ops,
+    filter_executions,
     queue_message_rows,
     render_alerts,
     render_authority,
@@ -66,6 +69,67 @@ def test_summary_handles_empty_and_unknown_states():
         "workflows": 0, "active": 0, "attention": 0, "failed": 0, "open_tasks": 0,
     }
     assert summarize_executions([{"current_state": None}])["active"] == 1
+
+
+def test_execution_state_options_are_distinct_and_sorted():
+    rows = [
+        {"current_state": "running"},
+        {"current_state": "failed"},
+        {"current_state": "running"},
+        {"current_state": None},
+        None,
+    ]
+
+    assert execution_state_options(rows) == ["failed", "running"]
+    assert execution_state_options([]) == []
+    assert execution_state_options(None) == []
+
+
+def test_executions_can_be_filtered_by_state():
+    rows = [
+        {"workflow_id": "w-1", "current_state": "running"},
+        {"workflow_id": "w-2", "current_state": "failed"},
+        None,
+    ]
+
+    assert filter_executions(rows, "failed") == [rows[1]]
+    assert filter_executions(rows, "alle") == [rows[0], rows[1]]
+    assert filter_executions(rows, None) == [rows[0], rows[1]]
+    assert filter_executions(rows, "unknown-state") == []
+    assert filter_executions(None, "failed") == []
+
+
+def test_event_trends_aggregate_per_day_with_failure_signals():
+    events = [
+        {"event_id": "e-1", "event_type": "WORKFLOW_CREATED",
+         "timestamp": "2026-12-08T09:00:00+00:00"},
+        {"event_id": "e-2", "event_type": "WORKFLOW_FAILED",
+         "timestamp": "2026-12-08T10:00:00+00:00"},
+        {"event_id": "e-3", "event_type": "AUTHORIZATION_DENIED",
+         "timestamp": "2026-12-08T10:30:00+00:00"},
+        {"event_id": "e-4", "event_type": "POLICY_VIOLATED",
+         "timestamp": "2026-12-07T08:00:00+00:00"},
+        {"event_id": "e-5", "event_type": "TASK_FAILED",
+         "timestamp": "not-a-timestamp"},
+        None,
+    ]
+
+    rows = event_trend_rows(events)
+
+    assert rows == [
+        {"Dag": "ukendt", "Hændelser": 1, "Fejlede": 1, "Nægtede": 0,
+         "Policybrud": 0},
+        {"Dag": "2026-12-08", "Hændelser": 3, "Fejlede": 1, "Nægtede": 1,
+         "Policybrud": 0},
+        {"Dag": "2026-12-07", "Hændelser": 1, "Fejlede": 0, "Nægtede": 0,
+         "Policybrud": 1},
+    ]
+
+
+def test_event_trends_fail_closed_on_unexpected_shapes():
+    assert event_trend_rows(None) == []
+    assert event_trend_rows("garbage") == []
+    assert event_trend_rows([]) == []
 
 def test_factory_ops_summary_counts_known_statuses_and_unknowns():
     incidents = [
