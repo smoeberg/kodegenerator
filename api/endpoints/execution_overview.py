@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from collections.abc import Mapping
 from typing import Any
@@ -12,7 +14,7 @@ from sqlalchemy import func, select, tuple_
 from api.auth import User, get_current_active_user
 from api.dependencies import get_dor
 from api.endpoints.pipeline import _pipeline_context, _workflow_for_organization
-from domain.agent_job import AgentJobRecord
+from domain.agent_job import AgentJobRecord, AgentJobStatus
 from domain.event import EventType
 from infrastructure.persistence.artifact_acceptance_models import (
     ArtifactAcceptanceModel,
@@ -50,6 +52,13 @@ _UNLINKED_SOURCES: dict[str, str] = {
     ),
 }
 
+# Task budget (candidate B): budgets are declared per task in its metadata or
+# fall back to one organization-wide default; the projection only sums usage
+# that was actually recorded on the job ledger and never guesses the rest.
+_TASK_BUDGET_TOKENS_ENV = "DOR_TASK_BUDGET_TOKENS"
+_TASK_BUDGET_WARNING_UTILISATION = 0.8
+_TASK_BUDGET_CRITICAL_UTILISATION = 1.0
+
 _QUEUE_ROW_LIMIT = 100
 _MAX_LAST_ERROR_CHARS = 200
 _FEED_ROW_LIMIT = 100
@@ -84,6 +93,8 @@ _ALERT_THRESHOLDS = {
     "unknown_queue_statuses": 0,
     "failed_pipelines": 0,
     "denied_authorizations_24h": _DENIED_AUTHORIZATIONS_THRESHOLD,
+    "task_budget_utilisation_warning": _TASK_BUDGET_WARNING_UTILISATION,
+    "task_budget_utilisation_critical": _TASK_BUDGET_CRITICAL_UTILISATION,
 }
 
 
@@ -311,6 +322,10 @@ def get_execution_correlation(
         if record.organization_id in (None, organization_id)
     ]
     job_records.sort(key=lambda record: record.created_at, reverse=True)
+    task_metadata = {
+        task.id: dict(task.metadata or {})
+        for task in orchestrator.list_tasks(workflow_id)
+    }
 
     return {
         "workflow": workflow_block,
@@ -354,10 +369,14 @@ def get_execution_correlation(
         "jobs": {
             "jobs": [_job_row(record) for record in job_records],
             "job_count": len(job_records),
+            "task_budgets": _task_budget_rows(job_records, task_metadata),
             "note": (
                 "agent job records come from the pipeline runtime snapshot ledger, "
                 "keyed by workflow_id at write time; records are org-filtered and "
-                "usage, provenance and prompts are never projected"
+                "usage, provenance and prompts are never projected. Task budgets "
+                "are declared in task metadata or one organization-wide default; "
+                "an undeclared budget and an unknown spent sum are reported as "
+                "such, never green"
             ),
         },
         "unlinked": {name: reason for name, reason in _UNLINKED_SOURCES.items()},
@@ -365,7 +384,8 @@ def get_execution_correlation(
             "source": (
                 "pipeline runtime snapshot + event store + runtime_queue_messages "
                 "+ task_executions + artifact_acceptances + delivery_certificates "
-                "+ pipeline agent job records"
+                "+ pipeline agent job records (task budgets derived from the "
+                "same ledger)"
             ),
             "fetched_at": now.isoformat(),
         },
@@ -479,6 +499,114 @@ def _job_row(record: AgentJobRecord) -> dict[str, Any]:
         "duration_seconds": record.duration_seconds,
         "error": record.error,
     }
+
+
+def _task_budget(metadata: Mapping[str, Any] | None) -> tuple[int | None, str]:
+    """Return (budget_total_tokens, source); undeclared beats invented."""
+    raw = (metadata or {}).get("max_total_tokens")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+        return int(raw), "task"
+    env = os.environ.get(_TASK_BUDGET_TOKENS_ENV)
+    if not env:
+        return None, "undeclared"
+    try:
+        default = int(env)
+    except ValueError:
+        return None, "undeclared"
+    return (default, "organization_default") if default > 0 else (None, "undeclared")
+
+
+def _task_budget_row(
+    task_id: str,
+    task_type: str | None,
+    budget: int | None,
+    budget_source: str,
+    jobs: list[AgentJobRecord],
+) -> dict[str, Any]:
+    """Sum one task's recorded usage across attempts; never guess the rest.
+
+    Queued attempts have not run, so their absent usage is not unknown data.
+    A started attempt without recorded usage makes the spent sum unknown and
+    the escalation 'unknown' — fail-closed, never green.
+    """
+    spent_tokens: int | None = 0
+    spent_seconds: float | None = 0.0
+    spent_cost: float | None = None
+    for job in jobs:
+        if job.status == AgentJobStatus.QUEUED:
+            continue
+        usage = dict(job.usage or {})
+        inp = usage.get("input_tokens", usage.get("prompt_tokens"))
+        out = usage.get("output_tokens", usage.get("completion_tokens"))
+        if isinstance(inp, (int, float)) and isinstance(out, (int, float)):
+            if spent_tokens is not None:
+                spent_tokens += int(inp) + int(out)
+        else:
+            spent_tokens = None
+        duration = job.duration_seconds
+        if duration is not None:
+            if spent_seconds is not None:
+                spent_seconds += duration
+        else:
+            spent_seconds = None
+        cost = usage.get("cost_usd")
+        if isinstance(cost, (int, float)):
+            spent_cost = (spent_cost or 0.0) + float(cost)
+    if budget is None:
+        escalation, utilisation = "undeclared", None
+    elif spent_tokens is None:
+        escalation, utilisation = "unknown", None
+    else:
+        utilisation = round(spent_tokens / budget, 3)
+        if utilisation >= _TASK_BUDGET_CRITICAL_UTILISATION:
+            escalation = "critical"
+        elif utilisation >= _TASK_BUDGET_WARNING_UTILISATION:
+            escalation = "warning"
+        else:
+            escalation = "none"
+    return {
+        "task_id": task_id,
+        "task_type": task_type,
+        "attempt_count": len(jobs),
+        "budget_total_tokens": budget,
+        "budget_source": budget_source,
+        "spent_total_tokens": spent_tokens,
+        "spent_duration_seconds": spent_seconds,
+        "spent_cost_usd": spent_cost,
+        "utilisation": utilisation,
+        "escalation": escalation,
+        "warning_threshold": _TASK_BUDGET_WARNING_UTILISATION,
+        "critical_threshold": _TASK_BUDGET_CRITICAL_UTILISATION,
+    }
+
+
+def _task_budget_rows(
+    jobs: list[AgentJobRecord],
+    task_metadata: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Derive one budget row per task from the authoritative job ledger."""
+    by_task: dict[str, list[AgentJobRecord]] = defaultdict(list)
+    for job in jobs:
+        by_task[job.task_id].append(job)
+    rows: list[dict[str, Any]] = []
+    for task_id, task_jobs in by_task.items():
+        metadata = task_metadata.get(task_id) or {}
+        budget, source = _task_budget(metadata)
+        task_type = next(
+            (
+                str(job.task_type)
+                for job in task_jobs
+                if job.task_type
+            ),
+            None,
+        )
+        rows.append(
+            _task_budget_row(
+                task_id, task_type, budget, source, task_jobs
+            )
+        )
+    rows.sort(key=lambda row: str(row["task_id"]))
+    return rows
 
 
 def _event_feed_row(row: EventModel) -> dict[str, Any]:
@@ -826,6 +954,43 @@ def get_execution_alerts(
             in _TERMINAL_FAILED_STATES
         ):
             failed_pipelines += 1
+        task_metadata = {
+            task.id: dict(task.metadata or {})
+            for task in orchestrator.list_tasks(workflow.id)
+        }
+        for budget_row in _task_budget_rows(
+            list(orchestrator.list_job_records(workflow.id)), task_metadata
+        ):
+            if budget_row["escalation"] == "none":
+                continue
+            observed = budget_row["utilisation"]
+            if budget_row["escalation"] == "critical":
+                severity = "critical"
+                threshold = _ALERT_THRESHOLDS["task_budget_utilisation_critical"]
+            else:
+                severity = "warning"
+                threshold = _ALERT_THRESHOLDS["task_budget_utilisation_warning"]
+            if budget_row["escalation"] == "unknown":
+                detail = (
+                    f"task {budget_row['task_id']} in pipeline {workflow.id} has "
+                    "a declared budget but incomplete usage records"
+                )
+                observed = None
+            else:
+                detail = (
+                    f"task {budget_row['task_id']} in pipeline {workflow.id} has "
+                    f"used {budget_row['spent_total_tokens']} of "
+                    f"{budget_row['budget_total_tokens']} budgeted tokens"
+                )
+            alerts.append(
+                {
+                    "component": "task_budget",
+                    "severity": severity,
+                    "observed": observed,
+                    "threshold": threshold,
+                    "detail": detail,
+                }
+            )
     if failed_pipelines > _ALERT_THRESHOLDS["failed_pipelines"]:
         alerts.append(
             {
@@ -856,7 +1021,8 @@ def get_execution_alerts(
         "freshness": {
             "source": (
                 "runtime_queue_messages + pipeline runtime snapshot "
-                "+ domain_events (authorization audit)"
+                "+ domain_events (authorization audit) + pipeline agent job "
+                "records (task budgets derived from the same ledger)"
             ),
             "fetched_at": now.isoformat(),
         },

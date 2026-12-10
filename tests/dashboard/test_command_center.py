@@ -15,6 +15,7 @@ from dashboard.command_center import (
     correlation_job_rows,
     correlation_queue_rows,
     correlation_receipt_rows,
+    correlation_task_budget_rows,
     correlation_timeline_rows,
     evidence_workflow_candidates,
     select_evidence_workflow,
@@ -1060,6 +1061,66 @@ def test_correlation_job_rows_fail_closed_on_unexpected_shapes():
     assert correlation_job_rows(None) == []
     assert correlation_job_rows("garbage") == []
     assert correlation_job_rows({}) == []
+
+
+def test_correlation_task_budget_rows_project_the_task_budgets():
+    task_budgets = [
+        {
+            "task_id": "task-1", "task_type": "generate_architecture",
+            "attempt_count": 2, "budget_total_tokens": 4000,
+            "budget_source": "task", "spent_total_tokens": 3200,
+            "utilisation": 0.8, "escalation": "warning",
+            "spent_cost_usd": 0.0123,
+        },
+        {
+            "task_id": "task-2", "task_type": "generate_contracts",
+            "attempt_count": 1, "budget_total_tokens": None,
+            "budget_source": "undeclared", "spent_total_tokens": 20,
+            "utilisation": None, "escalation": "undeclared",
+            "spent_cost_usd": None,
+        },
+        None,
+        "garbage",
+    ]
+
+    rows = correlation_task_budget_rows(task_budgets)
+
+    assert [row["Opgave"] for row in rows] == [
+        "task-1", "task-2", "unknown", "unknown",
+    ]
+    assert rows[0]["Budget"] == "4000 tok."
+    assert rows[0]["Forbrug"] == "3200 tok."
+    assert rows[0]["Udnyttelse"] == "80%"
+    assert rows[0]["Eskalering"] == "warning"
+    assert rows[0]["Omkostning"] == "0.0123 USD"
+    assert rows[1]["Budget"] == "ikke deklareret"
+    assert rows[1]["Udnyttelse"] == "—"
+    assert rows[1]["Eskalering"] == "undeclared"
+    assert rows[1]["Omkostning"] == "—"
+
+
+def test_correlation_task_budget_rows_report_unknown_spend_explicitly():
+    rows = correlation_task_budget_rows(
+        [
+            {
+                "task_id": "task-3", "task_type": "generate_code",
+                "attempt_count": 1, "budget_total_tokens": 1000,
+                "budget_source": "organization_default",
+                "spent_total_tokens": None, "utilisation": None,
+                "escalation": "unknown", "spent_cost_usd": None,
+            }
+        ]
+    )
+
+    assert rows[0]["Forbrug"] == "ukendt"
+    assert rows[0]["Udnyttelse"] == "—"
+    assert rows[0]["Eskalering"] == "unknown"
+
+
+def test_correlation_task_budget_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_task_budget_rows(None) == []
+    assert correlation_task_budget_rows("garbage") == []
+    assert correlation_task_budget_rows({}) == []
 
 
 # --------------------------------------------------------------------- #
