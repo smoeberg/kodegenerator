@@ -349,8 +349,9 @@ def fetch_event_feed(
     client: DORAPIClient,
     organization_id: str,
     cursor: dict[str, Any] | None = None,
+    filters: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Fetch one page of the tenant-scoped event feed, optionally replaying."""
+    """Fetch one page of the tenant-scoped feed, optionally replaying/searching."""
     params: dict[str, Any] = {
         "organization_id": organization_id,
         "limit": EVENT_FEED_LIMIT,
@@ -358,6 +359,11 @@ def fetch_event_feed(
     if isinstance(cursor, Mapping) and cursor.get("timestamp") and cursor.get("id"):
         params["after_timestamp"] = cursor["timestamp"]
         params["after_id"] = cursor["id"]
+    if isinstance(filters, Mapping):
+        for key in ("event_type", "actor_id", "aggregate_id", "since", "until"):
+            value = filters.get(key)
+            if isinstance(value, str) and value.strip():
+                params[key] = value.strip()
     payload = client.get("/api/v1/execution/feed", params=params)
     if not isinstance(payload, Mapping):
         raise DORAPIError(502, "event feed returned an invalid format", None)
@@ -1017,6 +1023,112 @@ def summarize_queue_ops(summary: Any) -> dict[str, int]:
     }
 
 
+AUDIT_SEARCH_FIELDS = (
+    "event_type",
+    "actor_id",
+    "aggregate_id",
+    "since",
+    "until",
+)
+
+
+def audit_search_filters() -> dict[str, str]:
+    """Active audit-search filters from session state, empty when cleared."""
+    stored = st.session_state.get("audit_search_filters")
+    if not isinstance(stored, Mapping):
+        return {}
+    return {
+        key: str(stored[key]).strip()
+        for key in AUDIT_SEARCH_FIELDS
+        if isinstance(stored.get(key), str) and stored[key].strip()
+    }
+
+
+def render_audit_search(
+    client: DORAPIClient,
+    organization_id: str | None,
+    captured_at: str,
+) -> None:
+    """Search the authoritative audit feed by type, actor, aggregate and window.
+
+    Fail-closed: without an organization or a readable projection the section
+    reports "ukendt", never green. The search never widens the tenant scope.
+    """
+    st.markdown("### Audit-søgning (autoriséret feed)")
+    if not organization_id:
+        st.warning("Audit-søgningen er ukendt: ingen aktiv organisation er valgt.")
+        return
+
+    filters = audit_search_filters()
+    with st.form("audit_search_form"):
+        left, mid, right = st.columns(3)
+        event_type = left.text_input(
+            "Hændelsestype (EventType-navn)",
+            value=filters.get("event_type", ""),
+        )
+        actor_id = mid.text_input(
+            "Aktør", value=filters.get("actor_id", "")
+        )
+        aggregate_id = right.text_input(
+            "Aggregate (fx workflow-id)", value=filters.get("aggregate_id", "")
+        )
+        left2, right2 = st.columns(2)
+        since = left2.text_input(
+            "Fra (ISO-tidspunkt)", value=filters.get("since", "")
+        )
+        until = right2.text_input(
+            "Til (ISO-tidspunkt)", value=filters.get("until", "")
+        )
+        submitted = st.form_submit_button("Søg i audit-feedet")
+    if submitted:
+        st.session_state["audit_search_filters"] = {
+            "event_type": event_type,
+            "actor_id": actor_id,
+            "aggregate_id": aggregate_id,
+            "since": since,
+            "until": until,
+        }
+        st.rerun()
+
+    filters = audit_search_filters()
+    if not filters:
+        st.info("Indtast kriterier og søg - feedet vises kun ved aktiv søgning.")
+        return
+
+    try:
+        payload = fetch_event_feed(client, organization_id, None, filters)
+    except Exception:
+        st.warning(
+            "Audit-søgningen kunne ikke hentes - sektionen er ukendt, ikke grøn."
+        )
+        return
+
+    rows = event_feed_rows(payload.get("events"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen hændelser matcher søgekriterierne i dette udsnit.")
+    if st.button("Nulstil søgning"):
+        st.session_state["audit_search_filters"] = {}
+        st.rerun()
+
+    echoed = payload.get("filters")
+    if isinstance(echoed, Mapping) and echoed:
+        st.caption("Anvendte filtre: " + ", ".join(
+            f"{key}={value}" for key, value in sorted(echoed.items())
+        ))
+    freshness = payload.get("freshness")
+    fetched_at = (
+        _display(freshness.get("fetched_at"))
+        if isinstance(freshness, Mapping)
+        else "—"
+    )
+    st.caption(
+        f"Kilde: DOR hændelsesfeed (domain_events, tenant-scopet, uden "
+        f"metadata) · Hentet: {fetched_at} · Siden vist: {captured_at}"
+    )
+
+
 def render_queue_ops(
     client: DORAPIClient, organization_id: str | None, captured_at: str
 ) -> None:
@@ -1360,6 +1472,8 @@ def render_command_center(
 
     render_event_feed(client, organization_id, captured_at)
 
+    render_audit_search(client, organization_id, captured_at)
+
     render_queue_ops(client, organization_id, captured_at)
 
     render_authority(client, organization_id, captured_at)
@@ -1380,8 +1494,9 @@ def render_command_center(
             "incidenter og selvreparationskæde (diagnose, reparationsopdrag, "
             "uafhængig verificering) fra de seneste milepæle. Alt er read-only "
             "og tenant-scopet. Aktivitets- og fejltendenser pr. dag er afledt "
-            "af det viste feed-udsnit. Den viser endnu ikke varighedstendenser, "
-            "audit-søgning, individuelle agentjob eller distribuerede traces. "
+            "af det viste feed-udsnit, og audit-søgningen spørrer det samme "
+            "autorisérede feed med filtre. Den viser endnu ikke varighedstendenser, "
+            "individuelle agentjob eller distribuerede traces. "
             "De eksisterende OperationsMetrics-standardværdier er demo-fixtures "
             "og vises derfor ikke som live-tal."
         )

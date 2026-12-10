@@ -6,6 +6,7 @@ from dashboard.command_center import (
     FACTORY_MILESTONE_LIMIT,
     QUEUE_ROW_LIMIT,
     alert_rows,
+    audit_search_filters,
     authority_decision_rows,
     authority_grant_rows,
     correlation_artifact_rows,
@@ -130,6 +131,63 @@ def test_event_trends_fail_closed_on_unexpected_shapes():
     assert event_trend_rows(None) == []
     assert event_trend_rows("garbage") == []
     assert event_trend_rows([]) == []
+
+
+def test_fetch_event_feed_sends_only_canonical_audit_filters():
+    client = FakeFactoryClient({"/api/v1/execution/feed": {"events": []}})
+
+    fetch_event_feed(
+        client,
+        "org-a",
+        None,
+        {
+            "event_type": "  AUTHORIZATION_DENIED  ",
+            "actor_id": "mallory",
+            "since": "",
+            "bogus": "x",
+            "aggregate_id": 7,
+        },
+    )
+
+    assert client.calls == [
+        (
+            "/api/v1/execution/feed",
+            {
+                "organization_id": "org-a",
+                "limit": EVENT_FEED_LIMIT,
+                "event_type": "AUTHORIZATION_DENIED",
+                "actor_id": "mallory",
+            },
+        )
+    ]
+
+
+def test_fetch_event_feed_without_filters_keeps_the_existing_contract():
+    client = FakeFactoryClient({"/api/v1/execution/feed": {"events": []}})
+
+    fetch_event_feed(client, "org-a")
+
+    assert client.calls == [
+        ("/api/v1/execution/feed", {"organization_id": "org-a", "limit": EVENT_FEED_LIMIT})
+    ]
+
+
+def test_audit_search_filters_keep_only_non_empty_strings():
+    import streamlit as st
+
+    st.session_state["audit_search_filters"] = {
+        "event_type": "  WORKFLOW_FAILED  ",
+        "actor_id": 7,
+        "since": "",
+        "bogus": "x",
+    }
+    try:
+        assert audit_search_filters() == {"event_type": "WORKFLOW_FAILED"}
+        st.session_state["audit_search_filters"] = "garbage"
+        assert audit_search_filters() == {}
+    finally:
+        st.session_state.pop("audit_search_filters", None)
+    assert audit_search_filters() == {}
 
 def test_factory_ops_summary_counts_known_statuses_and_unknowns():
     incidents = [
