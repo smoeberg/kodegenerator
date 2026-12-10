@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from api.auth import User, get_current_active_user, require_user_organization
 from api.dependencies import get_swarm_control_store
+from domain.task_budget import normalize_usage
 from services.swarm_control_store import (
     SwarmControlStore,
     SwarmProjectConflictError,
@@ -98,6 +99,7 @@ class CompleteRequest(BaseModel):
     success: bool = True
     patch_result: Any | None = None
     error: str | None = None
+    usage: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------
@@ -263,6 +265,7 @@ async def complete_task(
                 task_id=body.task_id,
                 agent_id=_http_worker_id(current_user.username),
                 error=body.error or "worker reported failure",
+                usage=normalize_usage(body.usage),
             )
         task = _queue_backend(organization_id).get_task(body.task_id)
         return {"ok": True, "task": _task_payload(task)}

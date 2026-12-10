@@ -10,6 +10,7 @@ background reaper.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -134,8 +135,17 @@ class SwarmTaskQueue:
             task.agent_id = None
 
     def fail_task(
-        self, task_id: str, agent_id: str, error: str, retry: bool = True
+        self,
+        task_id: str,
+        agent_id: str,
+        error: str,
+        retry: bool = True,
+        usage: Mapping[str, Any] | None = None,
     ) -> None:
+        # ``usage`` (the failed attempt's reported spend) is accepted for the
+        # shared queue contract and deliberately not persisted here: the
+        # orchestrator's job records are the evidence store, the queue only
+        # owns the retry decision.
         with self._lock:
             task = self._require_owned_task(task_id, agent_id)
             task.error = error

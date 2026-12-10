@@ -286,3 +286,86 @@ def test_project_status_is_bound_to_authenticated_principal():
         headers={"Authorization": f"Bearer {outsider_token}"},
     )
     assert response.status_code == 403
+
+
+def test_worker_failure_report_forwards_the_attempts_spend(monkeypatch):
+    """A failed worker report carries its usage to the orchestrator's stop."""
+    recorded: dict[str, object] = {}
+
+    class FakeStatus:
+        value = "PENDING"
+
+    class FakeTask:
+        task_id = "stub"
+        name = "stub"
+        status = FakeStatus()
+        capabilities: list = []
+        lease_expires_at = None
+        agent_id = None
+
+    class RecordingQueue:
+        def fail_task(self, **kwargs):
+            recorded.update(kwargs)
+
+        def get_task(self, task_id):
+            return FakeTask()
+
+    monkeypatch.setattr(swarm_mod, "_queue_backend", lambda org: RecordingQueue())
+    h = _auth_header()
+
+    r = client.post(
+        "/api/v1/swarm/workers/complete",
+        json={
+            "task_id": "T-usage",
+            "success": False,
+            "error": "tests failed",
+            "usage": {
+                "input_tokens": 600,
+                "output_tokens": 500,
+                "session_id": "s-1",
+                "notes": "not numeric spend",
+            },
+        },
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+    # Only the kernel's canonical numeric keys reach the queue facade; the
+    # rest is dropped — unknown spend is never invented, but known spend
+    # (600 + 500) is carried faithfully.
+    assert recorded["task_id"] == "T-usage"
+    assert recorded["error"] == "tests failed"
+    assert recorded["usage"] == {"input_tokens": 600, "output_tokens": 500}
+
+
+def test_worker_failure_without_usage_stays_unknown(monkeypatch):
+    recorded: dict[str, object] = {}
+
+    class FakeStatus:
+        value = "PENDING"
+
+    class FakeTask:
+        task_id = "stub"
+        name = "stub"
+        status = FakeStatus()
+        capabilities: list = []
+        lease_expires_at = None
+        agent_id = None
+
+    class RecordingQueue:
+        def fail_task(self, **kwargs):
+            recorded.update(kwargs)
+
+        def get_task(self, task_id):
+            return FakeTask()
+
+    monkeypatch.setattr(swarm_mod, "_queue_backend", lambda org: RecordingQueue())
+    h = _auth_header()
+
+    r = client.post(
+        "/api/v1/swarm/workers/complete",
+        json={"task_id": "T-nousage", "success": False, "error": "boom"},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    assert recorded["usage"] is None

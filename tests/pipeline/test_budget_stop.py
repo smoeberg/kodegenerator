@@ -12,13 +12,16 @@ from __future__ import annotations
 from domain.agent_job import AgentJobRecord, AgentJobStatus
 from domain.task_budget import (
     budget_exhausted,
+    normalize_usage,
     resolve_task_budget,
     sum_task_usage,
 )
 from domain.task import TaskStatus
 
 from tests.pipeline.test_dod_gate import _to_architecture_task
-from tests.pipeline.test_requirements_provenance_and_jobs import _orchestrator
+from tests.pipeline.test_requirements_provenance_and_jobs import _orchestrator, _MemoryStore
+from services.swarm_task_queue import SwarmTaskQueue
+from runtime.pipeline_registry import PipelineAwareQueue
 
 
 def _job(
@@ -43,6 +46,55 @@ def _job(
     if status in (AgentJobStatus.FAILED, AgentJobStatus.SUCCEEDED):
         job = job.close(status, usage=usage)
     return job
+
+
+def test_normalize_usage_keeps_only_canonical_numeric_keys() -> None:
+    normalized = normalize_usage({
+        "input_tokens": 600,
+        "output_tokens": 500,
+        "cost_usd": 0.25,
+        "prompt_tokens": 700,
+        "session_id": "abc",
+        "nested": {"tokens": 1},
+        "input_tokens_str": "600",
+    })
+    assert normalized == {
+        "input_tokens": 600,
+        "output_tokens": 500,
+        "cost_usd": 0.25,
+        "prompt_tokens": 700,
+    }
+    # Booleans are never numeric spend; unknown spend stays None, never 0.
+    assert normalize_usage({"input_tokens": True}) is None
+    assert normalize_usage({}) is None
+    assert normalize_usage(None) is None
+    assert normalize_usage("600 tokens") is None
+
+
+def test_the_queue_facade_forwards_the_failed_attempts_spend() -> None:
+    raw_queue = SwarmTaskQueue(lease_seconds=60)
+    store = _MemoryStore()
+    orch = _orchestrator(task_queue=raw_queue, state_store=store)
+    wid, _, task = _to_architecture_task(orch)
+    task.metadata["max_total_tokens"] = 1000
+    queue = PipelineAwareQueue(raw_queue, orch)
+
+    claimed = queue.claim_next_task("worker-1", [])
+    assert claimed.task_id == task.id
+
+    queue.fail_task(
+        task.id,
+        "worker-1",
+        "boom",
+        retry=True,
+        usage={"input_tokens": 600, "output_tokens": 500},
+    )
+
+    jobs = orch.list_job_records(wid)
+    assert len(jobs) == 1  # the spend was forwarded and the stop refused retry
+    assert jobs[0].status == AgentJobStatus.FAILED
+    assert jobs[0].usage["input_tokens"] == 600
+    assert task.metadata["budget_exhausted"]["spent_total_tokens"] == 1100
 
 
 def test_resolve_task_budget_prefers_task_then_default_then_undeclared(

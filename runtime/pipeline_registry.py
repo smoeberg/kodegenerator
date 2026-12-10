@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -85,8 +86,19 @@ class PipelineAwareQueue:
         self._queue.complete_task(task_id, agent_id, patch_result)
 
     def fail_task(
-        self, task_id: str, agent_id: str, error: str, retry: bool = True
+        self,
+        task_id: str,
+        agent_id: str,
+        error: str,
+        retry: bool = True,
+        usage: Mapping[str, Any] | None = None,
     ) -> None:
+        """Close the attempt as failed; ``usage`` carries what it spent.
+
+        The spend is accepted as reported by the authenticated worker at
+        write time. Absent or unreadable usage stays unknown — the hard
+        budget stop then cannot prove exhaustion and the retry proceeds.
+        """
         self._queue.fail_task(task_id, agent_id, error, retry=retry)
         domain_task = self._orchestrator._tasks.get(task_id)
         if domain_task is None:
@@ -108,6 +120,7 @@ class PipelineAwareQueue:
             task_id,
             error,
             retrying=domain_task.status == TaskStatus.RETRYING,
+            usage=usage,
         )
 
         metadata = dict(domain_task.metadata or {})
