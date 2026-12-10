@@ -561,6 +561,43 @@ def correlation_task_budget_rows(task_budgets: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def correlation_task_dod_rows(tasks: Any) -> list[dict[str, Any]]:
+    """Project the workflow's tasks with their DoD-gate result, fail-closed."""
+    if not isinstance(tasks, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for task in tasks:
+        if not isinstance(task, Mapping):
+            rows.append({"Opgave": "unknown", "Type": "unknown",
+                         "Status": "unknown", "DoD": "unknown",
+                         "Fejlende items": "—"})
+            continue
+        dod = task.get("dod")
+        if isinstance(dod, Mapping):
+            dod_text = "bestået" if dod.get("passed") is True else (
+                "ikke bestået" if dod.get("passed") is False else "ukendt"
+            )
+            failed = dod.get("failed_items")
+            failed_text = (
+                ", ".join(str(item) for item in failed)
+                if isinstance(failed, list) and failed
+                else "—"
+            )
+        else:
+            dod_text = "ukendt"
+            failed_text = "—"
+        rows.append(
+            {
+                "Opgave": _display(task.get("task_id")),
+                "Type": _display(task.get("task_type")),
+                "Status": _display(task.get("status")),
+                "DoD": dod_text,
+                "Fejlende items": failed_text,
+            }
+        )
+    return rows
+
+
 # --------------------------------------------------------------------- #
 # Evidence timeline: one merged, source-labelled projection of the chain
 # --------------------------------------------------------------------- #
@@ -1428,6 +1465,24 @@ def render_evidence_chain(
         "Budgetter deklareres pr. task eller via organisationens standard; "
         "udnyttelse ≥80 % eskalerer som advarsel og ≥100 % som kritisk. "
         "Et ikke-deklareret budget og ukendt forbrug vises som sådan — aldrig grønt."
+    )
+
+    workflow_block = payload.get("workflow")
+    tasks = (
+        workflow_block.get("tasks")
+        if isinstance(workflow_block, Mapping)
+        else None
+    )
+    st.markdown("#### DoD-gate (opgavechecklister)")
+    dod_rows = correlation_task_dod_rows(tasks)
+    if dod_rows:
+        st.dataframe(dod_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen opgaver med DoD-checkliste på dette workflow endnu.")
+    st.caption(
+        "Checklisten stamps ved opgavekompilering og verificeres før et "
+        "resultat accepteres; et item der ikke kan verificeres er fejlende — "
+        "aldrig antaget bestået. Fritekst-acceptkriterier verificeres ikke."
     )
 
     st.markdown("#### Samlet tidslinje (kilde-mærket)")

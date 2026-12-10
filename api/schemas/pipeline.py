@@ -19,6 +19,9 @@ class TaskStatusResponse(BaseModel):
     id: str
     task_type: str
     status: str
+    # DoD-gate result recorded at task completion; None until the task is
+    # judged against its stamped checklist (honestly unknown, never green).
+    dod: dict[str, Any] | None = None
 
 class PipelineStatusResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
