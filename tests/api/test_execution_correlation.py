@@ -298,7 +298,9 @@ def test_unlinked_sources_are_named_as_explicit_gaps(tmp_path, monkeypatch) -> N
     body = _correlation(client, workflow_id, "org-a").json()
 
     unlinked = body["unlinked"]
-    assert set(unlinked) == {"agent_logs", "decisions"}
+    # agent_logs left the unlinked set in migration 049: the edge is persisted
+    # at upload time and the correlation projects it as a linked source.
+    assert set(unlinked) == {"decisions"}
     assert all(unlinked.values())
 
 
@@ -831,3 +833,61 @@ def test_a_stranger_never_sees_the_workflows_artifacts(
     response = _correlation(client, workflow_id, "org-b")
 
     assert response.status_code == 404
+
+
+def _seed_agent_logs(runtime: DORRuntime, workflow_id: str) -> None:
+    """Seed one workflow-keyed and one edgeless agent log entry."""
+    from infrastructure.persistence.factory_run_models import FactoryAgentLogModel
+
+    now = datetime.now(timezone.utc)
+    with runtime.database.session("org-a") as session:
+        session.add(
+            FactoryAgentLogModel(
+                organization_id="org-a",
+                digest="a" * 64,
+                content='{"role": "coder", "stream": ["line-1"]}',
+                size=38,
+                workflow_id=workflow_id,
+                created_at=now,
+            )
+        )
+        session.add(
+            FactoryAgentLogModel(
+                organization_id="org-a",
+                digest="b" * 64,
+                content='{"role": "coder", "stream": ["line-2"]}',
+                size=38,
+                workflow_id=None,
+                created_at=now,
+            )
+        )
+        session.commit()
+
+
+def test_agent_logs_follow_the_workflow_persisted_edge(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    _seed_agent_logs(runtime, workflow_id)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    logs = body["agent_logs"]["logs"]
+    assert [row["reference"] for row in logs] == ["sha256:" + "a" * 64]
+    assert logs[0]["size"] == 38
+    # Redaction: the content-addressed log content itself is never projected.
+    assert all("content" not in row for row in logs)
+    assert body["agent_logs"]["log_count"] == 1
+
+
+def test_agent_logs_left_the_unlinked_section_after_the_edge(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    _seed_agent_logs(runtime, workflow_id)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    assert set(body["unlinked"]) == {"decisions"}

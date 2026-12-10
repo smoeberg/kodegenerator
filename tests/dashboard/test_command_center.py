@@ -9,6 +9,7 @@ from dashboard.command_center import (
     audit_search_filters,
     authority_decision_rows,
     authority_grant_rows,
+    correlation_agent_log_rows,
     correlation_artifact_rows,
     correlation_certificate_rows,
     correlation_event_rows,
@@ -1326,3 +1327,36 @@ def test_timeline_fail_closed_on_unexpected_shapes():
     assert correlation_timeline_rows({}) == []
     # Sections of the wrong shape are ignored, not invented.
     assert correlation_timeline_rows({"events": "nope", "queue": 7}) == []
+
+
+def test_correlation_agent_log_rows_project_the_workflows_logs():
+    logs = {
+        "logs": [
+            {
+                "reference": "sha256:" + "a" * 64,
+                "size": 38,
+                "created_at": "2026-12-10T12:00:00+00:00",
+            },
+            None,
+            "garbage",
+        ],
+        "log_count": 3,
+    }
+
+    rows = correlation_agent_log_rows(logs)
+
+    assert [row["Reference"] for row in rows] == [
+        "sha256:" + "a" * 64,
+        "unknown",
+        "unknown",
+    ]
+    assert rows[0]["Størrelse"] == "38"
+    assert rows[0]["Uploadet"] == "2026-12-10T12:00:00+00:00"
+    assert rows[1]["Uploadet"] == "unknown"
+
+
+def test_correlation_agent_log_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_agent_log_rows(None) == []
+    assert correlation_agent_log_rows("garbage") == []
+    assert correlation_agent_log_rows({"log_count": 1}) == []
+    assert correlation_agent_log_rows({"logs": "garbage"}) == []

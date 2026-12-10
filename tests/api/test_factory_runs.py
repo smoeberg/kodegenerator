@@ -1303,3 +1303,46 @@ def test_a_disabled_worker_cannot_heartbeat(setup) -> None:
 
     with pytest.raises(FactoryApiError):
         api.call("POST", "/worker-heartbeat")
+
+
+def test_agent_log_uploads_carry_an_authoritative_workflow_edge(setup) -> None:
+    import hashlib
+    import json as _json
+
+    from services.factory_api_client import ApiAgentLogStore
+
+    client, sessions = setup
+    register(client)
+    logs = ApiAgentLogStore(worker(client))
+    entry = {"prompt": "build it", "stream": ["a"]}
+    digest = hashlib.sha256(
+        _json.dumps(entry, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    reference = logs.put(entry, workflow_id="wf-1")
+    assert reference == f"sha256:{digest}"
+
+    from infrastructure.persistence.factory_run_store import FactoryRunStore
+
+    store = FactoryRunStore(sessions)
+    assert store.agent_log_workflow("org-a", digest) == "wf-1"
+
+    # A replay naming another workflow is refused; the edge is never rewritten.
+    with pytest.raises(Exception, match="409"):
+        logs.put(entry, workflow_id="wf-2")
+
+    # An edgeless replay is tolerated and keeps the persisted edge.
+    assert logs.put(entry) == reference
+    store = FactoryRunStore(sessions)
+    assert store.agent_log_workflow("org-a", digest) == "wf-1"
+
+
+def test_agent_log_content_rejects_non_canonical_workflow_ids() -> None:
+    from api.endpoints.factory_runs import AgentLogContent
+    from pydantic import ValidationError
+
+    assert AgentLogContent(content='{"x":1}', workflow_id="wf-1").workflow_id == "wf-1"
+    assert AgentLogContent(content='{"x":1}').workflow_id is None
+    for bad in (" wf-1", "wf-1 ", "wf 1", ""):
+        with pytest.raises(ValidationError):
+            AgentLogContent(content='{"x":1}', workflow_id=bad)

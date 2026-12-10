@@ -978,6 +978,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     organization_id=args.organization,
                     actor_id=args.actor,
                     architecture=source["architecture"],
+                    workflow_id=args.workflow,
                 )
         else:
             state = runner.finish(

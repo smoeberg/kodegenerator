@@ -20,7 +20,7 @@ from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from api.auth import (
     ALGORITHM,
@@ -117,6 +117,19 @@ class FinishRequest(BaseModel):
 class AgentLogContent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=2)
+    workflow_id: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_canonical(self) -> "AgentLogContent":
+        if self.workflow_id is not None and (
+            not self.workflow_id
+            or self.workflow_id != self.workflow_id.strip()
+            or any(character.isspace() for character in self.workflow_id)
+        ):
+            raise ValueError(
+                "workflow_id must be a non-empty canonical identifier when set"
+            )
+        return self
 
 
 class ExecutionReceiptRequest(BaseModel):
@@ -770,7 +783,11 @@ def put_agent_log(
     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid digest")
     try:
-        return {"reference": store.put_agent_log(organization_id, digest, body.content)}
+        return {
+            "reference": store.put_agent_log(
+                organization_id, digest, body.content, workflow_id=body.workflow_id
+            )
+        }
     except FactoryRunError as exc:
         raise _errors(exc) from exc
 

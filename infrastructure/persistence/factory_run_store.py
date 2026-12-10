@@ -1090,7 +1090,21 @@ class FactoryRunStore:
     # ---------------------------------------------------------------- #
     # Agent logs
     # ---------------------------------------------------------------- #
-    def put_agent_log(self, organization_id: str, digest: str, content: str) -> str:
+    def put_agent_log(
+        self,
+        organization_id: str,
+        digest: str,
+        content: str,
+        workflow_id: str | None = None,
+    ) -> str:
+        """Store one content-addressed agent log entry, optionally edge-linked.
+
+        The ``workflow_id`` edge is accepted as reported by the authenticated
+        caller at write time and is never derived from the log content.
+        Content-addressed replay stays idempotent; a replay naming a
+        *different* workflow than the persisted edge is a conflict
+        (fail-closed), while an edgeless replay is tolerated.
+        """
         data = content.encode("utf-8")
         if len(data) > MAX_AGENT_LOG_BYTES:
             raise FactoryRunError("agent log entry is too large")
@@ -1099,7 +1113,17 @@ class FactoryRunStore:
         try:
             with self._sessions() as session, session.begin():
                 apply_tenant_context(session, organization_id)
-                if session.get(FactoryAgentLogModel, (organization_id, digest)):
+                existing = session.get(FactoryAgentLogModel, (organization_id, digest))
+                if existing is not None:
+                    if (
+                        existing.workflow_id is not None
+                        and workflow_id is not None
+                        and existing.workflow_id != workflow_id
+                    ):
+                        raise FactoryRunConflict(
+                            f"agent log sha256:{digest} is already linked to "
+                            f"workflow {existing.workflow_id}"
+                        )
                     return f"sha256:{digest}"
                 session.add(
                     FactoryAgentLogModel(
@@ -1107,12 +1131,41 @@ class FactoryRunStore:
                         digest=digest,
                         content=content,
                         size=len(data),
+                        workflow_id=workflow_id,
                         created_at=_now(),
                     )
                 )
         except IntegrityError:
             pass  # the same content written concurrently: content-addressed
         return f"sha256:{digest}"
+
+    def agent_log_workflow(self, organization_id: str, digest: str) -> str | None:
+        """The persisted workflow edge of one agent log entry, if any."""
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            row = session.get(FactoryAgentLogModel, (organization_id, digest))
+            if row is None:
+                raise FactoryRunNotFound(f"agent log sha256:{digest} not found")
+            return row.workflow_id
+
+    def workflow_agent_logs(
+        self, organization_id: str, workflow_id: str, *, limit: int = 50
+    ) -> list[FactoryAgentLogModel]:
+        """Only rows carrying the persisted edge — never guessed joins."""
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            rows = (
+                session.query(FactoryAgentLogModel)
+                .filter(
+                    FactoryAgentLogModel.organization_id == organization_id,
+                    FactoryAgentLogModel.workflow_id == workflow_id,
+                )
+                .order_by(FactoryAgentLogModel.created_at.desc())
+                .limit(limit)
+                .all()
+            )
+            session.expunge_all()
+            return list(rows)
 
     def get_agent_log(self, organization_id: str, digest: str) -> str:
         with self._sessions() as session:

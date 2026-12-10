@@ -210,6 +210,7 @@ def execute(
                 organization_id=organization_id,
                 actor_id=actor,
                 architecture=source["architecture"],
+                workflow_id=workflow_id,
             )
         last = state["sprints"][-1]
         return f"sprint {number}: {last['status']}" + (

@@ -793,8 +793,14 @@ class MilestoneRunner:
         organization_id: str,
         actor_id: str,
         architecture: Mapping[str, Any] | None = None,
+        workflow_id: str | None = None,
     ) -> dict[str, Any]:
-        """Run the sprint's packages in parallel and integrate them one by one."""
+        """Run the sprint's packages in parallel and integrate them one by one.
+
+        ``workflow_id`` is the authoritative pipeline edge, passed only where
+        the caller has it from the pipeline itself; it is never derived from
+        ``execution_id`` (which is a run-scoped id, not the workflow key).
+        """
         self._require_organization(organization_id)
         state = self._store.get(milestone_id)
         record = self._current_sprint(state)
@@ -827,6 +833,7 @@ class MilestoneRunner:
             "actor_id": actor_id,
             "architecture": architecture,
             "run_id": f"s{sprint}r{record['run']}",
+            "workflow_id": workflow_id,
         }
         results: dict[str, dict[str, Any]] = {}
         with ThreadPoolExecutor(
@@ -926,6 +933,7 @@ class MilestoneRunner:
             run_id=f"{milestone_id}-{context['run_id']}"
             + ("-rebuild" if redelivered else ""),
             events=log,
+            workflow_id=context.get("workflow_id"),
         )
         summary = {
             "binding": binding,

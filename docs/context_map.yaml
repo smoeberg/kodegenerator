@@ -7,7 +7,7 @@
 # file conflicts with the code, the code wins.
 
 schema_version: 1
-generated_against_main: e963b860d3be94a0909b8c141125d0d79397073d
+generated_against_main: 627d394eb1ef9c26f5f48052978853f8428af95a
 authority:
   canonical_specification: docs/CANONICAL_SYSTEM_SPECIFICATION.md
   orientation_map: docs/ARCHITECTURE.md
@@ -186,10 +186,10 @@ authoritative_sources:
     owner: infrastructure/persistence/delivery_certificate_models.py
   - name: agent job records
     owner: runtime/pipeline_orchestrator.py (in-memory ledger + snapshot)
+  - name: agent_logs
+    owner: infrastructure/persistence/factory_run_models.py (FactoryAgentLogModel, workflow edge migration 049)
 
 unlinked_sources: # named gaps, never guessed
-  - name: agent_logs
-    reason: content-addressed, not workflow-keyed
   - name: decisions
     reason: partial; gate decisions visible via the workflow snapshot's blocking gate
 

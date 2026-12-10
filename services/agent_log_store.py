@@ -47,7 +47,12 @@ class FileAgentLogStore:
     def _path(self, digest: str) -> Path:
         return self._root / digest[:2] / f"{digest}.json"
 
-    def put(self, entry: Mapping[str, Any]) -> str:
+    def put(self, entry: Mapping[str, Any], workflow_id: str | None = None) -> str:
+        """Store one entry; ``workflow_id`` is accepted for the shared log-store
+        contract and deliberately not persisted here: the file store has no edge
+        column, the DOR database store holds the authoritative workflow edge.
+        Embedding the id in the entry would change the digest and is not done.
+        """
         data = _encode(entry)
         digest = hashlib.sha256(data).hexdigest()
         path = self._path(digest)
