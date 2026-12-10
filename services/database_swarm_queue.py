@@ -85,8 +85,16 @@ class DatabaseSwarmTaskQueue:
         self._queue.ack(message.id, agent_id, message.lease_id or "", result)
 
     def fail_task(
-        self, task_id: str, agent_id: str, error: str, retry: bool = True
+        self,
+        task_id: str,
+        agent_id: str,
+        error: str,
+        retry: bool = True,
+        usage: dict[str, Any] | None = None,
     ) -> None:
+        # ``usage`` is accepted for the shared queue contract and deliberately
+        # not persisted here: the orchestrator's job records are the evidence
+        # store, the durable queue only owns the retry decision.
         message = self._owned(task_id, agent_id)
         self._queue.fail(
             message.id,

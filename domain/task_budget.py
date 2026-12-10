@@ -98,6 +98,31 @@ def sum_task_usage(jobs: list[AgentJobRecord]) -> TaskUsage:
     return TaskUsage(spent_tokens, spent_seconds, spent_cost, complete)
 
 
+def normalize_usage(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Project a worker-reported usage mapping onto the kernel's keys.
+
+    A failed attempt's spend is accepted as reported by the authenticated
+    worker at write time — never derived afterwards. Keys the kernel does
+    not read are dropped, non-numeric values are dropped, and a mapping
+    with none of the canonical keys left is ``None``: unknown spend stays
+    unknown, never green.
+    """
+    if not isinstance(usage, Mapping):
+        return None
+    normalized: dict[str, Any] = {}
+    for key in (
+        "input_tokens",
+        "prompt_tokens",
+        "output_tokens",
+        "completion_tokens",
+        "cost_usd",
+    ):
+        value = usage.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            normalized[key] = value
+    return normalized or None
+
+
 def budget_exhausted(budget: TaskBudget, usage: TaskUsage) -> bool:
     """True only when a declared budget is provably spent.
 

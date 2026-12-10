@@ -286,10 +286,23 @@ class WorkerAgent:
                 # Lease may have been reclaimed; stop hammering the queue.
                 return
 
-    def _safe_fail(self, task_id: str, error: str, *, retry: bool) -> None:
+    def _safe_fail(
+        self,
+        task_id: str,
+        error: str,
+        *,
+        retry: bool,
+        usage: dict[str, Any] | None = None,
+    ) -> None:
+        """Report failure without masking the original error.
+
+        ``usage`` would carry the failed attempt's spend; local transport
+        failures have no agent spend of their own, so callers omit it and
+        the attempt's spend stays unknown — never invented.
+        """
         try:
             self._verify_identity()
-            self.queue.fail_task(task_id, self.worker_id, error, retry=retry)
+            self.queue.fail_task(task_id, self.worker_id, error, retry=retry, usage=usage)
         except Exception:
             logger.exception(
                 "worker=%s fail_task also failed task_id=%s",
