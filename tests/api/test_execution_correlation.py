@@ -568,6 +568,30 @@ def test_the_workflow_block_carries_the_dod_results(
     assert row["dod"] == {"passed": True, "failed_items": []}
 
 
+def test_the_budget_rows_carry_the_hard_stop_flag(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator, task = _architecture_task(runtime, workflow_id)
+    task.metadata["max_total_tokens"] = 1000
+    orchestrator.record_job_started(task.id, "worker-1")
+    orchestrator.record_job_failed(
+        task.id,
+        "boom",
+        retrying=True,
+        usage={"input_tokens": 600, "output_tokens": 500},
+    )
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    row = _budget_rows(body)[task.id]
+    assert row["stopped"] is True
+    assert row["escalation"] == "critical"
+    assert row["spent_total_tokens"] == 1100
+    assert body["workflow"]["tasks"][0]["status"] == "FAILED"
+
+
 def test_the_limit_rejects_out_of_range_requests(tmp_path, monkeypatch) -> None:
     runtime, workflow_id = _chain(tmp_path, monkeypatch)
     client = _client(runtime, "alice")

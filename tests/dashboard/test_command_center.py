@@ -1100,6 +1100,30 @@ def test_correlation_task_budget_rows_project_the_task_budgets():
     assert rows[1]["Omkostning"] == "—"
 
 
+def test_correlation_task_budget_rows_mark_an_authoritative_stop():
+    rows = correlation_task_budget_rows(
+        [
+            {
+                "task_id": "task-9", "task_type": "generate_code",
+                "attempt_count": 1, "budget_total_tokens": 1000,
+                "budget_source": "task", "spent_total_tokens": 1100,
+                "utilisation": 1.1, "escalation": "critical",
+                "stopped": True,
+            },
+            {
+                "task_id": "task-8", "task_type": "generate_code",
+                "attempt_count": 1, "budget_total_tokens": 1000,
+                "budget_source": "task", "spent_total_tokens": 500,
+                "utilisation": 0.5, "escalation": "none",
+                "stopped": False,
+            },
+        ]
+    )
+
+    assert rows[0]["Eskalering"] == "critical (stoppet)"
+    assert rows[1]["Eskalering"] == "none"
+
+
 def test_correlation_task_budget_rows_report_unknown_spend_explicitly():
     rows = correlation_task_budget_rows(
         [

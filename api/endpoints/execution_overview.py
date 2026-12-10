@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from collections.abc import Mapping
@@ -14,8 +13,14 @@ from sqlalchemy import func, select, tuple_
 from api.auth import User, get_current_active_user
 from api.dependencies import get_dor
 from api.endpoints.pipeline import _pipeline_context, _workflow_for_organization
-from domain.agent_job import AgentJobRecord, AgentJobStatus
+from domain.agent_job import AgentJobRecord
 from domain.event import EventType
+from domain.task_budget import (
+    CRITICAL_UTILISATION as _TASK_BUDGET_CRITICAL_UTILISATION,
+    WARNING_UTILISATION as _TASK_BUDGET_WARNING_UTILISATION,
+    resolve_task_budget as _resolve_task_budget,
+    sum_task_usage as _sum_task_usage,
+)
 from infrastructure.persistence.artifact_acceptance_models import (
     ArtifactAcceptanceModel,
 )
@@ -55,9 +60,8 @@ _UNLINKED_SOURCES: dict[str, str] = {
 # Task budget (candidate B): budgets are declared per task in its metadata or
 # fall back to one organization-wide default; the projection only sums usage
 # that was actually recorded on the job ledger and never guesses the rest.
-_TASK_BUDGET_TOKENS_ENV = "DOR_TASK_BUDGET_TOKENS"
-_TASK_BUDGET_WARNING_UTILISATION = 0.8
-_TASK_BUDGET_CRITICAL_UTILISATION = 1.0
+# Resolution and summation live in domain/task_budget.py (shared with the
+# orchestrator's hard budget stop); thresholds are imported from there.
 
 _QUEUE_ROW_LIMIT = 100
 _MAX_LAST_ERROR_CHARS = 200
@@ -519,19 +523,12 @@ def _job_row(record: AgentJobRecord) -> dict[str, Any]:
     }
 
 
-def _task_budget(metadata: Mapping[str, Any] | None) -> tuple[int | None, str]:
-    """Return (budget_total_tokens, source); undeclared beats invented."""
-    raw = (metadata or {}).get("max_total_tokens")
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
-        return int(raw), "task"
-    env = os.environ.get(_TASK_BUDGET_TOKENS_ENV)
-    if not env:
-        return None, "undeclared"
-    try:
-        default = int(env)
-    except ValueError:
-        return None, "undeclared"
-    return (default, "organization_default") if default > 0 else (None, "undeclared")
+def _task_budget(
+    metadata: Mapping[str, Any] | None,
+) -> tuple[int | None, str]:
+    """Delegate to the shared budget core so projections cannot drift."""
+    budget = _resolve_task_budget(metadata)
+    return budget.budget_total_tokens, budget.source
 
 
 def _task_budget_row(
@@ -540,36 +537,20 @@ def _task_budget_row(
     budget: int | None,
     budget_source: str,
     jobs: list[AgentJobRecord],
+    *,
+    stopped: bool = False,
 ) -> dict[str, Any]:
-    """Sum one task's recorded usage across attempts; never guess the rest.
+    """Project one task's budget from the shared core; never guess the rest.
 
     Queued attempts have not run, so their absent usage is not unknown data.
     A started attempt without recorded usage makes the spent sum unknown and
-    the escalation 'unknown' — fail-closed, never green.
+    the escalation 'unknown' — fail-closed, never green. ``stopped`` records
+    an authoritative hard budget stop made by the orchestrator.
     """
-    spent_tokens: int | None = 0
-    spent_seconds: float | None = 0.0
-    spent_cost: float | None = None
-    for job in jobs:
-        if job.status == AgentJobStatus.QUEUED:
-            continue
-        usage = dict(job.usage or {})
-        inp = usage.get("input_tokens", usage.get("prompt_tokens"))
-        out = usage.get("output_tokens", usage.get("completion_tokens"))
-        if isinstance(inp, (int, float)) and isinstance(out, (int, float)):
-            if spent_tokens is not None:
-                spent_tokens += int(inp) + int(out)
-        else:
-            spent_tokens = None
-        duration = job.duration_seconds
-        if duration is not None:
-            if spent_seconds is not None:
-                spent_seconds += duration
-        else:
-            spent_seconds = None
-        cost = usage.get("cost_usd")
-        if isinstance(cost, (int, float)):
-            spent_cost = (spent_cost or 0.0) + float(cost)
+    usage = _sum_task_usage(jobs)
+    spent_tokens = usage.spent_total_tokens
+    spent_seconds = usage.spent_duration_seconds
+    spent_cost = usage.spent_cost_usd
     if budget is None:
         escalation, utilisation = "undeclared", None
     elif spent_tokens is None:
@@ -595,6 +576,7 @@ def _task_budget_row(
         "escalation": escalation,
         "warning_threshold": _TASK_BUDGET_WARNING_UTILISATION,
         "critical_threshold": _TASK_BUDGET_CRITICAL_UTILISATION,
+        "stopped": stopped,
     }
 
 
@@ -620,7 +602,12 @@ def _task_budget_rows(
         )
         rows.append(
             _task_budget_row(
-                task_id, task_type, budget, source, task_jobs
+                task_id,
+                task_type,
+                budget,
+                source,
+                task_jobs,
+                stopped=bool(metadata.get("budget_exhausted")),
             )
         )
     rows.sort(key=lambda row: str(row["task_id"]))

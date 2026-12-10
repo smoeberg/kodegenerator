@@ -34,6 +34,11 @@ from domain.pipeline_task_mapping import (
     dod_checklist,
     evaluate_dod,
 )
+from domain.task_budget import (
+    budget_exhausted,
+    resolve_task_budget,
+    sum_task_usage,
+)
 from domain.role_process import (
     RoleAssignment,
     RoleCatalog,
@@ -1221,14 +1226,65 @@ class PipelineOrchestrator:
             session_id=job.agent.session_id,
         )
 
-    def record_job_failed(self, task_id: str, error: str, *, retrying: bool) -> None:
-        """Close the current attempt as failed; open the next one on retry."""
+    def record_job_failed(
+        self,
+        task_id: str,
+        error: str,
+        *,
+        retrying: bool,
+        usage: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Close the current attempt as failed; open the next one on retry.
+
+        ``usage`` carries the tokens the failed attempt actually spent (as
+        reported by the worker adapter); without it the attempt's spend is
+        unknown and the hard budget stop cannot prove exhaustion.
+
+        Hard budget stop: a retry is refused when the task's declared budget
+        is provably spent. Unknown spend never proves exhaustion (it is
+        flagged as a warning by the derived alerts), and an undeclared
+        budget never stops a task. Attempt 1 is opened at compilation, so it
+        is never blocked here.
+        """
         job = self._current_job(task_id)
         if job is None or job.closed:
             return
-        self._jobs[job.job_id] = job.close(AgentJobStatus.FAILED, error=error)
+        self._jobs[job.job_id] = job.close(
+            AgentJobStatus.FAILED,
+            error=error,
+            usage=usage,
+        )
         task = self._tasks.get(task_id)
         if retrying and task is not None:
+            budget = resolve_task_budget(task.metadata)
+            task_jobs = [
+                record
+                for record in self.list_job_records(str(task.workflow_id))
+                if record.task_id == task_id
+            ]
+            spend = sum_task_usage(task_jobs)
+            if budget_exhausted(budget, spend):
+                exhausted = {
+                    "budget_total_tokens": budget.budget_total_tokens,
+                    "spent_total_tokens": spend.spent_total_tokens,
+                    "stopped_after_attempt": job.attempt,
+                }
+                metadata = dict(task.metadata or {})
+                metadata["budget_exhausted"] = exhausted
+                task.metadata = metadata
+                task.last_error = (
+                    f"budget_exhausted: {spend.spent_total_tokens}/"
+                    f"{budget.budget_total_tokens} tokens"
+                )
+                task.status = TaskStatus.FAILED
+                self._tasks[task.id] = task
+                self._persist()
+                logger.info(
+                    "Task %s stopped by the hard budget stop: %s",
+                    task.id,
+                    task.last_error,
+                )
+                return
             self._open_job(task, attempt=job.attempt + 1)
         self._persist()
 
