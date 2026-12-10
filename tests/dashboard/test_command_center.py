@@ -12,6 +12,7 @@ from dashboard.command_center import (
     correlation_artifact_rows,
     correlation_certificate_rows,
     correlation_event_rows,
+    correlation_job_rows,
     correlation_queue_rows,
     correlation_receipt_rows,
     correlation_timeline_rows,
@@ -1004,6 +1005,63 @@ def test_correlation_certificate_rows_fail_closed_on_unexpected_shapes():
     assert correlation_certificate_rows({}) == []
 
 
+def test_correlation_job_rows_project_the_workflows_agent_jobs():
+    jobs = {
+        "jobs": [
+            {
+                "job_id": "job-1", "task_id": "task-1",
+                "task_type": "generate_architecture", "role": "architect",
+                "attempt": 2, "status": "failed",
+                "agent": {
+                    "model": "mistral-large", "brand": "mistral",
+                    "tool": "claude-code",
+                },
+                "error": "lint failed",
+                "duration_seconds": 12.34,
+            },
+            None,
+            "garbage",
+        ],
+        "job_count": 3,
+    }
+
+    rows = correlation_job_rows(jobs)
+
+    assert [row["Job"] for row in rows] == ["job-1", "unknown", "unknown"]
+    assert rows[0]["Rolle"] == "architect"
+    assert rows[0]["Opgavetype"] == "generate_architecture"
+    assert rows[0]["Status"] == "failed"
+    assert rows[0]["Forsøg"] == "2"
+    assert rows[0]["Agent"] == "mistral-large · mistral · claude-code"
+    assert rows[0]["Varighed"] == "12.3s"
+    assert rows[0]["Fejl"] == "lint failed"
+
+
+def test_correlation_job_rows_handle_missing_agent_and_duration():
+    jobs = {
+        "jobs": [
+            {
+                "job_id": "job-2", "task_type": "generate_contracts",
+                "role": "contract-designer", "attempt": 1,
+                "status": "queued", "agent": {},
+                "error": None, "duration_seconds": None,
+            }
+        ]
+    }
+
+    rows = correlation_job_rows(jobs)
+
+    assert rows[0]["Agent"] == "—"
+    assert rows[0]["Varighed"] == "—"
+    assert rows[0]["Fejl"] == "—"
+
+
+def test_correlation_job_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_job_rows(None) == []
+    assert correlation_job_rows("garbage") == []
+    assert correlation_job_rows({}) == []
+
+
 # --------------------------------------------------------------------- #
 # Drill-down and the merged, source-labelled evidence timeline
 # --------------------------------------------------------------------- #
@@ -1081,6 +1139,22 @@ def _timeline_payload():
                 }
             ]
         },
+        "jobs": {
+            "jobs": [
+                {
+                    "job_id": "job-1", "task_type": "generate_architecture",
+                    "status": "succeeded",
+                    "finished_at": "2026-12-08T09:45:00+00:00",
+                },
+                {
+                    "job_id": "job-2", "task_type": "generate_contracts",
+                    "status": "queued", "finished_at": None,
+                    "started_at": None,
+                    "created_at": "2026-12-08T11:00:00+00:00",
+                },
+                None,
+            ]
+        },
     }
 
 
@@ -1088,13 +1162,17 @@ def test_timeline_merges_all_sources_newest_first():
     rows = correlation_timeline_rows(_timeline_payload())
 
     assert [row["Id"] for row in rows] == [
-        "cert-1", "acc-1", "m-1", "exec-1", "e-1", "unknown",
+        "job-2", "cert-1", "acc-1", "job-1", "m-1", "exec-1", "e-1",
+        "unknown", "unknown",
     ]
     assert [row["Kilde"] for row in rows] == [
-        "certifikat", "acceptance", "kø", "kvittering", "hændelse", "hændelse",
+        "agentjob", "certifikat", "acceptance", "agentjob", "kø",
+        "kvittering", "hændelse", "hændelse", "agentjob",
     ]
-    assert rows[0]["Status"] == "pass"
-    assert rows[4]["Hændelse"] == "WORKFLOW_CREATED"
+    assert rows[0]["Status"] == "queued"
+    assert rows[3]["Status"] == "succeeded"
+    assert rows[3]["Hændelse"] == "generate_architecture"
+    assert rows[-2]["Hændelse"] == "unknown"
 
 
 def test_timeline_sorts_unparseable_timestamps_last_without_dropping():
