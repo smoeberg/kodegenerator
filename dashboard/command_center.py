@@ -39,6 +39,29 @@ EVENT_FEED_LIMIT = 100
 AUTHORITY_ROW_LIMIT = 50
 
 
+def execution_state_options(executions: Any) -> list[str]:
+    """Distinct states present among the executions, sorted for stability."""
+    if not isinstance(executions, list):
+        return []
+    return sorted(
+        {
+            str(row.get("current_state"))
+            for row in executions
+            if isinstance(row, Mapping) and row.get("current_state")
+        }
+    )
+
+
+def filter_executions(executions: Any, state: Any = None) -> list[Mapping[str, Any]]:
+    """Keep executions matching the selected state; 'alle' keeps every row."""
+    if not isinstance(executions, list):
+        return []
+    rows = [row for row in executions if isinstance(row, Mapping)]
+    if state is None or state == "" or state == "alle":
+        return rows
+    return [row for row in rows if row.get("current_state") == state]
+
+
 def summarize_executions(rows: list[dict[str, Any]]) -> dict[str, int]:
     """Derive deterministic headline counts from canonical execution summaries."""
     valid = [row for row in rows if isinstance(row, Mapping)]
@@ -631,6 +654,51 @@ def authority_decision_rows(decisions: Any) -> list[dict[str, Any]]:
     return rows
 
 
+_FAILURE_EVENT_TYPES = frozenset(
+    {"WORKFLOW_FAILED", "TASK_FAILED", "EXECUTION_FAILED", "INTENT_FAILED"}
+)
+_DENIED_EVENT_TYPES = frozenset({"AUTHORIZATION_DENIED"})
+
+
+def event_trend_rows(events: Any) -> list[dict[str, Any]]:
+    """Aggregate feed rows into per-day activity and failure counts.
+
+    Derived only from the persisted feed rows shown; events without a
+    parseable timestamp count in an explicit 'ukendt' day, never dropped.
+    """
+    if not isinstance(events, list):
+        return []
+    buckets: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if not isinstance(event, Mapping):
+            continue
+        day = _event_day(event.get("timestamp"))
+        bucket = buckets.setdefault(
+            day,
+            {
+                "Dag": day,
+                "Hændelser": 0,
+                "Fejlede": 0,
+                "Nægtede": 0,
+                "Policybrud": 0,
+            },
+        )
+        bucket["Hændelser"] += 1
+        event_type = str(event.get("event_type") or "")
+        if event_type in _FAILURE_EVENT_TYPES:
+            bucket["Fejlede"] += 1
+        elif event_type == "AUTHORIZATION_DENIED":
+            bucket["Nægtede"] += 1
+        elif event_type == "POLICY_VIOLATED":
+            bucket["Policybrud"] += 1
+    return sorted(buckets.values(), key=lambda row: row["Dag"], reverse=True)
+
+
+def _event_day(value: Any) -> str:
+    timestamp = _timeline_timestamp(value)
+    return timestamp.date().isoformat() if timestamp is not None else "ukendt"
+
+
 def render_event_feed(
     client: DORAPIClient,
     organization_id: str | None,
@@ -665,6 +733,16 @@ def render_event_feed(
         st.dataframe(rows, hide_index=True, use_container_width=True)
     else:
         st.info("Ingen hændelser at vise for dette udsnit endnu.")
+
+    trend_rows = event_trend_rows(payload.get("events"))
+    if trend_rows:
+        st.markdown("#### Tendenser (pr. dag, dette udsnit)")
+        st.dataframe(trend_rows, hide_index=True, use_container_width=True)
+        st.caption(
+            "Tendensen er kun beregnet over det viste udsnit af feedet - ikke "
+            "hele historikken. Varighedstendenser findes ikke endnu: ingen "
+            "global varighedshistorik er persisted."
+        )
 
     new_cursor = payload.get("cursor")
     if isinstance(new_cursor, Mapping) and new_cursor.get("id"):
@@ -1250,7 +1328,10 @@ def render_command_center(
     columns[4].metric("Åbne opgaver", counts["open_tasks"])
 
     st.markdown("### Aktuelle eksekveringer")
-    if executions:
+    states = execution_state_options(executions)
+    selected_state = st.selectbox("Filtrér efter tilstand", ["alle"] + states)
+    visible = filter_executions(executions, selected_state)
+    if visible:
         st.dataframe(
             [
                 {
@@ -1262,13 +1343,13 @@ def render_command_center(
                     "Kræver": row.get("action_required") or "none",
                     "Senest opdateret": row.get("updated_at") or "—",
                 }
-                for row in executions
+                for row in visible
             ],
             hide_index=True,
             use_container_width=True,
         )
     else:
-        st.info("Der er ingen eksekveringer i den aktive organisations pipeline.")
+        st.info("Ingen eksekveringer matcher det valgte tilstandsfilter.")
 
     for error in errors:
         st.warning(error)
@@ -1293,12 +1374,13 @@ def render_command_center(
             "pipeline-eksekveringer fra den aktive organisation, evidence chain "
             "pr. valgt workflow (drill-down; korrelationsprojektion uden "
             "metadata-payloads, med eksplicitte unlinked-gaps og en samlet, "
-            "kilde-mærket tidslinje), den durable kø og de "
+            "kilde-mærket tidslinje), tilstandsfilter på eksekveringerne, den durable kø og de "
             "registrerede workers (uden payloads/nøgler; worker-friskhed er "
             "afledt af persisted heartbeats) samt fabrikens "
             "incidenter og selvreparationskæde (diagnose, reparationsopdrag, "
             "uafhængig verificering) fra de seneste milepæle. Alt er read-only "
-            "og tenant-scopet. Den viser endnu ikke trends over tid, "
+            "og tenant-scopet. Aktivitets- og fejltendenser pr. dag er afledt "
+            "af det viste feed-udsnit. Den viser endnu ikke varighedstendenser, "
             "audit-søgning, individuelle agentjob eller distribuerede traces. "
             "De eksisterende OperationsMetrics-standardværdier er demo-fixtures "
             "og vises derfor ikke som live-tal."
