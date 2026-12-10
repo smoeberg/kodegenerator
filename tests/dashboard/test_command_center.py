@@ -16,6 +16,7 @@ from dashboard.command_center import (
     correlation_queue_rows,
     correlation_receipt_rows,
     correlation_task_budget_rows,
+    correlation_task_dod_rows,
     correlation_timeline_rows,
     evidence_workflow_candidates,
     select_evidence_workflow,
@@ -1121,6 +1122,45 @@ def test_correlation_task_budget_rows_fail_closed_on_unexpected_shapes():
     assert correlation_task_budget_rows(None) == []
     assert correlation_task_budget_rows("garbage") == []
     assert correlation_task_budget_rows({}) == []
+
+
+def test_correlation_task_dod_rows_project_the_dod_results():
+    tasks = [
+        {
+            "task_id": "task-1", "task_type": "generate_architecture",
+            "status": "succeeded", "dod": {"passed": True, "failed_items": []},
+        },
+        {
+            "task_id": "task-2", "task_type": "generate_code",
+            "status": "failed",
+            "dod": {"passed": False, "failed_items": ["code_diff_present"]},
+        },
+        {
+            "task_id": "task-3", "task_type": "generate_tests",
+            "status": "pending", "dod": None,
+        },
+        {
+            "task_id": "task-4", "task_type": "run_tests",
+            "status": "pending", "dod": {"passed": None, "failed_items": []},
+        },
+        None,
+        "garbage",
+    ]
+
+    rows = correlation_task_dod_rows(tasks)
+
+    assert [row["DoD"] for row in rows] == [
+        "bestået", "ikke bestået", "ukendt", "ukendt", "unknown", "unknown",
+    ]
+    assert rows[0]["Fejlende items"] == "—"
+    assert rows[1]["Fejlende items"] == "code_diff_present"
+    assert rows[2]["Fejlende items"] == "—"
+
+
+def test_correlation_task_dod_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_task_dod_rows(None) == []
+    assert correlation_task_dod_rows("garbage") == []
+    assert correlation_task_dod_rows({}) == []
 
 
 # --------------------------------------------------------------------- #

@@ -1,6 +1,8 @@
 # domain/pipeline_task_mapping.py
 
-from typing import Optional
+from collections.abc import Mapping
+from typing import Any, Optional
+
 from domain.pipeline_states import PipelineState
 
 class PipelineTaskMapping:
@@ -67,3 +69,105 @@ class PipelineTaskMapping:
             "release": PipelineState.RELEASED,
         }
         return reverse_map.get(task_type)
+
+
+#: Definition-of-Done items per task type. Items are machine-checkable only:
+#: each id maps to a named check in ``_DOD_CHECKS`` evaluated against the
+#: task result. Free-text acceptance criteria from the requirements are not
+#: verified here and remain a named gap, never silently assumed passed.
+DoD_ITEMS: dict[str, tuple[dict[str, str], ...]] = {
+    "generate_architecture": (
+        {
+            "id": "architecture_defined",
+            "description": "result['architecture'] must be a non-empty mapping",
+        },
+    ),
+    "generate_contracts": (
+        {
+            "id": "contracts_openapi_defined",
+            "description": "result['contracts']['openapi'] must be a non-empty mapping",
+        },
+    ),
+    "generate_code": (
+        {
+            "id": "code_diff_present",
+            "description": "result['code']['unified_diff'] must be a non-empty string",
+        },
+    ),
+    "generate_tests": (
+        {
+            "id": "tests_defined",
+            "description": "result['tests'] must be a non-empty mapping",
+        },
+    ),
+    "run_tests": (
+        {
+            "id": "tests_passed",
+            "description": "result['test_run']['status'] must be 'passed'",
+        },
+    ),
+    "deploy": (
+        {
+            "id": "deployment_defined",
+            "description": "result['deployment'] must be a non-empty mapping",
+        },
+    ),
+    "release": (
+        {
+            "id": "release_defined",
+            "description": "result['release'] must be a non-empty mapping",
+        },
+    ),
+}
+
+
+def dod_checklist(task_type: str) -> tuple[dict[str, str], ...]:
+    """Return the serializable DoD checklist stamped onto a compiled task."""
+    return DoD_ITEMS.get(task_type, ())
+
+
+def _non_empty_mapping(value: Any) -> bool:
+    return isinstance(value, Mapping) and len(value) > 0
+
+
+def _code_diff_present(result: Mapping) -> bool:
+    code = result.get("code")
+    if not isinstance(code, Mapping):
+        return False
+    diff = code.get("unified_diff")
+    return isinstance(diff, str) and bool(diff.strip())
+
+
+_DOD_CHECKS = {
+    "architecture_defined": lambda result: _non_empty_mapping(
+        result.get("architecture")
+    ),
+    "contracts_openapi_defined": lambda result: _non_empty_mapping(
+        (result.get("contracts") or {}).get("openapi")
+        if isinstance(result.get("contracts"), Mapping)
+        else None
+    ),
+    "code_diff_present": _code_diff_present,
+    "tests_defined": lambda result: _non_empty_mapping(result.get("tests")),
+    "tests_passed": lambda result: isinstance(result.get("test_run"), Mapping)
+    and result["test_run"].get("status") == "passed",
+    "deployment_defined": lambda result: _non_empty_mapping(
+        result.get("deployment")
+    ),
+    "release_defined": lambda result: _non_empty_mapping(result.get("release")),
+}
+
+
+def evaluate_dod(task_type: str, result: Any) -> tuple[bool, list[dict[str, str]]]:
+    """Evaluate the task type's DoD checklist against a task result.
+
+    Fail-closed: an item whose evidence is missing or unreadable is failed,
+    never assumed passed. Returns (passed, failed_items).
+    """
+    result = result if isinstance(result, Mapping) else {}
+    failed: list[dict[str, str]] = []
+    for item in dod_checklist(task_type):
+        check = _DOD_CHECKS.get(item["id"])
+        if check is None or not check(result):
+            failed.append(dict(item))
+    return (not failed, failed)

@@ -541,6 +541,33 @@ def test_task_budget_alerts_flag_incomplete_usage_as_unknown(
     assert "incomplete usage" in unknown[0]["detail"]
 
 
+def test_the_workflow_block_carries_the_dod_results(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator, task = _architecture_task(runtime, workflow_id)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    (task_row,) = [
+        row for row in body["workflow"]["tasks"] if row["task_id"] == task.id
+    ]
+    assert task_row["task_type"] == "generate_architecture"
+    assert task_row["status"] == "PENDING"
+    # Not completed yet: the DoD result is honestly unknown, never green.
+    assert task_row["dod"] is None
+
+    task.result = {"architecture": {"name": "demo"}}
+    orchestrator.handle_task_completion(task)
+
+    body = _correlation(client, workflow_id, "org-a").json()
+    (row,) = [
+        row for row in body["workflow"]["tasks"] if row["task_id"] == task.id
+    ]
+    assert row["dod"] == {"passed": True, "failed_items": []}
+
+
 def test_the_limit_rejects_out_of_range_requests(tmp_path, monkeypatch) -> None:
     runtime, workflow_id = _chain(tmp_path, monkeypatch)
     client = _client(runtime, "alice")

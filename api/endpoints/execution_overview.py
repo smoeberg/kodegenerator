@@ -210,6 +210,23 @@ def _correlation_workflow_block(
             "gate_id": str(blocker.get("gate_id") or ""),
             "decision": str(blocker.get("decision") or "pending"),
         }
+    raw_tasks = snapshot.get("tasks")
+    tasks = (
+        [
+            {
+                "task_id": str(task.get("id") or ""),
+                "task_type": str(task.get("task_type") or ""),
+                "status": str(task.get("status") or ""),
+                "dod": task.get("dod")
+                if isinstance(task.get("dod"), Mapping)
+                else None,
+            }
+            for task in raw_tasks
+            if isinstance(task, Mapping)
+        ]
+        if isinstance(raw_tasks, list)
+        else []
+    )
     return {
         "workflow_id": str(snapshot.get("workflow_id") or workflow.id),
         "organization_id": _workflow_organization_id(workflow),
@@ -221,6 +238,7 @@ def _correlation_workflow_block(
         "task_total": task_total,
         "task_open": task_open,
         "blocking_gate": blocking_gate,
+        "tasks": tasks,
     }
 
 

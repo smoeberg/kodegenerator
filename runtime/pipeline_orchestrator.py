@@ -29,7 +29,11 @@ from domain.agent_job import (
     job_id_for,
 )
 from domain.pipeline_states import PipelineState
-from domain.pipeline_task_mapping import PipelineTaskMapping
+from domain.pipeline_task_mapping import (
+    PipelineTaskMapping,
+    dod_checklist,
+    evaluate_dod,
+)
 from domain.role_process import (
     RoleAssignment,
     RoleCatalog,
@@ -328,6 +332,7 @@ class PipelineOrchestrator:
                 "status": getattr(
                     t.status, "name", str(getattr(t, "status", "pending"))
                 ),
+                "dod": (t.metadata or {}).get("dod_result"),
             }
             for t in self._tasks.values()
             if t.workflow_id == workflow_id
@@ -429,6 +434,29 @@ class PipelineOrchestrator:
 
         if (task.metadata or {}).get("rework_gate_id"):
             self._handle_rework_task_completion(workflow, task)
+            return
+
+        # DoD gate: verify the declared checklist against the result before
+        # anything is accepted. A failed item rejects the result fail-closed:
+        # the job closes FAILED, the workflow stays in the task state, and
+        # the existing retry/rework mechanisms apply unchanged.
+        dod_passed, dod_failed = evaluate_dod(task_type, getattr(task, "result", None))
+        dod_metadata = dict(task.metadata or {})
+        dod_metadata["dod_result"] = {
+            "passed": dod_passed,
+            "failed_items": [item["id"] for item in dod_failed],
+        }
+        task.metadata = dod_metadata
+        if not dod_passed:
+            error = "dod_failed: " + ", ".join(
+                str(item["id"]) for item in dod_failed
+            )
+            self._close_job(task, AgentJobStatus.FAILED, error=error)
+            task.status = TaskStatus.FAILED
+            task.last_error = error
+            self._tasks[task.id] = task
+            self._persist()
+            logger.info("Task %s rejected by the DoD gate: %s", task.id, error)
             return
 
         if getattr(task, "result", None):
@@ -1121,6 +1149,11 @@ class PipelineOrchestrator:
                 task.id,
                 workflow.id,
             )
+        # DoD gate (design note #3): stamp the machine-checkable checklist at
+        # compile time so completion is judged against what was declared,
+        # never against whatever the result happens to contain.
+        task_type = str(metadata.get("task_type") or task.name)
+        metadata["dod_checklist"] = [dict(item) for item in dod_checklist(task_type)]
         task.metadata = metadata
         self._tasks[task.id] = task
         self._open_job(task, attempt=1)
