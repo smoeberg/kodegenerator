@@ -546,6 +546,11 @@ def correlation_task_budget_rows(task_budgets: Any) -> list[dict[str, Any]]:
         cost_text = (
             f"{cost:.4f} USD" if isinstance(cost, (int, float)) else "—"
         )
+        escalation_text = _display(budget.get("escalation"))
+        # An authoritative hard budget stop is recorded by the orchestrator
+        # itself; only stop it when the escalation state is readable.
+        if budget.get("stopped") is True and escalation_text != "unknown":
+            escalation_text = f"{escalation_text} (stoppet)"
         rows.append(
             {
                 "Opgave": _display(budget.get("task_id")),
@@ -553,7 +558,7 @@ def correlation_task_budget_rows(task_budgets: Any) -> list[dict[str, Any]]:
                 "Budget": budget_text,
                 "Forbrug": spent_text,
                 "Udnyttelse": utilisation_text,
-                "Eskalering": _display(budget.get("escalation")),
+                "Eskalering": escalation_text,
                 "Forsøg": _display(budget.get("attempt_count")),
                 "Omkostning": cost_text,
             }
