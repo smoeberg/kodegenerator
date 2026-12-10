@@ -13,6 +13,9 @@ from dashboard.command_center import (
     correlation_event_rows,
     correlation_queue_rows,
     correlation_receipt_rows,
+    correlation_timeline_rows,
+    evidence_workflow_candidates,
+    select_evidence_workflow,
     event_feed_rows,
     factory_assignment_rows,
     factory_incident_rows,
@@ -877,3 +880,124 @@ def test_correlation_certificate_rows_fail_closed_on_unexpected_shapes():
     assert correlation_certificate_rows(None) == []
     assert correlation_certificate_rows("garbage") == []
     assert correlation_certificate_rows({}) == []
+
+
+# --------------------------------------------------------------------- #
+# Drill-down and the merged, source-labelled evidence timeline
+# --------------------------------------------------------------------- #
+
+
+def test_evidence_workflow_candidates_keep_only_drillable_rows():
+    executions = [
+        {"workflow_id": "w-2", "project_name": "b", "current_state": "running"},
+        {"workflow_id": "", "project_name": "edgeless"},
+        {"project_name": "no-id"},
+        None,
+    ]
+
+    candidates = evidence_workflow_candidates(executions)
+
+    assert [row["workflow_id"] for row in candidates] == ["w-2"]
+    assert evidence_workflow_candidates(None) == []
+    assert evidence_workflow_candidates("garbage") == []
+
+
+def test_select_evidence_workflow_defaults_to_the_most_recent():
+    executions = [
+        {"workflow_id": "w-2"},
+        {"workflow_id": "w-1"},
+    ]
+
+    assert select_evidence_workflow(executions) == "w-2"
+    assert select_evidence_workflow(executions, "w-1") == "w-1"
+    # A stale selection (workflow no longer present) falls back, never crashes.
+    assert select_evidence_workflow(executions, "w-9") == "w-2"
+    assert select_evidence_workflow([], "w-1") is None
+    assert select_evidence_workflow(None) is None
+
+
+def _timeline_payload():
+    return {
+        "events": [
+            {
+                "event_id": "e-1", "event_type": "WORKFLOW_CREATED",
+                "actor_id": "alice", "timestamp": "2026-12-08T09:00:00+00:00",
+            },
+            None,
+        ],
+        "queue": {
+            "messages": [
+                {
+                    "message_id": "m-1", "topic": "factory.work",
+                    "status": "leased",
+                    "updated_at": "2026-12-08T09:35:00+00:00",
+                }
+            ]
+        },
+        "receipts": {
+            "executions": [
+                {
+                    "execution_id": "exec-1", "task_type": "code",
+                    "status": "succeeded",
+                    "updated_at": "2026-12-08T09:20:00+00:00",
+                }
+            ]
+        },
+        "artifacts": {
+            "acceptances": [
+                {
+                    "acceptance_id": "acc-1", "accepted_by": "alice",
+                    "accepted_at": "2026-12-08T10:00:00+00:00",
+                }
+            ]
+        },
+        "certificates": {
+            "certificates": [
+                {
+                    "certificate_id": "cert-1", "result": "pass",
+                    "certified_at": "2026-12-08T10:30:00+00:00",
+                }
+            ]
+        },
+    }
+
+
+def test_timeline_merges_all_sources_newest_first():
+    rows = correlation_timeline_rows(_timeline_payload())
+
+    assert [row["Id"] for row in rows] == [
+        "cert-1", "acc-1", "m-1", "exec-1", "e-1", "unknown",
+    ]
+    assert [row["Kilde"] for row in rows] == [
+        "certifikat", "acceptance", "kø", "kvittering", "hændelse", "hændelse",
+    ]
+    assert rows[0]["Status"] == "pass"
+    assert rows[4]["Hændelse"] == "WORKFLOW_CREATED"
+
+
+def test_timeline_sorts_unparseable_timestamps_last_without_dropping():
+    payload = {
+        "events": [
+            {
+                "event_id": "e-2", "event_type": "WORKFLOW_STATE_CHANGED",
+                "actor_id": "alice", "timestamp": "not-a-timestamp",
+            },
+            {
+                "event_id": "e-1", "event_type": "WORKFLOW_CREATED",
+                "actor_id": "alice", "timestamp": "2026-12-08T09:00:00+00:00",
+            },
+        ]
+    }
+
+    rows = correlation_timeline_rows(payload)
+
+    assert [row["Id"] for row in rows] == ["e-1", "e-2"]
+    assert rows[1]["Tidspunkt"] == "—"
+
+
+def test_timeline_fail_closed_on_unexpected_shapes():
+    assert correlation_timeline_rows(None) == []
+    assert correlation_timeline_rows("garbage") == []
+    assert correlation_timeline_rows({}) == []
+    # Sections of the wrong shape are ignored, not invented.
+    assert correlation_timeline_rows({"events": "nope", "queue": 7}) == []
