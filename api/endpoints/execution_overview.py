@@ -12,6 +12,7 @@ from sqlalchemy import func, select, tuple_
 from api.auth import User, get_current_active_user
 from api.dependencies import get_dor
 from api.endpoints.pipeline import _pipeline_context, _workflow_for_organization
+from domain.event import EventType
 from infrastructure.persistence.artifact_acceptance_models import (
     ArtifactAcceptanceModel,
 )
@@ -209,6 +210,15 @@ def _correlation_workflow_block(
         "task_open": task_open,
         "blocking_gate": blocking_gate,
     }
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    """Normalize a naive timestamp to UTC; None passes through."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
 
 
 def _correlation_event_row(event: Any) -> dict[str, Any]:
@@ -444,6 +454,11 @@ def get_execution_event_feed(
     limit: int = Query(_FEED_ROW_LIMIT, ge=1, le=500),
     after_timestamp: datetime | None = Query(None),
     after_id: str | None = Query(None),
+    event_type: str | None = Query(None, min_length=1, max_length=128),
+    actor_id: str | None = Query(None, min_length=1, max_length=128),
+    aggregate_id: str | None = Query(None, min_length=1, max_length=128),
+    since: datetime | None = Query(None),
+    until: datetime | None = Query(None),
     dor: DORRuntime = Depends(get_dor),
     current_user: User = Depends(get_current_active_user),
 ) -> dict[str, Any]:
@@ -452,9 +467,12 @@ def get_execution_event_feed(
     Issue #348 layer: the persisted event store (`domain_events`) is the
     authoritative source, so the feed replays from a keyset cursor
     (`after_timestamp` + `after_id`) instead of an in-memory position.
-    Events are projected without metadata payloads; ordering follows the
-    persisted (timestamp, id) keyset, and each row keeps its per-aggregate
-    sequence. Fail-closed: non-member -> 403, incomplete cursor -> 422.
+    Optional audit-search filters (event_type, actor_id, aggregate_id and a
+    since/until window) narrow the same persisted rows — they never widen
+    the tenant scope. Events are projected without metadata payloads;
+    ordering follows the persisted (timestamp, id) keyset, and each row
+    keeps its per-aggregate sequence. Fail-closed: non-member -> 403,
+    incomplete cursor -> 422, unknown event_type -> 422, since > until -> 422.
     """
     context = _pipeline_context(dor, current_user, organization_id)
     now = datetime.now(timezone.utc)
@@ -463,9 +481,31 @@ def get_execution_event_feed(
             status_code=422,
             detail="replay requires both after_timestamp and after_id",
         )
-    after_ts = after_timestamp
-    if after_ts is not None and after_ts.tzinfo is None:
-        after_ts = after_ts.replace(tzinfo=timezone.utc)
+    after_ts = _utc(after_timestamp)
+
+    filters: dict[str, Any] = {}
+    if event_type is not None:
+        if event_type not in EventType.__members__:
+            raise HTTPException(
+                status_code=422,
+                detail="event_type must be a known EventType name",
+            )
+        filters["event_type"] = event_type
+    if actor_id is not None:
+        filters["actor_id"] = actor_id
+    if aggregate_id is not None:
+        filters["aggregate_id"] = aggregate_id
+    since_ts = _utc(since)
+    until_ts = _utc(until)
+    if since_ts is not None:
+        filters["since"] = since_ts.isoformat()
+    if until_ts is not None:
+        filters["until"] = until_ts.isoformat()
+    if since_ts is not None and until_ts is not None and since_ts > until_ts:
+        raise HTTPException(
+            status_code=422,
+            detail="since must not be after until",
+        )
 
     with dor.database.session(context.organization_id) as session:
         query = select(EventModel).where(
@@ -476,6 +516,16 @@ def get_execution_event_feed(
                 tuple_(EventModel.timestamp, EventModel.id)
                 > (after_ts, after_id)
             )
+        if event_type is not None:
+            query = query.where(EventModel.event_type == event_type)
+        if actor_id is not None:
+            query = query.where(EventModel.actor_id == actor_id)
+        if aggregate_id is not None:
+            query = query.where(EventModel.aggregate_id == aggregate_id)
+        if since_ts is not None:
+            query = query.where(EventModel.timestamp >= since_ts)
+        if until_ts is not None:
+            query = query.where(EventModel.timestamp <= until_ts)
         rows = session.scalars(
             query.order_by(EventModel.timestamp, EventModel.id).limit(limit + 1)
         ).all()
@@ -496,6 +546,7 @@ def get_execution_event_feed(
         "limit": limit,
         "has_more": has_more,
         "cursor": cursor,
+        "filters": filters,
         "replay": {
             "semantics": "keyset (timestamp, id)",
             "note": (
