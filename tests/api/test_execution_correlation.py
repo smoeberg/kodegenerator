@@ -335,7 +335,9 @@ def test_the_jobs_section_follows_the_workflows_agent_jobs(
     assert job["finished_at"] is None
     assert job["duration_seconds"] is None
     assert jobs_block["note"]
-    assert body["freshness"]["source"].endswith("+ pipeline agent job records")
+    assert body["freshness"]["source"].endswith(
+        "+ pipeline agent job records (task budgets derived from the same ledger)"
+    )
 
 
 def test_the_jobs_section_never_exposes_usage_or_provenance(
@@ -381,6 +383,162 @@ def test_the_jobs_section_is_empty_before_any_task_is_created(
 
     assert body["jobs"]["jobs"] == []
     assert body["jobs"]["job_count"] == 0
+
+
+def _architecture_task(runtime: DORRuntime, workflow_id: str):
+    """Advance the seeded workflow until the architecture task exists."""
+    orchestrator = get_pipeline_registry(
+        runtime, organization_id="org-a"
+    ).orchestrator
+    orchestrator._restore()
+    workflow = orchestrator._workflows[workflow_id]
+    gate = next(g for g in workflow.gates if "requirements" in g.name.lower())
+    orchestrator.approve_gate(workflow_id, gate.id, "alice")
+    orchestrator.advance_pipeline(workflow_id)
+    (task,) = [
+        item
+        for item in orchestrator.list_tasks(workflow_id)
+        if (item.metadata or {}).get("task_type") == "generate_architecture"
+    ]
+    return orchestrator, task
+
+
+def _budget_rows(body: dict) -> dict:
+    return {row["task_id"]: row for row in body["jobs"]["task_budgets"]}
+
+
+def test_task_budgets_are_derived_from_declared_task_metadata(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.delenv("DOR_TASK_BUDGET_TOKENS", raising=False)
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator, task = _architecture_task(runtime, workflow_id)
+    task.metadata["max_total_tokens"] = 4000
+    task.result = {"usage": {"input_tokens": 1000, "output_tokens": 500}}
+    orchestrator.handle_task_completion(task)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    row = _budget_rows(body)[task.id]
+    assert row["budget_total_tokens"] == 4000
+    assert row["budget_source"] == "task"
+    assert row["spent_total_tokens"] == 1500
+    assert row["utilisation"] == 0.375
+    assert row["escalation"] == "none"
+    assert row["warning_threshold"] == 0.8
+    assert row["critical_threshold"] == 1.0
+    assert row["attempt_count"] >= 1
+
+
+def test_task_budgets_use_the_organization_default_and_escalate(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("DOR_TASK_BUDGET_TOKENS", "1500")
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator, task = _architecture_task(runtime, workflow_id)
+    task.result = {"usage": {"input_tokens": 750, "output_tokens": 750}}
+    orchestrator.handle_task_completion(task)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    row = _budget_rows(body)[task.id]
+    assert row["budget_source"] == "organization_default"
+    assert row["budget_total_tokens"] == 1500
+    assert row["spent_total_tokens"] == 1500
+    assert row["utilisation"] == 1.0
+    assert row["escalation"] == "critical"
+
+
+def test_task_budgets_fail_closed_when_usage_is_incomplete(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("DOR_TASK_BUDGET_TOKENS", "1000")
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator, task = _architecture_task(runtime, workflow_id)
+    task.result = {"ok": True}  # closed without recorded usage
+    orchestrator.handle_task_completion(task)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    row = _budget_rows(body)[task.id]
+    assert row["budget_total_tokens"] == 1000
+    assert row["spent_total_tokens"] is None
+    assert row["utilisation"] is None
+    assert row["escalation"] == "unknown"
+
+
+def test_task_budgets_are_honest_when_no_budget_is_declared(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.delenv("DOR_TASK_BUDGET_TOKENS", raising=False)
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator, task = _architecture_task(runtime, workflow_id)
+    task.result = {"usage": {"input_tokens": 10, "output_tokens": 10}}
+    orchestrator.handle_task_completion(task)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    row = _budget_rows(body)[task.id]
+    assert row["budget_total_tokens"] is None
+    assert row["budget_source"] == "undeclared"
+    assert row["spent_total_tokens"] == 20
+    assert row["utilisation"] is None
+    assert row["escalation"] == "undeclared"
+
+
+def test_task_budget_alerts_breach_the_fixed_thresholds(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("DOR_TASK_BUDGET_TOKENS", "1500")
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator, task = _architecture_task(runtime, workflow_id)
+    task.result = {"usage": {"input_tokens": 750, "output_tokens": 750}}
+    orchestrator.handle_task_completion(task)
+    client = _client(runtime, "alice")
+
+    body = client.get(
+        "/api/v1/execution/alerts", params={"organization_id": "org-a"}
+    ).json()
+
+    budget_alerts = [
+        alert for alert in body["alerts"] if alert["component"] == "task_budget"
+    ]
+    assert budget_alerts
+    critical = [alert for alert in budget_alerts if alert["severity"] == "critical"]
+    assert critical
+    assert critical[0]["observed"] == 1.0
+    assert critical[0]["threshold"] == 1.0
+    assert str(task.id) in critical[0]["detail"]
+    assert body["thresholds"]["task_budget_utilisation_warning"] == 0.8
+    assert body["thresholds"]["task_budget_utilisation_critical"] == 1.0
+
+
+def test_task_budget_alerts_flag_incomplete_usage_as_unknown(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("DOR_TASK_BUDGET_TOKENS", "1000")
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator, task = _architecture_task(runtime, workflow_id)
+    task.result = {"ok": True}
+    orchestrator.handle_task_completion(task)
+    client = _client(runtime, "alice")
+
+    body = client.get(
+        "/api/v1/execution/alerts", params={"organization_id": "org-a"}
+    ).json()
+
+    unknown = [
+        alert
+        for alert in body["alerts"]
+        if alert["component"] == "task_budget" and alert["observed"] is None
+    ]
+    assert unknown
+    assert unknown[0]["severity"] == "warning"
+    assert "incomplete usage" in unknown[0]["detail"]
 
 
 def test_the_limit_rejects_out_of_range_requests(tmp_path, monkeypatch) -> None:

@@ -514,6 +514,53 @@ def correlation_job_rows(jobs: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def correlation_task_budget_rows(task_budgets: Any) -> list[dict[str, Any]]:
+    """Project per-task budget rows from the correlation payload, fail-closed."""
+    if not isinstance(task_budgets, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for budget in task_budgets:
+        if not isinstance(budget, Mapping):
+            rows.append({"Opgave": "unknown", "Type": "unknown",
+                         "Budget": "—", "Forbrug": "—", "Udnyttelse": "—",
+                         "Eskalering": "unknown", "Forsøg": "—",
+                         "Omkostning": "—"})
+            continue
+        utilisation = budget.get("utilisation")
+        utilisation_text = (
+            f"{utilisation * 100:.0f}%"
+            if isinstance(utilisation, (int, float))
+            else "—"
+        )
+        budget_tokens = budget.get("budget_total_tokens")
+        budget_text = (
+            f"{budget_tokens} tok."
+            if isinstance(budget_tokens, (int, float))
+            else "ikke deklareret"
+        )
+        spent = budget.get("spent_total_tokens")
+        spent_text = (
+            f"{spent} tok." if isinstance(spent, (int, float)) else "ukendt"
+        )
+        cost = budget.get("spent_cost_usd")
+        cost_text = (
+            f"{cost:.4f} USD" if isinstance(cost, (int, float)) else "—"
+        )
+        rows.append(
+            {
+                "Opgave": _display(budget.get("task_id")),
+                "Type": _display(budget.get("task_type")),
+                "Budget": budget_text,
+                "Forbrug": spent_text,
+                "Udnyttelse": utilisation_text,
+                "Eskalering": _display(budget.get("escalation")),
+                "Forsøg": _display(budget.get("attempt_count")),
+                "Omkostning": cost_text,
+            }
+        )
+    return rows
+
+
 # --------------------------------------------------------------------- #
 # Evidence timeline: one merged, source-labelled projection of the chain
 # --------------------------------------------------------------------- #
@@ -1366,6 +1413,22 @@ def render_evidence_chain(
         st.dataframe(job_rows, hide_index=True, use_container_width=True)
     else:
         st.info("Ingen agentjobs registreret på workflowet endnu.")
+
+    jobs_block = payload.get("jobs")
+    task_budgets = (
+        jobs_block.get("task_budgets") if isinstance(jobs_block, Mapping) else None
+    )
+    st.markdown("#### Opgavebudgetter (task-niveau, token-forbrug)")
+    budget_rows = correlation_task_budget_rows(task_budgets)
+    if budget_rows:
+        st.dataframe(budget_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen opgavebudgetter at vise for dette workflow endnu.")
+    st.caption(
+        "Budgetter deklareres pr. task eller via organisationens standard; "
+        "udnyttelse ≥80 % eskalerer som advarsel og ≥100 % som kritisk. "
+        "Et ikke-deklareret budget og ukendt forbrug vises som sådan — aldrig grønt."
+    )
 
     st.markdown("#### Samlet tidslinje (kilde-mærket)")
     timeline_rows = correlation_timeline_rows(payload)
