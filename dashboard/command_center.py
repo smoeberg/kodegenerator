@@ -473,6 +473,47 @@ def correlation_certificate_rows(certificates: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def correlation_job_rows(jobs: Any) -> list[dict[str, Any]]:
+    """Project the workflow's agent job records from the correlation payload."""
+    if not isinstance(jobs, Mapping):
+        return []
+    if not isinstance(jobs.get("jobs"), list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for job in jobs["jobs"]:
+        if not isinstance(job, Mapping):
+            rows.append({"Job": "unknown", "Rolle": "—",
+                         "Opgavetype": "unknown", "Status": "unknown",
+                         "Agent": "—", "Varighed": "—", "Fejl": "—"})
+            continue
+        agent = job.get("agent")
+        agent_text = "—"
+        if isinstance(agent, Mapping):
+            parts = [
+                _display(agent.get(key))
+                for key in ("model", "brand", "tool")
+                if _display(agent.get(key)) != "—"
+            ]
+            agent_text = " · ".join(parts) if parts else "—"
+        duration = job.get("duration_seconds")
+        duration_text = (
+            f"{duration:.1f}s" if isinstance(duration, (int, float)) else "—"
+        )
+        rows.append(
+            {
+                "Job": _display(job.get("job_id")),
+                "Rolle": _display(job.get("role")),
+                "Opgavetype": _display(job.get("task_type")),
+                "Status": _display(job.get("status")),
+                "Forsøg": _display(job.get("attempt")),
+                "Agent": agent_text,
+                "Varighed": duration_text,
+                "Fejl": _display(job.get("error")),
+            }
+        )
+    return rows
+
+
 # --------------------------------------------------------------------- #
 # Evidence timeline: one merged, source-labelled projection of the chain
 # --------------------------------------------------------------------- #
@@ -611,6 +652,36 @@ def correlation_timeline_rows(payload: Any) -> list[dict[str, str]]:
                     "delivery certificate",
                     _display(certificate.get("certificate_id")),
                     _display(certificate.get("result")),
+                ),
+            )
+
+    jobs_block = payload.get("jobs")
+    jobs = jobs_block.get("jobs") if isinstance(jobs_block, Mapping) else None
+    if isinstance(jobs, list):
+        for job in jobs:
+            if not isinstance(job, Mapping):
+                add(None, _timeline_row(None, "agentjob", "unknown", "unknown", "unknown"))
+                continue
+            timestamp = next(
+                (
+                    parsed
+                    for parsed in (
+                        _timeline_timestamp(job.get("finished_at")),
+                        _timeline_timestamp(job.get("started_at")),
+                        _timeline_timestamp(job.get("created_at")),
+                    )
+                    if parsed is not None
+                ),
+                None,
+            )
+            add(
+                timestamp,
+                _timeline_row(
+                    timestamp,
+                    "agentjob",
+                    _display(job.get("task_type")),
+                    _display(job.get("job_id")),
+                    _display(job.get("status")),
                 ),
             )
 
@@ -1288,6 +1359,13 @@ def render_evidence_chain(
             "Ingen delivery certificates med en persisted workflow-kant for denne "
             "eksekvering endnu."
         )
+
+    st.markdown("#### Agentjobs (workflowets job-recordser)")
+    job_rows = correlation_job_rows(payload.get("jobs"))
+    if job_rows:
+        st.dataframe(job_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen agentjobs registreret på workflowet endnu.")
 
     st.markdown("#### Samlet tidslinje (kilde-mærket)")
     timeline_rows = correlation_timeline_rows(payload)

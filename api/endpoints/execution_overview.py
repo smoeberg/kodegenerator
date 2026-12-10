@@ -12,6 +12,7 @@ from sqlalchemy import func, select, tuple_
 from api.auth import User, get_current_active_user
 from api.dependencies import get_dor
 from api.endpoints.pipeline import _pipeline_context, _workflow_for_organization
+from domain.agent_job import AgentJobRecord
 from domain.event import EventType
 from infrastructure.persistence.artifact_acceptance_models import (
     ArtifactAcceptanceModel,
@@ -304,6 +305,13 @@ def get_execution_correlation(
     events = events[:limit]
     now = datetime.now(timezone.utc)
 
+    job_records = [
+        record
+        for record in orchestrator.list_job_records(workflow_id)
+        if record.organization_id in (None, organization_id)
+    ]
+    job_records.sort(key=lambda record: record.created_at, reverse=True)
+
     return {
         "workflow": workflow_block,
         "events": events,
@@ -343,11 +351,21 @@ def get_execution_correlation(
                 "edge appear here; edgeless certificates remain organization-keyed"
             ),
         },
+        "jobs": {
+            "jobs": [_job_row(record) for record in job_records],
+            "job_count": len(job_records),
+            "note": (
+                "agent job records come from the pipeline runtime snapshot ledger, "
+                "keyed by workflow_id at write time; records are org-filtered and "
+                "usage, provenance and prompts are never projected"
+            ),
+        },
         "unlinked": {name: reason for name, reason in _UNLINKED_SOURCES.items()},
         "freshness": {
             "source": (
                 "pipeline runtime snapshot + event store + runtime_queue_messages "
-                "+ task_executions + artifact_acceptances + delivery_certificates"
+                "+ task_executions + artifact_acceptances + delivery_certificates "
+                "+ pipeline agent job records"
             ),
             "fetched_at": now.isoformat(),
         },
@@ -429,6 +447,37 @@ def _certificate_row(row: DeliveryCertificateModel) -> dict[str, Any]:
         "contract_version": row.contract_version,
         "certified_by": row.certified_by,
         "certified_at": row.certified_at.isoformat() if row.certified_at else None,
+    }
+
+
+def _job_row(record: AgentJobRecord) -> dict[str, Any]:
+    """Project one agent job record without usage, provenance or prompts."""
+    agent = record.agent
+    return {
+        "job_id": record.job_id,
+        "task_id": record.task_id,
+        "task_type": record.task_type,
+        "role": record.role,
+        "attempt": record.attempt,
+        "status": record.status.value,
+        "agent": {
+            "tool": agent.tool,
+            "worker_id": agent.worker_id,
+            "provider": agent.provider,
+            "model": agent.model,
+            "brand": agent.brand,
+        },
+        "stack": record.stack,
+        "prompt_version": record.prompt_version,
+        "rule_version": record.rule_version,
+        "work_package_id": record.work_package_id,
+        "created_at": record.created_at.isoformat() if record.created_at else None,
+        "started_at": record.started_at.isoformat() if record.started_at else None,
+        "finished_at": (
+            record.finished_at.isoformat() if record.finished_at else None
+        ),
+        "duration_seconds": record.duration_seconds,
+        "error": record.error,
     }
 
 

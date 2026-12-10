@@ -302,6 +302,87 @@ def test_unlinked_sources_are_named_as_explicit_gaps(tmp_path, monkeypatch) -> N
     assert all(unlinked.values())
 
 
+def test_the_jobs_section_follows_the_workflows_agent_jobs(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator = get_pipeline_registry(
+        runtime, organization_id="org-a"
+    ).orchestrator
+    orchestrator._restore()
+    workflow = orchestrator._workflows[workflow_id]
+    gate = next(g for g in workflow.gates if "requirements" in g.name.lower())
+    orchestrator.approve_gate(workflow_id, gate.id, "alice")
+    orchestrator.advance_pipeline(workflow_id)
+    (task,) = orchestrator.list_tasks(workflow_id)
+    orchestrator.record_job_started(task.id, "worker-7")
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    jobs_block = body["jobs"]
+    assert jobs_block["job_count"] == 1
+    (job,) = jobs_block["jobs"]
+    assert job["task_id"] == task.id
+    assert job["task_type"] == "generate_architecture"
+    assert job["role"] == "architect"
+    assert job["attempt"] == 1
+    assert job["status"] == "running"
+    assert job["agent"]["worker_id"] == "worker-7"
+    assert job["agent"]["tool"]
+    assert job["created_at"]
+    assert job["started_at"]
+    assert job["finished_at"] is None
+    assert job["duration_seconds"] is None
+    assert jobs_block["note"]
+    assert body["freshness"]["source"].endswith("+ pipeline agent job records")
+
+
+def test_the_jobs_section_never_exposes_usage_or_provenance(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator = get_pipeline_registry(
+        runtime, organization_id="org-a"
+    ).orchestrator
+    orchestrator._restore()
+    workflow = orchestrator._workflows[workflow_id]
+    gate = next(g for g in workflow.gates if "requirements" in g.name.lower())
+    orchestrator.approve_gate(workflow_id, gate.id, "alice")
+    orchestrator.advance_pipeline(workflow_id)
+    (task,) = orchestrator.list_tasks(workflow_id)
+    orchestrator.record_job_failed(task.id, "lint failed", retrying=True)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    assert body["jobs"]["job_count"] == 2
+    retried, failed = body["jobs"]["jobs"]
+    assert retried["attempt"] == 2
+    assert retried["status"] == "queued"
+    assert failed["attempt"] == 1
+    assert failed["status"] == "failed"
+    assert failed["error"] == "lint failed"
+    assert failed["finished_at"]
+    assert failed["duration_seconds"] is not None
+    for job in (failed, retried):
+        assert "usage" not in job
+        assert "provenance" not in job
+        assert "requirements" not in job
+
+
+def test_the_jobs_section_is_empty_before_any_task_is_created(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    assert body["jobs"]["jobs"] == []
+    assert body["jobs"]["job_count"] == 0
+
+
 def test_the_limit_rejects_out_of_range_requests(tmp_path, monkeypatch) -> None:
     runtime, workflow_id = _chain(tmp_path, monkeypatch)
     client = _client(runtime, "alice")
