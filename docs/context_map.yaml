@@ -1,0 +1,200 @@
+# Machine-readable context map (issue #9)
+
+# Orientation only: every edge below names an authoritative edge that exists
+# in code. The fail-closed join principle applies: a persisted workflow_id
+# edge is written at write time; rows without an edge are named as gaps and
+# never guessed together. Structure mirrors docs/ARCHITECTURE.md; when this
+# file conflicts with the code, the code wins.
+
+schema_version: 1
+generated_against_main: e963b860d3be94a0909b8c141125d0d79397073d
+authority:
+  canonical_specification: docs/CANONICAL_SYSTEM_SPECIFICATION.md
+  orientation_map: docs/ARCHITECTURE.md
+  repository_protocol: AGENTS.md
+
+bounded_contexts:
+  - id: domain
+    paths: [domain/]
+    responsibility: Pure model and rules; no I/O.
+    key_modules:
+      - module: domain/pipeline_states.py
+        role: canonical pipeline states
+      - module: domain/pipeline_task_mapping.py
+        role: state-to-task mapping + DoD gate configuration (DoD_ITEMS, evaluate_dod)
+      - module: domain/pipeline_gates.py
+        role: gate definitions
+      - module: domain/pipeline_transitions.py
+        role: legal transitions
+      - module: domain/agent_job.py
+        role: agent job records (status machine, usage, measurements)
+      - module: domain/event.py
+        role: domain events and EventType
+      - module: domain/requirements_provenance.py
+        role: requirements revisions and fingerprints
+      - module: domain/authority.py
+        role: authority model
+
+  - id: runtime
+    paths: [runtime/]
+    responsibility: Runtime boot, pipeline registry, orchestration, snapshot store.
+    key_modules:
+      - module: runtime/core.py
+        role: DORRuntime boot, organizations, actors
+      - module: runtime/pipeline_registry.py
+        role: per-organization registry; PipelineAwareQueue
+      - module: runtime/pipeline_orchestrator.py
+        role: canonical state machine; task compilation; DoD gate; job ledger
+      - module: runtime/pipeline_state_store.py
+        role: PipelineSnapshotStore persistence
+
+  - id: execution
+    paths: [execution/]
+    responsibility: Executors, councils, worker adapter, evaluation.
+    key_modules:
+      - module: execution/pipeline_executors.py
+        role: one executor per task type (architecture, contracts, code, tests, run_tests, deploy, release)
+      - module: execution/worker_adapter.py
+        role: worker-side task execution; reports usage incl. total_cost_usd
+      - module: execution/task_compiler.py
+        role: requirements to compiled tasks
+      - module: execution/evaluation.py
+        role: per-accepted-change cost and outcome evaluation
+      - module: execution/statistics.py
+        role: per-role/prompt-version statistics from the job ledger
+      - module: execution/first_run.py
+        role: M1 readiness checks
+
+  - id: services
+    paths: [services/]
+    responsibility: Cross-cutting governed services (LLM, queue, secrets, gates).
+    key_modules:
+      - module: services/governed_llm.py
+        role: per-request token budget, replay protection, provenance
+      - module: services/swarm_task_queue.py
+        role: task queue abstraction
+      - module: services/database_swarm_queue.py
+        role: durable database-backed queue with leases/fencing
+      - module: services/side_effects.py
+        role: idempotent side effects (release.publish, deploy)
+      - module: services/worker_identity.py
+        role: worker service identities + heartbeats
+      - module: services/ship_gate.py
+        role: ship/release gate
+
+  - id: phase4
+    paths: [phase4/]
+    responsibility: Councils, controls, delivery certification, anti-tube.
+    key_modules:
+      - module: phase4/council
+        role: AI-6 architecture council
+      - module: phase4/adaptation/anti_tube.py
+        role: controls compute measurements, never the agent's own report
+      - module: phase4/delivery_certification.py
+        role: delivery certificate issuance
+      - module: phase4/artifact_acceptance.py
+        role: human-authoritative artifact acceptance
+
+  - id: infrastructure
+    paths: [infrastructure/, alembic/]
+    responsibility: Persistence models, stores, migrations, durable queue tables.
+    key_modules:
+      - module: infrastructure/persistence/models.py
+        role: EventModel (domain_events), TaskExecutionModel, CommandExecutionModel
+      - module: infrastructure/persistence/artifact_acceptance_models.py
+        role: artifact acceptances with workflow_id edge
+      - module: infrastructure/persistence/delivery_certificate_models.py
+        role: delivery certificates with workflow_id edge
+      - module: infrastructure/persistence/worker_identity_models.py
+        role: worker identities + last_seen_at heartbeats
+      - module: infrastructure/runtime/queue.py
+        role: QueueMessageModel (runtime_queue_messages)
+
+  - id: api
+    paths: [api/]
+    responsibility: FastAPI control plane; read projections + governed writes.
+    key_modules:
+      - module: api/main.py
+        role: app assembly
+      - module: api/endpoints/pipeline.py
+        role: pipeline control endpoints
+      - module: api/endpoints/execution_overview.py
+        role: feed, authority, alerts, queue, correlation projections + task budgets
+      - module: api/endpoints/artifact_acceptances.py
+        role: acceptance endpoints with workflow edge conflict semantics
+      - module: api/endpoints/delivery_certificates.py
+        role: certification endpoints with workflow edge conflict semantics
+
+  - id: dashboard
+    paths: [dashboard/, customer_gui/]
+    responsibility: Streamlit operator GUI; talks only to the API.
+    key_modules:
+      - module: dashboard/command_center.py
+        role: Command Center projections (evidence chain, audit search, agent jobs, task budgets, DoD gate)
+
+# Edges: only authoritative, code-verified joins.
+edges:
+  - from: api
+    to: runtime
+    via: get_dor dependency + get_pipeline_registry(organization_id)
+    kind: in_process
+  - from: dashboard
+    to: api
+    via: DORAPIClient HTTP only
+    kind: http
+  - from: runtime.pipeline_orchestrator
+    to: domain
+    via: PipelineTaskMapping, evaluate_dod, dod_checklist, AgentJobRecord, gates/transitions
+    kind: import
+  - from: runtime.pipeline_orchestrator
+    to: runtime.pipeline_state_store
+    via: _persist() snapshot per transition
+    kind: in_process
+  - from: runtime.pipeline_orchestrator
+    to: infrastructure.runtime.queue
+    via: _publish_task() QueuedTask with persisted workflow_id edge
+    kind: in_process
+  - from: execution.pipeline_executors
+    to: services.governed_llm
+    via: governed model calls with max_input/output_tokens per request
+    kind: import
+  - from: execution.pipeline_executors
+    to: services.side_effects
+    via: idempotent release/deploy operations
+    kind: import
+  - from: execution.worker_adapter
+    to: runtime.pipeline_orchestrator
+    via: record_job_started / record_job_failed / handle_task_completion
+    kind: in_process
+  - from: many
+    to: infrastructure.persistence.EventStore
+    via: EventStore.append (org-scoped sequence; metadata never projected)
+    kind: in_process
+
+authoritative_sources:
+  - name: pipeline runtime snapshot
+    owner: runtime/pipeline_state_store.py
+  - name: domain_events
+    owner: infrastructure/persistence/models.py (EventModel) + EventStore
+  - name: runtime_queue_messages
+    owner: infrastructure/runtime/queue.py
+  - name: task_executions
+    owner: infrastructure/persistence/models.py (TaskExecutionModel)
+  - name: artifact_acceptances
+    owner: infrastructure/persistence/artifact_acceptance_models.py
+  - name: delivery_certificates
+    owner: infrastructure/persistence/delivery_certificate_models.py
+  - name: agent job records
+    owner: runtime/pipeline_orchestrator.py (in-memory ledger + snapshot)
+
+unlinked_sources: # named gaps, never guessed
+  - name: agent_logs
+    reason: content-addressed, not workflow-keyed
+  - name: decisions
+    reason: partial; gate decisions visible via the workflow snapshot's blocking gate
+
+fail_closed_rules:
+  - workflow_id edges are written at write time only; reads never guess
+  - contradicting replay on an edged row -> 409
+  - unknown filter values / incomplete cursors -> 422
+  - unreadable or unmeasured -> "unknown"/"undeclared", never green
