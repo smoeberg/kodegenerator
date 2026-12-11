@@ -199,12 +199,13 @@ class ApiAgentLogStore:
         self._api = api
         self.organization_id = api.organization_id
 
-    def put(self, entry: Mapping[str, Any]) -> str:
+    def put(self, entry: Mapping[str, Any], workflow_id: str | None = None) -> str:
         data = _encode(entry)
         digest = hashlib.sha256(data).hexdigest()
-        self._api.call(
-            "PUT", f"/agent-logs/{digest}", json_body={"content": data.decode("utf-8")}
-        )
+        body: dict[str, Any] = {"content": data.decode("utf-8")}
+        if workflow_id is not None:
+            body["workflow_id"] = workflow_id
+        self._api.call("PUT", f"/agent-logs/{digest}", json_body=body)
         return f"sha256:{digest}"
 
     def get(self, reference: str) -> dict[str, Any]:

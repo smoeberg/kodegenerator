@@ -459,6 +459,7 @@ class WorkerAdapter:
         attempt: int = 1,
         start_sha: str | None = None,
         rework_findings: Sequence[Mapping[str, Any]] | None = None,
+        workflow_id: str | None = None,
     ) -> WorkerResult:
         """Run one attempt. A failed attempt is rolled back, not repaired:
         its branch is discarded (the diff stays in the agent log) and the
@@ -541,7 +542,8 @@ class WorkerAdapter:
             )
             prompt_fingerprint = _fingerprint(prompt.encode("utf-8"))
             reference = self._logs.put(
-                redact_value({
+                workflow_id=workflow_id,
+                entry=redact_value({
                     "task_format": TASK_FORMAT_VERSION,
                     "role": role_for(package),
                     "agent": {

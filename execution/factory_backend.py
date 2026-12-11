@@ -89,14 +89,17 @@ class DbAgentLogStore:
         self._store = store
         self.organization_id = organization_id
 
-    def put(self, entry: Any) -> str:
+    def put(self, entry: Any, workflow_id: str | None = None) -> str:
         import hashlib
 
         from services.agent_log_store import _encode
 
         data = _encode(entry)
         return self._store.put_agent_log(
-            self.organization_id, hashlib.sha256(data).hexdigest(), data.decode("utf-8")
+            self.organization_id,
+            hashlib.sha256(data).hexdigest(),
+            data.decode("utf-8"),
+            workflow_id=workflow_id,
         )
 
     def get(self, reference: str) -> dict[str, Any]:

@@ -448,6 +448,28 @@ def correlation_artifact_rows(artifacts: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def correlation_agent_log_rows(agent_logs: Any) -> list[dict[str, Any]]:
+    """Project the workflow-keyed agent logs from the correlation payload."""
+    if not isinstance(agent_logs, Mapping):
+        return []
+    if not isinstance(agent_logs.get("logs"), list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for log in agent_logs["logs"]:
+        if not isinstance(log, Mapping):
+            rows.append({"Reference": "unknown", "Størrelse": "unknown",
+                         "Uploadet": "unknown"})
+            continue
+        rows.append(
+            {
+                "Reference": _display(log.get("reference")),
+                "Størrelse": _display(log.get("size")),
+                "Uploadet": _display(log.get("created_at")),
+            }
+        )
+    return rows
+
+
 def correlation_certificate_rows(certificates: Any) -> list[dict[str, Any]]:
     """Project the workflow-keyed delivery certificates from the correlation payload."""
     if not isinstance(certificates, Mapping):
@@ -1447,6 +1469,16 @@ def render_evidence_chain(
         st.info(
             "Ingen delivery certificates med en persisted workflow-kant for denne "
             "eksekvering endnu."
+        )
+
+    st.markdown("#### Agentlogs (workflowets agentkørsler)")
+    agent_log_rows = correlation_agent_log_rows(payload.get("agent_logs"))
+    if agent_log_rows:
+        st.dataframe(agent_log_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Ingen agentlogs med en persisted workflow-kant for denne eksekvering "
+            "endnu. Indhold løses via sha256-referencen og verificeres ved læsning."
         )
 
     st.markdown("#### Agentjobs (workflowets job-recordser)")

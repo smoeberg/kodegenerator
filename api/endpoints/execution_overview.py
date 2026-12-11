@@ -24,6 +24,7 @@ from domain.task_budget import (
 from infrastructure.persistence.artifact_acceptance_models import (
     ArtifactAcceptanceModel,
 )
+from infrastructure.persistence.factory_run_models import FactoryAgentLogModel
 from infrastructure.persistence.delivery_certificate_models import (
     DeliveryCertificateModel,
 )
@@ -50,8 +51,9 @@ _COMPLETED_TASK_STATES = {"succeeded", "success", "completed", "done"}
 
 # Sources that cannot be joined onto a workflow id through an authoritative
 # edge today. They are reported honestly instead of being guessed together.
+# agent_logs left this list in migration 049: the edge is persisted at upload
+# time (worker-supplied, canonical-validated) — never derived from log content.
 _UNLINKED_SOURCES: dict[str, str] = {
-    "agent_logs": "content-addressed, not workflow-keyed",
     "decisions": (
         "partial: gate decisions visible via the workflow snapshot's blocking gate"
     ),
@@ -332,6 +334,15 @@ def get_execution_correlation(
             .order_by(DeliveryCertificateModel.certified_at.desc())
             .limit(_QUEUE_ROW_LIMIT)
         ).all()
+        agent_log_rows = session.scalars(
+            select(FactoryAgentLogModel)
+            .where(
+                FactoryAgentLogModel.organization_id == organization_id,
+                FactoryAgentLogModel.workflow_id == workflow_id,
+            )
+            .order_by(FactoryAgentLogModel.created_at.desc())
+            .limit(_QUEUE_ROW_LIMIT)
+        ).all()
 
     events = [_correlation_event_row(event) for event in recorded]
     truncated = len(events) > limit
@@ -388,6 +399,17 @@ def get_execution_correlation(
                 "edge appear here; edgeless certificates remain organization-keyed"
             ),
         },
+        "agent_logs": {
+            "logs": [_agent_log_row(row) for row in agent_log_rows],
+            "log_count": len(agent_log_rows),
+            "note": (
+                "only agent logs uploaded with a persisted workflow_id edge appear "
+                "here (edge set by the authenticated worker at upload time, "
+                "migration 049); content-addressed entries without an edge remain "
+                "organization-keyed and resolvable by digest. The projection carries "
+                "fixed keys only — never the log content itself"
+            ),
+        },
         "jobs": {
             "jobs": [_job_row(record) for record in job_records],
             "job_count": len(job_records),
@@ -406,8 +428,8 @@ def get_execution_correlation(
             "source": (
                 "pipeline runtime snapshot + event store + runtime_queue_messages "
                 "+ task_executions + artifact_acceptances + delivery_certificates "
-                "+ pipeline agent job records (task budgets derived from the "
-                "same ledger)"
+                "+ factory_agent_logs + pipeline agent job records (task budgets "
+                "derived from the same ledger)"
             ),
             "fetched_at": now.isoformat(),
         },
@@ -476,6 +498,15 @@ def _acceptance_row(row: ArtifactAcceptanceModel) -> dict[str, Any]:
         "contract_version": row.contract_version,
         "accepted_by": row.accepted_by,
         "accepted_at": row.accepted_at.isoformat() if row.accepted_at else None,
+    }
+
+
+def _agent_log_row(row: FactoryAgentLogModel) -> dict[str, Any]:
+    """Project one agent log entry by its persisted edge — never its content."""
+    return {
+        "reference": f"sha256:{row.digest}",
+        "size": row.size,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
 

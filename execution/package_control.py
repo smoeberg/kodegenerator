@@ -891,6 +891,7 @@ class PackageLine:
         run_id: str = "",
         test_designer: Mapping[str, Any] | None = None,
         events: Any = None,
+        workflow_id: str | None = None,
     ) -> dict[str, Any]:
         """``run_id`` names this run of the package (a sprint run, a rebuild): model
         calls are idempotent per run, so a new run must not reuse an old one's keys."""
@@ -957,6 +958,7 @@ class PackageLine:
                 attempt=attempt,
                 start_sha=start_sha,
                 rework_findings=findings,
+                workflow_id=workflow_id,
             )
             agent_jobs.append(result.agent_job)
             job = job_summary(result.agent_job)
