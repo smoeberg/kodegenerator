@@ -14,6 +14,7 @@ from dashboard.command_center import (
     correlation_certificate_rows,
     correlation_event_rows,
     correlation_job_rows,
+    correlation_decision_rows,
     correlation_queue_rows,
     correlation_receipt_rows,
     correlation_task_budget_rows,
@@ -1360,3 +1361,33 @@ def test_correlation_agent_log_rows_fail_closed_on_unexpected_shapes():
     assert correlation_agent_log_rows("garbage") == []
     assert correlation_agent_log_rows({"log_count": 1}) == []
     assert correlation_agent_log_rows({"logs": "garbage"}) == []
+
+
+def test_correlation_decision_rows_project_the_workflows_gates():
+    decisions = {
+        "gates": [
+            {
+                "gate_id": "requirements", "gate_name": "Requirements gate",
+                "decision": "approved", "approver": "alice",
+                "round": 1, "decided_at": None,
+            },
+            None,
+            "garbage",
+        ],
+        "gate_count": 3,
+    }
+
+    rows = correlation_decision_rows(decisions)
+
+    assert [row["Gate"] for row in rows] == ["requirements", "unknown", "unknown"]
+    assert rows[0]["Beslutning"] == "approved"
+    assert rows[0]["Godkender"] == "alice"
+    assert rows[0]["Besluttet"] == "—"  # no timestamp in the snapshot: honestly null
+    assert rows[1]["Beslutning"] == "unknown"
+
+
+def test_correlation_decision_rows_fail_closed_on_unexpected_shapes():
+    assert correlation_decision_rows(None) == []
+    assert correlation_decision_rows("garbage") == []
+    assert correlation_decision_rows({"gate_count": 1}) == []
+    assert correlation_decision_rows({"gates": "garbage"}) == []
