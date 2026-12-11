@@ -470,6 +470,31 @@ def correlation_agent_log_rows(agent_logs: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def correlation_decision_rows(decisions: Any) -> list[dict[str, Any]]:
+    """Project the workflow's gate decisions from the correlation payload."""
+    if not isinstance(decisions, Mapping):
+        return []
+    if not isinstance(decisions.get("gates"), list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for gate in decisions["gates"]:
+        if not isinstance(gate, Mapping):
+            rows.append({"Gate": "unknown", "Navn": "unknown", "Beslutning": "unknown",
+                         "Godkender": "unknown", "Runde": "unknown", "Besluttet": "unknown"})
+            continue
+        rows.append(
+            {
+                "Gate": _display(gate.get("gate_id")),
+                "Navn": _display(gate.get("gate_name")),
+                "Beslutning": _display(gate.get("decision")),
+                "Godkender": _display(gate.get("approver")),
+                "Runde": _display(gate.get("round")),
+                "Besluttet": _display(gate.get("decided_at")),
+            }
+        )
+    return rows
+
+
 def correlation_certificate_rows(certificates: Any) -> list[dict[str, Any]]:
     """Project the workflow-keyed delivery certificates from the correlation payload."""
     if not isinstance(certificates, Mapping):
@@ -1479,6 +1504,17 @@ def render_evidence_chain(
         st.info(
             "Ingen agentlogs med en persisted workflow-kant for denne eksekvering "
             "endnu. Indhold løses via sha256-referencen og verificeres ved læsning."
+        )
+
+    st.markdown("#### Gate-beslutninger (workflowets beslutningstilstand)")
+    decision_rows = correlation_decision_rows(payload.get("decisions"))
+    if decision_rows:
+        st.dataframe(decision_rows, hide_index=True, use_container_width=True)
+    else:
+        st.info(
+            "Ingen gates registreret på workflowet endnu. Beslutninger projekteres "
+            "fra det autoritative snapshot; regulære beslutninger bærer ikke "
+            "tidsstempel og vises som —."
         )
 
     st.markdown("#### Agentjobs (workflowets job-recordser)")
