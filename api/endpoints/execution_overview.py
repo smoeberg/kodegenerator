@@ -30,6 +30,7 @@ from infrastructure.persistence.delivery_certificate_models import (
 )
 from infrastructure.persistence.models import (
     EventModel,
+    GovernedLLMCallModel,
     RoleAssignmentModel,
     RoleDefinitionModel,
     TaskExecutionModel,
@@ -76,6 +77,11 @@ _MAX_REASON_CHARS = 200
 #: and a worker that has never heartbeat is "unknown". Derived at read time
 #: from the persisted last_seen_at - never guessed from queue leases.
 _WORKER_FRESHNESS_SECONDS = 180
+
+#: The governed LLM call projection mirrors the queue projection's row cap.
+#: It is organization-keyed by design - `governed_llm_calls` has no workflow
+#: column, so a workflow join would be a guess and is never attempted.
+_LLM_CALL_ROW_LIMIT = 50
 
 #: Whitelisted authority-audit metadata keys. The audit event metadata is a
 #: fixed contract created by domain.authorization_audit; only these decision
@@ -501,6 +507,38 @@ def _queue_row(row: QueueMessageModel, now: datetime) -> dict[str, Any]:
         "lease_until": row.lease_until.isoformat() if row.lease_until else None,
         "lease_state": lease_state,
         "last_error": last_error[:_MAX_LAST_ERROR_CHARS] or None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _llm_call_row(row: GovernedLLMCallModel, now: datetime) -> dict[str, Any]:
+    """Project one governed LLM call without its value or provenance.
+
+    Redaction principle: `value`, `provenance` and the `fencing_token`
+    (a lease secret) are never exposed. `lease_state` is derived at read
+    time from the persisted `lease_expires_at` - completed calls are
+    closed, in-progress calls are fresh while their lease holds and stale
+    once it expires.
+    """
+    lease_expires_at = row.lease_expires_at
+    if lease_expires_at is not None and lease_expires_at.tzinfo is None:
+        lease_expires_at = lease_expires_at.replace(tzinfo=timezone.utc)
+    if row.status == "completed":
+        lease_state = "closed"
+    elif lease_expires_at is not None and lease_expires_at > now:
+        lease_state = "fresh"
+    else:
+        lease_state = "stale"
+    return {
+        "idempotency_key": row.idempotency_key,
+        "prompt_fingerprint": row.prompt_fingerprint,
+        "status": row.status,
+        "failure_class": row.failure_class,
+        "lease_expires_at": row.lease_expires_at.isoformat()
+        if row.lease_expires_at
+        else None,
+        "lease_state": lease_state,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -1128,7 +1166,9 @@ def get_execution_queue(
     projectable. An optional `workflow_id` filters to messages carrying the
     persisted authoritative edge recorded at enqueue time. Worker freshness
     is NOT persisted anywhere; it is reported as a named gap instead of being
-    derived from unrelated tables.
+    derived from unrelated tables. The governed LLM call projection is
+    organization-keyed by design (no workflow column exists) and redacts
+    value, provenance and the fencing token.
     """
     context = _pipeline_context(dor, current_user, organization_id)
     now = datetime.now(timezone.utc)
@@ -1155,6 +1195,12 @@ def get_execution_queue(
             select(WorkerServiceIdentityModel)
             .where(WorkerServiceIdentityModel.organization_id == organization_id)
             .order_by(WorkerServiceIdentityModel.updated_at.desc())
+        ).all()
+        llm_calls = session.scalars(
+            select(GovernedLLMCallModel)
+            .where(GovernedLLMCallModel.organization_id == organization_id)
+            .order_by(GovernedLLMCallModel.updated_at.desc())
+            .limit(_LLM_CALL_ROW_LIMIT)
         ).all()
 
     known_statuses = ("pending", "leased", "completed", "dead_letter")
@@ -1220,8 +1266,20 @@ def get_execution_queue(
                 "before its first heartbeat"
             ),
         },
+        "llm_calls": [_llm_call_row(row, now) for row in llm_calls],
+        "llm_call_count": len(llm_calls),
+        "llm_call_note": (
+            "current governed LLM replay state, organization-keyed by design "
+            "(the governed_llm_calls table has no workflow column, so a "
+            "workflow join is never guessed); value, provenance and fencing "
+            "token are never exposed and lease_state is derived at read time "
+            "from the persisted lease_expires_at"
+        ),
         "freshness": {
-            "source": "runtime_queue_messages + worker_service_identities",
+            "source": (
+                "runtime_queue_messages + worker_service_identities "
+                "+ governed_llm_calls"
+            ),
             "fetched_at": now.isoformat(),
         },
     }

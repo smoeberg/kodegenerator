@@ -17,7 +17,10 @@ from api.dependencies import get_dor
 from api.endpoints import execution_overview
 from domain.actor import Actor, ActorType
 from domain.organization import Organization
-from infrastructure.persistence.models import OrganizationMembershipModel
+from infrastructure.persistence.models import (
+    GovernedLLMCallModel,
+    OrganizationMembershipModel,
+)
 from infrastructure.persistence.worker_identity_models import (
     WorkerServiceIdentityModel,
 )
@@ -136,6 +139,67 @@ def _seed_queue(runtime: DORRuntime) -> None:
                 status="pending",
                 attempts=0,
                 available_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+
+
+def _seed_llm_calls(runtime: DORRuntime) -> None:
+    """Seed three LLM call states plus another tenant's call."""
+    now = datetime.now(timezone.utc)
+    with runtime.database.session("org-a") as session:
+        session.add(
+            GovernedLLMCallModel(
+                organization_id="org-a",
+                idempotency_key="call-completed",
+                prompt_fingerprint="f" * 64,
+                status="completed",
+                fencing_token="t" * 32,
+                lease_expires_at=now,
+                value={"answer": "secret-value"},
+                provenance={"model": "secret-model"},
+                failure_class=None,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            GovernedLLMCallModel(
+                organization_id="org-a",
+                idempotency_key="call-in-progress",
+                prompt_fingerprint="a" * 64,
+                status="in_progress",
+                fencing_token="t" * 32,
+                lease_expires_at=now + timedelta(minutes=3),
+                failure_class=None,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            GovernedLLMCallModel(
+                organization_id="org-a",
+                idempotency_key="call-stale",
+                prompt_fingerprint="b" * 64,
+                status="in_progress",
+                fencing_token="t" * 32,
+                lease_expires_at=now - timedelta(minutes=3),
+                failure_class="provider_timeout",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        # Another tenant's call must never appear in org-a's projection.
+        session.add(
+            GovernedLLMCallModel(
+                organization_id="org-b",
+                idempotency_key="call-foreign",
+                prompt_fingerprint="c" * 64,
+                status="completed",
+                fencing_token="t" * 32,
+                lease_expires_at=now,
                 created_at=now,
                 updated_at=now,
             )
@@ -429,3 +493,56 @@ def test_legacy_queue_messages_remain_unlinked_and_are_not_guessed(tmp_path, mon
     assert by_id["m-dead"]["workflow_id"] is None
     filtered = _queue_ops(client, "org-a", workflow_id="wf-1").json()
     assert filtered["summary"]["total"] == 2
+
+
+def test_governed_llm_calls_are_projected_without_value_or_token(
+    tmp_path, monkeypatch
+):
+    runtime = _runtime(tmp_path, monkeypatch)
+    _seed_llm_calls(runtime)
+    client = _client(runtime, "alice")
+
+    body = _queue_ops(client, "org-a").json()
+
+    by_key = {row["idempotency_key"]: row for row in body["llm_calls"]}
+    assert set(by_key) == {"call-completed", "call-in-progress", "call-stale"}
+    assert "call-foreign" not in by_key
+    assert body["llm_call_count"] == 3
+    assert by_key["call-completed"]["lease_state"] == "closed"
+    assert by_key["call-in-progress"]["lease_state"] == "fresh"
+    assert by_key["call-stale"]["lease_state"] == "stale"
+    assert by_key["call-stale"]["failure_class"] == "provider_timeout"
+    assert by_key["call-completed"]["failure_class"] is None
+    assert by_key["call-completed"]["prompt_fingerprint"] == "f" * 64
+    # Redaction: value, provenance and the fencing token are never exposed.
+    assert all(
+        key not in row
+        for row in body["llm_calls"]
+        for key in ("value", "provenance", "fencing_token")
+    )
+    assert body["llm_call_note"]
+    assert "governed_llm_calls" in body["freshness"]["source"]
+
+
+def test_governed_llm_calls_stay_org_keyed_without_a_workflow_column(
+    tmp_path, monkeypatch
+):
+    """The projection is honest about its org-level grain.
+
+    governed_llm_calls has no workflow column, so the projection carries no
+    workflow field and a workflow filter does not change the LLM section.
+    """
+    runtime = _runtime(tmp_path, monkeypatch)
+    _seed_llm_calls(runtime)
+    client = _client(runtime, "alice")
+
+    body = _queue_ops(client, "org-a", workflow_id="wf-1").json()
+
+    assert {row["idempotency_key"] for row in body["llm_calls"]} == {
+        "call-completed", "call-in-progress", "call-stale"
+    }
+    assert all("workflow_id" not in row for row in body["llm_calls"])
+    foreign = _client(runtime, "bob")
+    assert {
+        row["idempotency_key"] for row in _queue_ops(foreign, "org-b").json()["llm_calls"]
+    } == {"call-foreign"}

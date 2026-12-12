@@ -1186,6 +1186,34 @@ def queue_message_rows(messages: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def llm_call_rows(llm_calls: Any) -> list[dict[str, Any]]:
+    """Project governed LLM calls into display rows, newest first.
+
+    The endpoint never exposes values, provenance or fencing tokens;
+    missing values render as "—".
+    """
+    if not isinstance(llm_calls, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for call in llm_calls:
+        if not isinstance(call, Mapping):
+            rows.append({"Nøgle": "unknown", "Fingeraftryk": "—",
+                         "Status": "unknown", "Fejlklasse": "—",
+                         "Lease": "—", "Opdateret": "—"})
+            continue
+        rows.append(
+            {
+                "Nøgle": _display(call.get("idempotency_key")),
+                "Fingeraftryk": _display(call.get("prompt_fingerprint")),
+                "Status": _display(call.get("status")),
+                "Fejlklasse": _display(call.get("failure_class")),
+                "Lease": _display(call.get("lease_state")),
+                "Opdateret": _display(call.get("updated_at")),
+            }
+        )
+    return rows
+
+
 def worker_rows(workers: Any) -> list[dict[str, Any]]:
     """Project registered worker identities; disabled workers stay visible."""
     if not isinstance(workers, list):
@@ -1382,6 +1410,18 @@ def render_queue_ops(
         )
     else:
         st.caption("Worker-friskhed: ukendt (responsen manglede worker_freshness).")
+
+    st.markdown("#### Styrings-LLM-kald (organisation-niveau)")
+    rows = llm_call_rows(payload.get("llm_calls"))
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    else:
+        st.info("Ingen styrende LLM-kald registreret i organisationen endnu.")
+    st.caption(
+        "Nøglet per (organisation, idempotency-nøgle) - aldrig joinet til et "
+        "workflow (tabellen har ingen workflow-kolonne). Svar, proveniens og "
+        "fencing-token vises aldrig; lease-friskhed er afledt ved læsetid."
+    )
 
     st.caption(
         f"Kilde: DOR kø-projektion (tenant-scopet, uden payloads og nøgler) · "
