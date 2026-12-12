@@ -298,10 +298,10 @@ def test_unlinked_sources_are_named_as_explicit_gaps(tmp_path, monkeypatch) -> N
     body = _correlation(client, workflow_id, "org-a").json()
 
     unlinked = body["unlinked"]
-    # agent_logs left the unlinked set in migration 049: the edge is persisted
-    # at upload time and the correlation projects it as a linked source.
-    assert set(unlinked) == {"decisions"}
-    assert all(unlinked.values())
+    # agent_logs left the unlinked set in migration 049 (persisted upload edge)
+    # and decisions left it as a snapshot projection; the unlinked section is
+    # now empty and stays an honest contract surface for future gaps.
+    assert unlinked == {}
 
 
 def test_the_jobs_section_follows_the_workflows_agent_jobs(
@@ -890,4 +890,44 @@ def test_agent_logs_left_the_unlinked_section_after_the_edge(
 
     body = _correlation(client, workflow_id, "org-a").json()
 
-    assert set(body["unlinked"]) == {"decisions"}
+    assert body["unlinked"] == {}
+
+
+def test_gate_decisions_are_projected_from_the_authoritative_snapshot(
+    tmp_path, monkeypatch
+) -> None:
+    from runtime.pipeline_registry import get_pipeline_registry
+
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    orchestrator = get_pipeline_registry(runtime, organization_id="org-a").orchestrator
+    workflow = orchestrator._workflows[workflow_id]
+    gate = workflow.gates[0]
+    orchestrator.approve_gate(workflow_id, gate.id, "alice", "approved")
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    decisions = body["decisions"]
+    assert decisions["gate_count"] == len(workflow.gates)
+    by_gate = {row["gate_id"]: row for row in decisions["gates"]}
+    assert by_gate[gate.id]["decision"] == "approved"
+    assert by_gate[gate.id]["approver"] == "alice"
+    # Regular decisions carry no timestamp in the snapshot: honestly null.
+    assert by_gate[gate.id]["decided_at"] is None
+    # Gates without any decision read pending, never guessed.
+    pending = [row for row in decisions["gates"] if row["decision"] == "pending"]
+    assert len(pending) == len(workflow.gates) - 1
+    assert all(row["approver"] is None and row["round"] is None for row in pending)
+
+
+def test_decisions_left_the_unlinked_section_as_a_snapshot_projection(
+    tmp_path, monkeypatch
+) -> None:
+    runtime, workflow_id = _chain(tmp_path, monkeypatch)
+    client = _client(runtime, "alice")
+
+    body = _correlation(client, workflow_id, "org-a").json()
+
+    assert body["unlinked"] == {}
+    assert body["decisions"]["gate_count"] > 0
+    assert body["decisions"]["note"]

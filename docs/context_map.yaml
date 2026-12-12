@@ -188,10 +188,15 @@ authoritative_sources:
     owner: runtime/pipeline_orchestrator.py (in-memory ledger + snapshot)
   - name: agent_logs
     owner: infrastructure/persistence/factory_run_models.py (FactoryAgentLogModel, workflow edge migration 049)
+  - name: gate decisions
+    owner: "runtime/pipeline_orchestrator.py (workflow snapshot: gates + gate_decision_history)"
 
-unlinked_sources: # named gaps, never guessed
-  - name: decisions
-    reason: partial; gate decisions visible via the workflow snapshot's blocking gate
+# unlinked_sources is empty: agent_logs gained a persisted edge (migration
+# 049) and gate decisions became a snapshot projection. Remaining honest
+# boundaries are named in OBSERVABILITY_SOURCES.md: the enterprise audit
+# stream stays global (partial) and governed LLM calls stay org-keyed with
+# no workflow edge.
+unlinked_sources: {}
 
 fail_closed_rules:
   - workflow_id edges are written at write time only; reads never guess

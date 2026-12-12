@@ -53,11 +53,10 @@ _COMPLETED_TASK_STATES = {"succeeded", "success", "completed", "done"}
 # edge today. They are reported honestly instead of being guessed together.
 # agent_logs left this list in migration 049: the edge is persisted at upload
 # time (worker-supplied, canonical-validated) — never derived from log content.
-_UNLINKED_SOURCES: dict[str, str] = {
-    "decisions": (
-        "partial: gate decisions visible via the workflow snapshot's blocking gate"
-    ),
-}
+# decisions left this list as a snapshot projection: the workflow snapshot is
+# authoritative for its own gates, but the projection is current state, not an
+# append-only decision chain — that distinction stays named in the section note.
+_UNLINKED_SOURCES: dict[str, str] = {}
 
 # Task budget (candidate B): budgets are declared per task in its metadata or
 # fall back to one organization-wide default; the projection only sums usage
@@ -257,6 +256,42 @@ def _utc(value: datetime | None) -> datetime | None:
     return value
 
 
+def _correlation_decision_rows(orchestrator: PipelineOrchestrator, workflow: Any) -> list[dict[str, Any]]:
+    """Project the workflow's gate decisions from its authoritative snapshot.
+
+    A read-only projection of current decision state, resolved by the
+    orchestrator's own active-round logic — never a duplicated resolver.
+    This is not an append-only decision chain: regular records carry no
+    timestamp (only baseline approvals do), so ``decided_at`` is honestly
+    null there and pending gates read ``pending`` — never guessed.
+    """
+    history = workflow.context.get("gate_decision_history", []) or []
+    latest_by_gate: dict[str, Mapping[str, Any]] = {}
+    if isinstance(history, list):
+        for record in history:
+            if isinstance(record, Mapping) and record.get("gate_id") is not None:
+                latest_by_gate[str(record["gate_id"])] = record
+    rows: list[dict[str, Any]] = []
+    for gate in getattr(workflow, "gates", None) or []:
+        gate_id = str(gate.id)
+        record = latest_by_gate.get(gate_id)
+        try:
+            decision = orchestrator.get_gate_decision(str(workflow.id), gate_id)
+        except (ValueError, KeyError):
+            decision = None
+        rows.append(
+            {
+                "gate_id": gate_id,
+                "gate_name": str(gate.name or "—"),
+                "decision": decision or "pending",
+                "approver": str(record["approver"]) if record and record.get("approver") else None,
+                "round": record.get("round") if record and isinstance(record.get("round"), int) else None,
+                "decided_at": str(record["approved_at"]) if record and record.get("approved_at") else None,
+            }
+        )
+    return rows
+
+
 def _correlation_event_row(event: Any) -> dict[str, Any]:
     """Project one recorded event without ever exposing its metadata payload."""
     return {
@@ -362,6 +397,17 @@ def get_execution_correlation(
 
     return {
         "workflow": workflow_block,
+        "decisions": {
+            "gates": _correlation_decision_rows(orchestrator, workflow),
+            "gate_count": len(getattr(workflow, "gates", None) or []),
+            "note": (
+                "gate decisions are projected from the authoritative workflow "
+                "snapshot (resolved by the orchestrator's active-round logic); "
+                "this is current state, not an append-only decision chain, and "
+                "regular decisions carry no timestamp — decided_at stays null "
+                "there, never guessed"
+            ),
+        },
         "events": events,
         "event_count": len(events),
         "total_recorded_events": len(recorded),
