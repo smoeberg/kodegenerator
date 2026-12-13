@@ -34,6 +34,7 @@ from dashboard.command_center import (
     fetch_factory_ops,
     fetch_queue_ops,
     filter_executions,
+    llm_call_rows,
     queue_message_rows,
     render_alerts,
     render_authority,
@@ -891,6 +892,43 @@ def test_worker_rows_fail_closed_on_unexpected_shapes():
     rows = worker_rows([None])
     assert rows == [{"Worker": "unknown", "Kapabiliteter": "—", "Status": "unknown",
                      "Instans": "—", "Seneste heartbeat": "—", "Friskhed": "unknown"}]
+
+
+def test_llm_call_rows_project_the_governed_calls():
+    rows = llm_call_rows([
+        {
+            "idempotency_key": "call-1",
+            "prompt_fingerprint": "f" * 64,
+            "status": "completed",
+            "failure_class": None,
+            "lease_state": "closed",
+            "updated_at": "2026-12-12T12:00:00+00:00",
+        },
+        {
+            "idempotency_key": "call-2",
+            "prompt_fingerprint": "a" * 64,
+            "status": "failed",
+            "failure_class": "provider_timeout",
+            "lease_state": "stale",
+            "updated_at": None,
+        },
+    ])
+
+    assert rows[0] == {"Nøgle": "call-1", "Fingeraftryk": "f" * 64,
+                       "Status": "completed", "Fejlklasse": "—",
+                       "Lease": "closed",
+                       "Opdateret": "2026-12-12T12:00:00+00:00"}
+    assert rows[1] == {"Nøgle": "call-2", "Fingeraftryk": "a" * 64,
+                       "Status": "failed",
+                       "Fejlklasse": "provider_timeout", "Lease": "stale",
+                       "Opdateret": "—"}
+
+
+def test_llm_call_rows_fail_closed_on_unexpected_shapes():
+    assert llm_call_rows(None) == []
+    rows = llm_call_rows([None])
+    assert rows == [{"Nøgle": "unknown", "Fingeraftryk": "—", "Status": "unknown",
+                     "Fejlklasse": "—", "Lease": "—", "Opdateret": "—"}]
 
 
 def test_queue_summary_never_counts_unknowns_as_green():
