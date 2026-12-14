@@ -43,9 +43,9 @@ def test_coverage_summary_is_derived_from_classifications() -> None:
     }
     assert coverage["summary"] == {
         "total": 171,
-        "covered": 109,
-        "planned": 14,
-        "internal": 48,
+        "covered": 110,
+        "planned": 12,
+        "internal": 49,
     }
 
 
@@ -79,13 +79,16 @@ def test_user_relevant_gaps_are_explicit_not_silently_internal() -> None:
         ("POST", "/api/v1/control-plane/artifact-acceptances"),
         ("POST", "/api/v1/control-plane/delivery-certificates"),
         ("POST", "/api/v1/control-plane/requirement-traceability"),
-        ("POST", "/api/v1/decisions"),
-        ("GET", "/api/v1/decisions/{decision_id}"),
     }
 
     for key in required_planned:
         assert by_key[key]["status"] == "planned"
         assert by_key[key]["surface"] == "sag"
+
+    # The decision record endpoint is backend/agent-owned, not a GUI gap:
+    # it is explicitly internal so the GUI never creates decisions.
+    assert by_key[("POST", "/api/v1/decisions")]["status"] == "internal"
+    assert by_key[("POST", "/api/v1/decisions")]["surface"] == "internal"
 
 
 def test_case_clarification_and_decision_resolution_are_covered_in_sag() -> None:
@@ -95,6 +98,7 @@ def test_case_clarification_and_decision_resolution_are_covered_in_sag() -> None
         ("POST", "/api/v1/control-plane/onboarding-intents"),
         ("GET", "/api/v1/control-plane/onboarding-intents/current"),
         ("GET", "/api/v1/decisions/pending"),
+        ("GET", "/api/v1/decisions/{decision_id}"),
         ("POST", "/api/v1/decisions/{decision_id}/resolve"),
     }
 

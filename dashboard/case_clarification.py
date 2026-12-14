@@ -15,6 +15,7 @@ from dashboard.api_client import DORAPIClient, DORAPIError
 from dashboard.case_audit_planning import render_case_audit_planning
 from dashboard.case_implementation import render_case_execution_implementation
 from dashboard.case_workbench import CaseWorkbenchItem
+from dashboard.decision_detail import render_decision_detail
 from dashboard.user_feedback import render_api_error
 
 
@@ -269,6 +270,9 @@ def render_case_decisions(client: DORAPIClient, item: CaseWorkbenchItem) -> None
         with st.container(border=True):
             st.caption(_risk_label(str(decision.get("risk_level") or "")))
             st.markdown(f"**{decision.get('question') or 'DOR har brug for en beslutning'}**")
+
+            with st.expander(f"Vis fuld rekord · {decision_id[:12]}"):
+                render_decision_detail(st, client, decision_id)
 
             labels = {
                 str(option["key"]): str(option.get("title") or option["key"])
