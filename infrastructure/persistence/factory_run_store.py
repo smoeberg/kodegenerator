@@ -362,6 +362,12 @@ class FactoryRunStore:
             raise FactoryRunError("invalid execution timeout")
         if document.get("status") not in {"passed", "failed"}:
             raise FactoryRunError("execution receipt status must be passed or failed")
+        if document["status"] == "passed" and (
+            document.get("exit_code") != 0 or not expected_unchanged
+        ):
+            raise FactoryRunError(
+                "a passed execution receipt requires exit code 0 and an unchanged candidate"
+            )
         digest = document.get("output_sha256")
         if not isinstance(digest, str) or len(digest) != 64 or any(
             ch not in "0123456789abcdef" for ch in digest
@@ -712,6 +718,7 @@ class FactoryRunStore:
             "milestone_id": row.milestone_id,
             "stage": row.stage,
             "failed_commit_sha": row.failed_commit_sha,
+            "failed_tree_sha": row.failed_tree_sha,
             "acceptance_tests": json.loads(row.acceptance_tests or "[]"),
             "status": row.status,
             "lifecycle_version": row.lifecycle_version,
@@ -878,6 +885,7 @@ class FactoryRunStore:
                     sealed,
                     organization_id=organization_id,
                     failed_commit_sha=incident_row.candidate_commit_sha,
+                    failed_tree_sha=incident_row.candidate_tree_sha,
                     repair_producer=repair_producer,
                     verifier_producer=verifier_producer,
                     created_by=created_by,
@@ -899,6 +907,7 @@ class FactoryRunStore:
                 milestone_id=assignment.milestone_id,
                 stage=assignment.stage,
                 failed_commit_sha=incident_row.candidate_commit_sha,
+                failed_tree_sha=incident_row.candidate_tree_sha,
                 acceptance_tests=json.dumps(list(assignment.acceptance_tests)),
                 status="open",
                 lifecycle_version=1,
@@ -1016,6 +1025,7 @@ class FactoryRunStore:
                             milestone_id=row.milestone_id,
                             stage=row.stage,
                             failed_commit_sha=row.failed_commit_sha,
+                            failed_tree_sha=row.failed_tree_sha or "",
                             acceptance_tests=tuple(
                                 json.loads(row.acceptance_tests or "[]")
                             ),
