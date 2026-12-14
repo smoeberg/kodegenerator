@@ -1,4 +1,4 @@
-""""Bind repair verification to the failed candidate tree.
+"""Bind repair verification to the failed candidate tree.
 
 Revision ID: 050_repair_candidate_tree
 Revises: 049_agent_log_workflow_edge
