@@ -1161,10 +1161,10 @@
       ]
     },
     {
-      "path": "/api/v1/factory/organizations/{organization_id}/workflows/{workflow_id}/execution-evidence",
       "method": "GET",
-      "name": "list_workflow_execution_evidence",
       "module": "api.endpoints.factory_runs",
+      "name": "list_workflow_execution_evidence",
+      "path": "/api/v1/factory/organizations/{organization_id}/workflows/{workflow_id}/execution-evidence",
       "tags": [
         "factory_runs"
       ]
