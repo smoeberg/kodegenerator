@@ -1,5 +1,5 @@
 {
-  "count": 171,
+  "count": 172,
   "endpoints": [
     {
       "method": "GET",
@@ -1109,6 +1109,15 @@
     {
       "method": "POST",
       "module": "api.endpoints.factory_runs",
+      "name": "record_repair_candidate",
+      "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}/candidate",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
       "name": "verify_repair_assignment",
       "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}/verification",
       "tags": [
@@ -1536,7 +1545,5 @@
         "workflows"
       ]
     }
-  ],
-  "schema_version": 1,
-  "source": "FastAPI app.routes"
+  ]
 }

@@ -7,6 +7,8 @@ evidence is a recorded, passed receipt. Everything else fails closed.
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from execution.self_repair import (
@@ -48,8 +50,12 @@ PASSED_RECEIPT = {
 }
 
 
-def _assignment(diagnosis: Diagnosis) -> "object":
-    return build_repair_assignment(
+REPAIRED_COMMIT = "c" * 40
+REPAIRED_TREE = "d" * 40
+
+
+def _assignment(diagnosis: Diagnosis, *, repaired: bool = True) -> "object":
+    assignment = build_repair_assignment(
         diagnosis,
         organization_id="org-1",
         failed_commit_sha="a" * 40,
@@ -58,6 +64,13 @@ def _assignment(diagnosis: Diagnosis) -> "object":
         verifier_producer="openai",
         created_by="worker-1",
     )
+    if repaired:
+        assignment = dataclasses.replace(
+            assignment,
+            repair_candidate_commit_sha=REPAIRED_COMMIT,
+            repair_candidate_tree_sha=REPAIRED_TREE,
+        )
+    return assignment
 
 
 def test_a_classified_code_failure_becomes_an_automatic_repair() -> None:
@@ -202,6 +215,41 @@ def test_an_independent_verification_with_passing_evidence_succeeds() -> None:
     assert verification["verified_by"] == "auditor-1"
     assert verification["evidence_receipt_id"] == "rcp-2"
     assert verification["independence"]["verifier_is_not_repairer"] is True
+
+
+def test_verification_requires_the_recorded_repair_candidate() -> None:
+    diagnosis = diagnose_incident(INCIDENT, exit_code=1)
+    assignment = _assignment(diagnosis, repaired=False)
+    with pytest.raises(SelfRepairError, match="no recorded repair candidate"):
+        verify_repair_assignment(
+            assignment,
+            verifier_actor="auditor-1",
+            verifier_producer="openai",
+            evidence_receipt=PASSED_RECEIPT,
+        )
+
+
+def test_verification_is_bound_to_the_recorded_repair_candidate() -> None:
+    """A passed receipt for any other candidate is not evidence of this repair."""
+    diagnosis = diagnose_incident(INCIDENT, exit_code=1)
+    assignment = _assignment(diagnosis)
+    other = {
+        **PASSED_RECEIPT,
+        "candidate": {
+            **PASSED_RECEIPT["candidate"],
+            "commit_sha": "9" * 40,
+            "tree_sha": "8" * 40,
+            "commit_sha_after": "9" * 40,
+            "tree_sha_after": "8" * 40,
+        },
+    }
+    with pytest.raises(SelfRepairError, match="recorded repair candidate"):
+        verify_repair_assignment(
+            assignment,
+            verifier_actor="auditor-1",
+            verifier_producer="openai",
+            evidence_receipt=other,
+        )
 
 
 def test_verification_rejects_the_original_failed_candidate() -> None:
