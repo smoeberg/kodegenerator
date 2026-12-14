@@ -1346,3 +1346,91 @@ def test_agent_log_content_rejects_non_canonical_workflow_ids() -> None:
     for bad in (" wf-1", "wf-1 ", "wf 1", ""):
         with pytest.raises(ValidationError):
             AgentLogContent(content='{"x":1}', workflow_id=bad)
+
+
+def test_repair_verification_requires_a_new_unchanged_candidate_receipt(setup):
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    ApiMilestoneStore(api).create(
+        {"milestone_id": "M1", "status": "running", "packages": {}}
+    )
+
+    failed = _manifest("failed-exec", "failed-receipt", "failed", 1)
+    failed["stage"] = "tests"
+    api.record_execution_receipt(failed)
+    admin = {"Authorization": "Bearer token-alice"}
+    incident = client.get(
+        f"{base()}/milestones/M1/incidents", headers=admin
+    ).json()["incidents"][0]
+
+    diagnosis_response = client.post(
+        f"{base()}/incidents/{incident['incident_id']}/diagnoses",
+        json={"exit_code": 1, "detail": "pytest failed"},
+        headers=admin,
+    )
+    assert diagnosis_response.status_code == 200, diagnosis_response.text
+    diagnosis_id = diagnosis_response.json()["diagnosis_id"]
+    assignment_response = client.post(
+        f"{base()}/diagnoses/{diagnosis_id}/repair-assignments",
+        json={"repair_producer": "anthropic", "verifier_producer": "openai"},
+        headers=admin,
+    )
+    assert assignment_response.status_code == 200, assignment_response.text
+    assignment = assignment_response.json()
+    assert assignment["failed_tree_sha"] == "b" * 40
+
+    # A passing run of the exact failed commit/tree is stale evidence, not a repair.
+    stale = _manifest("stale-exec", "stale-receipt", "passed", 0)
+    stale["stage"] = "tests"
+    api.record_execution_receipt(stale)
+    stale_verification = client.post(
+        f"{base()}/repair-assignments/{assignment['assignment_id']}/verification",
+        json={
+            "verifier_producer": "openai",
+            "evidence_receipt_id": "stale-receipt",
+            "expected_version": 1,
+        },
+        headers=admin,
+    )
+    assert stale_verification.status_code == 422, stale_verification.text
+    assert "repaired candidate" in stale_verification.json()["detail"]
+
+    # A passing run on a different commit and tree, unchanged during the run, is valid.
+    repaired = _manifest("repaired-exec", "repaired-receipt", "passed", 0)
+    repaired["stage"] = "tests"
+    repaired["candidate"] = {
+        "commit_sha": "d" * 40,
+        "tree_sha": "e" * 40,
+        "commit_sha_after": "d" * 40,
+        "tree_sha_after": "e" * 40,
+        "working_tree_sha256_before": "f" * 64,
+        "working_tree_sha256_after": "f" * 64,
+        "unchanged": True,
+    }
+    api.record_execution_receipt(repaired)
+    verified = client.post(
+        f"{base()}/repair-assignments/{assignment['assignment_id']}/verification",
+        json={
+            "verifier_producer": "openai",
+            "evidence_receipt_id": "repaired-receipt",
+            "expected_version": 1,
+        },
+        headers=admin,
+    )
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["status"] == "verified"
+    assert verified.json()["incident"]["status"] == "resolved"
+
+
+def test_passed_receipt_rejects_nonzero_exit_or_mutated_candidate(setup):
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    ApiMilestoneStore(api).create(
+        {"milestone_id": "M1", "status": "running", "packages": {}}
+    )
+    nonzero = _manifest("bad-exit", "bad-exit-receipt", "passed", 1)
+    assert api.call(
+        "POST", "/execution-receipts", json_body=nonzero
+    )["detail"] == "a passed execution receipt requires exit code 0 and an unchanged candidate"
