@@ -288,6 +288,8 @@ def verify_repair_assignment(
         raise SelfRepairError(
             "the verification must come from the appointed independent producer"
         )
+    if not isinstance(assignment.failed_tree_sha, str) or len(assignment.failed_tree_sha) != 40 or any(ch not in "0123456789abcdef" for ch in assignment.failed_tree_sha):
+        raise SelfRepairError("repair assignment has no valid failed candidate tree")
     receipt_status = evidence_receipt.get("status")
     if receipt_status == "passed" and evidence_receipt.get("exit_code") != 0:
         raise SelfRepairError("a passed verification receipt must have exit code 0")
