@@ -721,6 +721,8 @@ class FactoryRunStore:
             "stage": row.stage,
             "failed_commit_sha": row.failed_commit_sha,
             "failed_tree_sha": row.failed_tree_sha,
+            "repair_candidate_commit_sha": row.repair_candidate_commit_sha,
+            "repair_candidate_tree_sha": row.repair_candidate_tree_sha,
             "acceptance_tests": json.loads(row.acceptance_tests or "[]"),
             "status": row.status,
             "lifecycle_version": row.lifecycle_version,
@@ -928,6 +930,76 @@ class FactoryRunStore:
                 ) from exc
             return self._repair_assignment(row)
 
+    def record_repair_candidate(
+        self,
+        organization_id: str,
+        assignment_id: str,
+        recorded_by: str,
+        *,
+        repair_candidate_commit_sha: str,
+        repair_candidate_tree_sha: str,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Record the delivered repair's own candidate, once, fail-closed.
+
+        Only the trusted worker chain records the delivered repair's
+        commit and tree (the API writer dependency enforces this); the
+        repair agent can never attest its own candidate. The recording
+        is immutable: a retry with the identical candidate is idempotent,
+        a different candidate is a conflict. Verifications race on the
+        lifecycle version, so recording bumps it and a verification that
+        read a candidate-less assignment loses.
+        """
+        for name, value in (
+            ("repair_candidate_commit_sha", repair_candidate_commit_sha),
+            ("repair_candidate_tree_sha", repair_candidate_tree_sha),
+        ):
+            if (
+                not isinstance(value, str)
+                or len(value) != 40
+                or any(ch not in "0123456789abcdef" for ch in value)
+            ):
+                raise FactoryRunError(f"{name} must be a Git SHA")
+        with self._sessions() as session, session.begin():
+            apply_tenant_context(session, organization_id)
+            row = session.get(
+                FactoryRepairAssignmentModel,
+                (organization_id, assignment_id),
+                with_for_update=True,
+            )
+            if row is None:
+                raise FactoryRunNotFound(f"no repair assignment {assignment_id}")
+            if expected_version is not None and row.lifecycle_version != int(
+                expected_version
+            ):
+                raise FactoryRunConflict("repair assignment changed concurrently")
+            if row.status != "open":
+                raise FactoryRunError(
+                    f"repair assignment is already {row.status!r}"
+                )
+            recorded = (
+                row.repair_candidate_commit_sha,
+                row.repair_candidate_tree_sha,
+            )
+            if all(recorded):
+                if recorded != (
+                    repair_candidate_commit_sha,
+                    repair_candidate_tree_sha,
+                ):
+                    raise FactoryRunConflict(
+                        "repair candidate is already recorded with another candidate"
+                    )
+                return self._repair_assignment(row)
+            if any(recorded):
+                raise FactoryRunConflict(
+                    "repair candidate recording is incomplete; refusing to guess"
+                )
+            row.repair_candidate_commit_sha = repair_candidate_commit_sha
+            row.repair_candidate_tree_sha = repair_candidate_tree_sha
+            row.lifecycle_version += 1
+            row.updated_at = _now()
+            return self._repair_assignment(row)
+
     def get_repair_assignment(
         self, organization_id: str, assignment_id: str
     ) -> dict[str, Any]:
@@ -1047,6 +1119,8 @@ class FactoryRunStore:
                             repair_producer=row.repair_producer,
                             verifier_producer=row.verifier_producer,
                             created_by=row.created_by,
+                            repair_candidate_commit_sha=row.repair_candidate_commit_sha or "",
+                            repair_candidate_tree_sha=row.repair_candidate_tree_sha or "",
                         )
                     ),
                     verifier_actor=verified_by,

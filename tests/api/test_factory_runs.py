@@ -124,6 +124,20 @@ def worker(client, org="org-a", service="factory-athos") -> FactoryApi:
     )
 
 
+def worker_token(client, org="org-a", service="factory-athos") -> str:
+    """Sign in through the real worker-token endpoint for worker-only calls."""
+    response = client.post(
+        f"{base(org)}/worker-token",
+        json={
+            "service_id": service,
+            "instance_id": "athos",
+            "credential": CREDENTIAL,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["access_token"]
+
+
 def test_an_admin_registers_the_worker_and_only_an_admin_may(setup) -> None:
     client, _ = setup
     assert register(client, token="token-carol").status_code == 403  # not admin
@@ -1396,6 +1410,16 @@ def test_repair_verification_requires_a_new_unchanged_candidate_receipt(setup):
     assert stale_verification.status_code == 422, stale_verification.text
     assert "repaired candidate" in stale_verification.json()["detail"]
 
+    # The worker chain records the delivered repair's own candidate, once.
+    candidate_response = client.post(
+        f"{base()}/repair-assignments/{assignment['assignment_id']}/candidate",
+        json={"commit_sha": "d" * 40, "tree_sha": "e" * 40, "expected_version": 1},
+        headers={"Authorization": f"Bearer {worker_token(client)}"},
+    )
+    assert candidate_response.status_code == 200, candidate_response.text
+    assert candidate_response.json()["repair_candidate_commit_sha"] == "d" * 40
+    assert candidate_response.json()["lifecycle_version"] == 2
+
     # A passing run on a different commit and tree, unchanged during the run, is valid.
     repaired = _manifest("repaired-exec", "repaired-receipt", "passed", 0)
     repaired["stage"] = "tests"
@@ -1414,13 +1438,123 @@ def test_repair_verification_requires_a_new_unchanged_candidate_receipt(setup):
         json={
             "verifier_producer": "openai",
             "evidence_receipt_id": "repaired-receipt",
-            "expected_version": 1,
+            "expected_version": 2,
         },
         headers=admin,
     )
     assert verified.status_code == 200, verified.text
     assert verified.json()["status"] == "verified"
     assert verified.json()["incident"]["status"] == "resolved"
+
+
+def test_repair_candidate_recording_is_one_shot_and_worker_only(setup):
+    client, _ = setup
+    register(client)
+    api = worker(client)
+    ApiMilestoneStore(api).create(
+        {"milestone_id": "M1", "status": "running", "packages": {}}
+    )
+    failed = _manifest("failed-exec", "failed-receipt", "failed", 1)
+    failed["stage"] = "tests"
+    api.record_execution_receipt(failed)
+    admin = {"Authorization": "Bearer token-alice"}
+    incident = client.get(
+        f"{base()}/milestones/M1/incidents", headers=admin
+    ).json()["incidents"][0]
+    diagnosis_id = client.post(
+        f"{base()}/incidents/{incident['incident_id']}/diagnoses",
+        json={"exit_code": 1, "detail": "pytest failed"},
+        headers=admin,
+    ).json()["diagnosis_id"]
+    assignment = client.post(
+        f"{base()}/diagnoses/{diagnosis_id}/repair-assignments",
+        json={"repair_producer": "anthropic", "verifier_producer": "openai"},
+        headers=admin,
+    ).json()
+    candidate_url = (
+        f"{base()}/repair-assignments/{assignment['assignment_id']}/candidate"
+    )
+    worker_headers = {"Authorization": f"Bearer {worker_token(client)}"}
+
+    # Verification is refused before any candidate is recorded. The receipt
+    # runs on a different candidate than the failed one, so the stale-candidate
+    # check passes and the missing-recording check is what fires.
+    passed = _manifest("passed-exec", "passed-receipt", "passed", 0)
+    passed["stage"] = "tests"
+    passed["candidate"] = {
+        "commit_sha": "d" * 40,
+        "tree_sha": "e" * 40,
+        "commit_sha_after": "d" * 40,
+        "tree_sha_after": "e" * 40,
+        "working_tree_sha256_before": "f" * 64,
+        "working_tree_sha256_after": "f" * 64,
+        "unchanged": True,
+    }
+    api.record_execution_receipt(passed)
+    early = client.post(
+        f"{base()}/repair-assignments/{assignment['assignment_id']}/verification",
+        json={"verifier_producer": "openai", "evidence_receipt_id": "passed-receipt"},
+        headers=admin,
+    )
+    assert early.status_code == 422, early.text
+    assert "no recorded repair candidate" in early.json()["detail"]
+
+    # Only the worker chain records the candidate; a member is refused.
+    member = client.post(
+        candidate_url,
+        json={"commit_sha": "d" * 40, "tree_sha": "e" * 40},
+        headers=admin,
+    )
+    assert member.status_code == 403, member.text
+
+    recorded = client.post(
+        candidate_url,
+        json={"commit_sha": "d" * 40, "tree_sha": "e" * 40},
+        headers=worker_headers,
+    )
+    assert recorded.status_code == 200, recorded.text
+
+    # The recording is immutable: identical retry is idempotent, another
+    # candidate is a conflict, and a malformed SHA is a validation error.
+    retry = client.post(
+        candidate_url,
+        json={"commit_sha": "d" * 40, "tree_sha": "e" * 40},
+        headers=worker_headers,
+    )
+    assert retry.status_code == 200, retry.text
+    conflict = client.post(
+        candidate_url,
+        json={"commit_sha": "9" * 40, "tree_sha": "e" * 40},
+        headers=worker_headers,
+    )
+    assert conflict.status_code == 409, conflict.text
+    malformed = client.post(
+        candidate_url,
+        json={"commit_sha": "zz", "tree_sha": "e" * 40},
+        headers=worker_headers,
+    )
+    assert malformed.status_code == 422, malformed.text
+
+    # A receipt bound to any other candidate than the recorded one is not evidence.
+    other = _manifest("other-exec", "other-receipt", "passed", 0)
+    other["stage"] = "tests"
+    other["candidate"] = {
+        "commit_sha": "9" * 40,
+        "tree_sha": "8" * 40,
+        "commit_sha_after": "9" * 40,
+        "tree_sha_after": "8" * 40,
+        "working_tree_sha256_before": "f" * 64,
+        "working_tree_sha256_after": "f" * 64,
+        "unchanged": True,
+    }
+    api.record_execution_receipt(other)
+    mismatch = client.post(
+        f"{base()}/repair-assignments/{assignment['assignment_id']}/verification",
+        json={"verifier_producer": "openai", "evidence_receipt_id": "other-receipt"},
+        headers=admin,
+    )
+    assert mismatch.status_code == 422, mismatch.text
+    assert "recorded repair candidate" in mismatch.json()["detail"]
 
 
 def test_passed_receipt_rejects_nonzero_exit_or_mutated_candidate(setup):

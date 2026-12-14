@@ -107,6 +107,11 @@ class RepairAssignment:
     repair_producer: str
     verifier_producer: str
     created_by: str
+    #: The delivered repair's own candidate. Empty until the trusted worker
+    #: chain records it (record_repair_candidate); verification is refused
+    #: while it is empty and refuses a receipt bound to any other candidate.
+    repair_candidate_commit_sha: str = ""
+    repair_candidate_tree_sha: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -283,7 +288,7 @@ def verify_repair_assignment(
     verify - not even the repair agent itself - and the verification
     must come from the producer appointed at assignment time; the
     evidence is a *recorded, passed* execution receipt for the same
-    milestone and stage.
+    milestone and stage, bound to exactly the delivered repair candidate.
     """
     if not verifier_actor:
         raise SelfRepairError("the verification needs a named verifier")
@@ -339,6 +344,26 @@ def verify_repair_assignment(
         raise SelfRepairError("candidate changed during verification")
     if commit_sha == assignment.failed_commit_sha or tree_sha == assignment.failed_tree_sha:
         raise SelfRepairError("verification receipt is not bound to a repaired candidate")
+    for name, value in (
+        ("repair_candidate_commit_sha", assignment.repair_candidate_commit_sha),
+        ("repair_candidate_tree_sha", assignment.repair_candidate_tree_sha),
+    ):
+        if (
+            not isinstance(value, str)
+            or len(value) != 40
+            or any(ch not in "0123456789abcdef" for ch in value)
+        ):
+            raise SelfRepairError(
+                "repair assignment has no recorded repair candidate: "
+                "the worker chain must record the delivered candidate first"
+            )
+    if (
+        commit_sha != assignment.repair_candidate_commit_sha
+        or tree_sha != assignment.repair_candidate_tree_sha
+    ):
+        raise SelfRepairError(
+            "verification receipt is not bound to the recorded repair candidate"
+        )
     receipt_stage = evidence_receipt.get("stage")
     if receipt_status != "passed":
         raise SelfRepairError(

@@ -257,6 +257,16 @@ class FactoryRepairAssignmentModel(Base):
     stage: Mapped[str] = mapped_column(String(64), nullable=False)
     failed_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
     failed_tree_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: The delivered repair's own candidate, recorded once by the trusted
+    #: worker chain (never by the repair agent). Verification is refused
+    #: until both are recorded and refuses a receipt bound to any other
+    #: candidate - fail-closed, never guessed.
+    repair_candidate_commit_sha: Mapped[str | None] = mapped_column(
+        String(40), nullable=True
+    )
+    repair_candidate_tree_sha: Mapped[str | None] = mapped_column(
+        String(40), nullable=True
+    )
     acceptance_tests: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     lifecycle_version: Mapped[int] = mapped_column(Integer, nullable=False)
