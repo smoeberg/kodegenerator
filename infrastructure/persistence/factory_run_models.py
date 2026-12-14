@@ -79,6 +79,7 @@ class FactoryExecutionReceiptModel(Base):
     receipt_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     execution_id: Mapped[str] = mapped_column(String(128), nullable=False)
     milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    workflow_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     recorded_by: Mapped[str] = mapped_column(String(128), nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -100,6 +101,12 @@ class FactoryExecutionReceiptModel(Base):
             "milestone_id",
             "recorded_at",
         ),
+        Index(
+            "ix_factory_execution_receipts_workflow",
+            "organization_id",
+            "workflow_id",
+            "recorded_at",
+        ),
     )
 
 
@@ -118,6 +125,7 @@ class FactoryIncidentModel(Base):
     execution_id: Mapped[str] = mapped_column(String(128), nullable=False)
     receipt_id: Mapped[str] = mapped_column(String(64), nullable=False)
     milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    workflow_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     receipt_manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     candidate_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
     candidate_tree_sha: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -145,6 +153,12 @@ class FactoryIncidentModel(Base):
             "ix_factory_incidents_milestone",
             "organization_id",
             "milestone_id",
+            "registered_at",
+        ),
+        Index(
+            "ix_factory_incidents_workflow",
+            "organization_id",
+            "workflow_id",
             "registered_at",
         ),
         Index(

@@ -534,7 +534,8 @@ Remaining evidence limitations:
 - The manifest uses a fixed runner identifier and does not carry a structured runner build/environment fingerprint.
 - Outcomes are normalized only to `passed` / `failed`; timeout, rejected execution and infrastructure failure are not distinct typed outcomes.
 - The manifest stores output digest and byte count, but not a separately addressable, retained evidence artifact with explicit redaction/retention metadata.
-- Receipts/incidents are milestone-keyed; they do not yet carry an authoritative persisted `workflow_id` edge into the pipeline correlation projection.
+- PR #427 adds an authoritative persisted `workflow_id` edge to execution receipts and derived incidents. The edge is copied from the tenant-scoped milestone state at receipt ingestion (never accepted from the receipt payload), retained on both records, and exposed through a read-only workflow evidence query. Legacy rows without a provable edge remain unlinked; no milestone-name join or guessed backfill is performed.
+- The Command Center has not yet consumed the workflow-level projection; that GUI integration remains a follow-up slice.
 - The receipt's `recorded_by` worker identity is persisted separately, but the selected verifier producer in the repair request is not yet cryptographically/authoritatively bound to the producer that executed the verification.
 
 The remaining design work is to close those gaps while preserving the existing runner, sandbox, receipt store and tenant boundary.

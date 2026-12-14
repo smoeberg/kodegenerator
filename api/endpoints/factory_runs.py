@@ -585,6 +585,20 @@ def list_execution_receipts(
     }
 
 
+@router.get("/workflows/{workflow_id}/execution-evidence")
+def list_workflow_execution_evidence(
+    organization_id: str,
+    workflow_id: str,
+    limit: int = Query(default=200, ge=1, le=500),
+    _: Caller = Depends(_reader),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """The persisted execution/incident evidence edge for one pipeline."""
+    return store.list_workflow_execution_evidence(
+        organization_id, workflow_id, limit=limit
+    )
+
+
 # --------------------------------------------------------------------- #
 # Incidents from failed execution receipts (#353)
 # --------------------------------------------------------------------- #
@@ -1246,7 +1260,7 @@ def _member_user(caller: Caller = Depends(_reader)) -> Caller:
 
 
 def _parse_spec(text: str) -> dict[str, Any]:
-    import yaml
+    import yaml  # type: ignore[import-untyped]
 
     try:
         spec = yaml.safe_load(text)
