@@ -226,8 +226,15 @@ def build_repair_assignment(
             f"{diagnosis.action.value} is not an automatic repair: "
             "the operator or the board owns it"
         )
-    for name, value in (("failed_commit_sha", failed_commit_sha), ("failed_tree_sha", failed_tree_sha)):
-        if not isinstance(value, str) or len(value) != 40 or any(ch not in "0123456789abcdef" for ch in value):
+    for name, value in (
+        ("failed_commit_sha", failed_commit_sha),
+        ("failed_tree_sha", failed_tree_sha),
+    ):
+        if (
+            not isinstance(value, str)
+            or len(value) != 40
+            or any(ch not in "0123456789abcdef" for ch in value)
+        ):
             raise SelfRepairError(f"{name} must be a Git SHA")
     if not repair_producer or not verifier_producer:
         raise SelfRepairError("both the repairer and the verifier need a producer")
@@ -288,7 +295,11 @@ def verify_repair_assignment(
         raise SelfRepairError(
             "the verification must come from the appointed independent producer"
         )
-    if not isinstance(assignment.failed_tree_sha, str) or len(assignment.failed_tree_sha) != 40 or any(ch not in "0123456789abcdef" for ch in assignment.failed_tree_sha):
+    if (
+        not isinstance(assignment.failed_tree_sha, str)
+        or len(assignment.failed_tree_sha) != 40
+        or any(ch not in "0123456789abcdef" for ch in assignment.failed_tree_sha)
+    ):
         raise SelfRepairError("repair assignment has no valid failed candidate tree")
     receipt_status = evidence_receipt.get("status")
     if receipt_status == "passed" and evidence_receipt.get("exit_code") != 0:
@@ -302,11 +313,26 @@ def verify_repair_assignment(
     tree_sha_after = candidate.get("tree_sha_after")
     working_before = candidate.get("working_tree_sha256_before")
     working_after = candidate.get("working_tree_sha256_after")
-    if any(not isinstance(value, str) or len(value) != 40 or any(ch not in "0123456789abcdef" for ch in value) for value in (commit_sha, tree_sha, commit_sha_after, tree_sha_after)):
+    if any(
+        not isinstance(value, str)
+        or len(value) != 40
+        or any(ch not in "0123456789abcdef" for ch in value)
+        for value in (commit_sha, tree_sha, commit_sha_after, tree_sha_after)
+    ):
         raise SelfRepairError("verification receipt has invalid candidate SHAs")
-    if any(not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value) for value in (working_before, working_after)):
+    if any(
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(ch not in "0123456789abcdef" for ch in value)
+        for value in (working_before, working_after)
+    ):
         raise SelfRepairError("verification receipt has invalid working-tree digests")
-    if candidate.get("unchanged") is not True or commit_sha != commit_sha_after or tree_sha != tree_sha_after or working_before != working_after:
+    if (
+        candidate.get("unchanged") is not True
+        or commit_sha != commit_sha_after
+        or tree_sha != tree_sha_after
+        or working_before != working_after
+    ):
         raise SelfRepairError("candidate changed during verification")
     if commit_sha == assignment.failed_commit_sha or tree_sha == assignment.failed_tree_sha:
         raise SelfRepairError("verification receipt is not bound to a repaired candidate")
