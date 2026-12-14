@@ -77,17 +77,26 @@ These are not equivalent to a complete incident/evidence architecture. In partic
 
 ### 5.1 Issue #343 — incident and evidence architecture
 
-#343 remains open. Recent correlation work closes some visibility gaps, but does not close the issue's full acceptance contract. Remaining proof must cover:
+#343 remains open, but the code already contains a substantial first vertical slice. The earlier assessment understated what is implemented.
 
-- a versioned incident/error contract and explicit separation of event, incident, evidence and diagnosis;
-- tenant-scoped incident lifecycle and authorized transitions;
-- immutable evidence linked to exact candidate and execution;
-- the active factory runner → result → failure event → persisted incident/evidence → correlated log/trace → diagnosis path;
-- persistence failure, spoofing, replay, redaction, tenant-isolation and stale-candidate negative tests;
-- independent re-verification; an agent's own assertion must never verify its repair.
+**Verified existing implementation:**
+- `MilestoneRunner._run_suite_with_receipt()` captures a unique execution ID, before/after commit/tree/working-tree identity, runner/sandbox, command, timestamps, timeout, exit status and output digest/size.
+- The first-run worker injects the registered backend's durable receipt recorder and refuses to start without it.
+- `FactoryRunStore.append_execution_receipt()` stores the immutable receipt and creates an incident from a failed receipt in the same tenant-scoped transaction.
+- Migrations 043/044 provide tenant-scoped incident, append-only transition, diagnosis and repair-assignment records with PostgreSQL RLS.
+- Board-authorized lifecycle transitions are versioned; repair verification requires a recorded passed receipt and closes the incident in the same transaction.
+- PR #423 adds a failed-tree binding to repair assignments, rejects a passing receipt for the original failed commit/tree, rejects candidate mutation and requires exit code zero for a passed receipt.
 
-Earlier #344/#346/#349 work records architecture and candidate-bound receipt slices, but those slices do not by themselves prove the complete #343 lifecycle and active vertical integration. The scope must continue to reuse the existing factory persistence, worker identity, sandbox and governance; no parallel event bus, runner or observability platform.
+**Still open under #343:**
+- A complete versioned envelope separating event, incident, evidence and diagnosis across all relevant runtime sources.
+- An authoritative workflow edge from factory receipts/incidents into the pipeline correlation projection; current records are milestone-keyed.
+- A durable, redacted output artifact reference and explicit retention/redaction policy; the receipt currently stores output digest/byte count.
+- Distinct normalized timeout, rejected-execution and infrastructure-error outcomes.
+- The exact repair-produced candidate is not yet persisted on the assignment; PR #423 only proves the verification candidate differs from the failed candidate and stayed unchanged during verification.
+- Verifier-producer identity is still supplied as a label in the admin request, not proven from the authenticated execution/agent identity.
+- Broader adversarial tests for cross-source correlation, spoofing, persistence failures, replay and evidence tampering.
 
+The existing implementation must be extended in place. Do not introduce a parallel event bus, runner, incident database or observability platform.
 ### 5.2 Requirement-to-delivery closure
 
 The DoD gate currently enforces declared checklists for task types. That is valuable, but it does not yet prove that every human-approved acceptance criterion was converted into a test and that every delivered change is semantically checked against the exact approved requirements revision. This is a phase B/C acceptance gap, not a reason to add another generic checklist.
@@ -115,7 +124,7 @@ This assessment uses v3.0 because the referenced v14 file explicitly says it is 
 This is the recommended execution order, not an authorization to bypass review or human approval.
 
 1. **Close the status/evidence baseline.** Keep this matrix current against each merged PR and exact main SHA. First reconcile the plan reference in AGENTS.md.
-2. **Finish #343 as a bounded architecture + vertical integration sequence.** Review the existing design and current code wiring first; identify exact missing links; then implement candidate-bound evidence → incident lifecycle → independent verification in small PRs, with negative tests. Do not build a parallel platform.
+2. **Finish the remaining #343 trust and correlation gaps.** Bind the repair-produced candidate and verifier to authoritative execution identities, connect the existing milestone receipts/incidents to the canonical workflow correlation, add durable redacted evidence references and normalized failure outcomes, then close the remaining adversarial tests. Extend the existing path; do not build a parallel platform.
 3. **Close B/C acceptance gaps.** Deliver approved-baseline-to-test traceability and bidirectional requirement coverage, with fail-closed milestone acceptance.
 4. **Close D/E.** Implement the human-governed management/learning loop and measured agent evaluation/selection; do not conflate budget reporting with performance evaluation.
 5. **Close F/G operational and GUI criteria.** Run the documented certification and operational drills on the target host; finish only the missing Command Center/navigation/coverage views.

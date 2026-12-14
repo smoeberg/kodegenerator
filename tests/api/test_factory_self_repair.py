@@ -122,10 +122,12 @@ def _manifest(
         "requested_actor_id": "alice",
         "stage": stage,
         "candidate": {
-            "commit_sha": "a" * 40,
-            "tree_sha": "b" * 40,
-            "commit_sha_after": "a" * 40,
-            "tree_sha_after": "b" * 40,
+            # A passed receipt represents the repaired candidate; a failed
+            # receipt remains bound to the original candidate.
+            "commit_sha": ("d" if status == "passed" else "a") * 40,
+            "tree_sha": ("e" if status == "passed" else "b") * 40,
+            "commit_sha_after": ("d" if status == "passed" else "a") * 40,
+            "tree_sha_after": ("e" if status == "passed" else "b") * 40,
             "working_tree_sha256_before": "c" * 64,
             "working_tree_sha256_after": "c" * 64,
             "unchanged": True,

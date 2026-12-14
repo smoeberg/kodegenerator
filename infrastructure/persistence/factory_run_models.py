@@ -256,6 +256,7 @@ class FactoryRepairAssignmentModel(Base):
     milestone_id: Mapped[str] = mapped_column(String(128), nullable=False)
     stage: Mapped[str] = mapped_column(String(64), nullable=False)
     failed_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    failed_tree_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
     acceptance_tests: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     lifecycle_version: Mapped[int] = mapped_column(Integer, nullable=False)

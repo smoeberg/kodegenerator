@@ -362,6 +362,14 @@ class FactoryRunStore:
             raise FactoryRunError("invalid execution timeout")
         if document.get("status") not in {"passed", "failed"}:
             raise FactoryRunError("execution receipt status must be passed or failed")
+        if document["status"] == "passed" and (
+            type(document.get("exit_code")) is not int
+            or document.get("exit_code") != 0
+            or not expected_unchanged
+        ):
+            raise FactoryRunError(
+                "a passed execution receipt requires exit code 0 and an unchanged candidate"
+            )
         digest = document.get("output_sha256")
         if not isinstance(digest, str) or len(digest) != 64 or any(
             ch not in "0123456789abcdef" for ch in digest
@@ -712,6 +720,7 @@ class FactoryRunStore:
             "milestone_id": row.milestone_id,
             "stage": row.stage,
             "failed_commit_sha": row.failed_commit_sha,
+            "failed_tree_sha": row.failed_tree_sha,
             "acceptance_tests": json.loads(row.acceptance_tests or "[]"),
             "status": row.status,
             "lifecycle_version": row.lifecycle_version,
@@ -878,6 +887,7 @@ class FactoryRunStore:
                     sealed,
                     organization_id=organization_id,
                     failed_commit_sha=incident_row.candidate_commit_sha,
+                    failed_tree_sha=incident_row.candidate_tree_sha,
                     repair_producer=repair_producer,
                     verifier_producer=verifier_producer,
                     created_by=created_by,
@@ -899,6 +909,7 @@ class FactoryRunStore:
                 milestone_id=assignment.milestone_id,
                 stage=assignment.stage,
                 failed_commit_sha=incident_row.candidate_commit_sha,
+                failed_tree_sha=incident_row.candidate_tree_sha,
                 acceptance_tests=json.dumps(list(assignment.acceptance_tests)),
                 status="open",
                 lifecycle_version=1,
@@ -993,6 +1004,19 @@ class FactoryRunStore:
                 raise FactoryRunError(
                     f"repair assignment is already {row.status!r}"
                 )
+            # Lifecycle conflicts take precedence over evidence validation:
+            # a closed incident cannot be reopened by presenting any receipt.
+            incident = session.get(
+                FactoryIncidentModel,
+                (organization_id, row.incident_id),
+                with_for_update=True,
+            )
+            if incident is None:
+                raise FactoryRunNotFound(f"no incident {row.incident_id}")
+            if (incident.status, "resolved") not in INCIDENT_TRANSITIONS:
+                raise FactoryRunConflict(
+                    f"incident is already {incident.status!r}"
+                )
             receipt_row = session.get(
                 FactoryExecutionReceiptModel,
                 (organization_id, evidence_receipt_id),
@@ -1016,6 +1040,7 @@ class FactoryRunStore:
                             milestone_id=row.milestone_id,
                             stage=row.stage,
                             failed_commit_sha=row.failed_commit_sha,
+                            failed_tree_sha=row.failed_tree_sha or "",
                             acceptance_tests=tuple(
                                 json.loads(row.acceptance_tests or "[]")
                             ),
@@ -1046,17 +1071,6 @@ class FactoryRunStore:
             # incident in the same transaction - the board's verification
             # decision is the only thing that closes it, and the move is
             # audited in the incident's append-only transition log.
-            incident = session.get(
-                FactoryIncidentModel,
-                (organization_id, row.incident_id),
-                with_for_update=True,
-            )
-            if incident is None:
-                raise FactoryRunNotFound(f"no incident {row.incident_id}")
-            if (incident.status, "resolved") not in INCIDENT_TRANSITIONS:
-                raise FactoryRunConflict(
-                    f"incident is already {incident.status!r}"
-                )
             from_status = incident.status
             incident.status = "resolved"
             incident.lifecycle_version += 1
