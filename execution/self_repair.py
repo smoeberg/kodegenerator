@@ -302,7 +302,10 @@ def verify_repair_assignment(
     ):
         raise SelfRepairError("repair assignment has no valid failed candidate tree")
     receipt_status = evidence_receipt.get("status")
-    if receipt_status == "passed" and evidence_receipt.get("exit_code") != 0:
+    if receipt_status == "passed" and (
+        type(evidence_receipt.get("exit_code")) is not int
+        or evidence_receipt.get("exit_code") != 0
+    ):
         raise SelfRepairError("a passed verification receipt must have exit code 0")
     candidate = evidence_receipt.get("candidate")
     if not isinstance(candidate, Mapping):
