@@ -560,14 +560,14 @@ Still required for #343/F4 is deployment-level evidence that production configur
 
 ### 18.3 Priority
 
-These findings do not authorize a runtime patch under this documentation-only PR. They should become separate, scoped implementation tasks after the architecture is approved. The sandbox-mode restriction is a security blocker; the event-key mismatch is an evidence-integrity/observability defect.
+The two earlier findings in sections 18.1 and 18.2 are not open runtime defects on the assessed main: the event projection uses the correct sandbox key, and the explicit bypass is restricted to development/test environments. Target-host configuration and certification remain separate operational proof.
 
 
-## 19. Candidate-bound repair verification hardening (PR #421)
+## 19. Stale-candidate repair verification hardening (PR #423)
 
 The code review found a concrete acceptance gap in the existing self-repair chain: a recorded passing receipt was checked for tenant (by lookup), milestone and stage, but not against the candidate that originally failed. Consequently, a passing receipt for the original failed commit/tree could be presented as evidence that a repair had succeeded. A passing status also was not required to agree with exit code zero and an unchanged worktree.
 
-PR #421 closes this narrow gap:
+PR #423 closes this narrow gap:
 
 - Repair assignments persist both the failed commit SHA and failed tree SHA; migration 050 backfills the tree SHA from the linked incident for existing assignments.
 - A verification receipt must have status \`passed\`, exit code 0, and a valid candidate binding.
@@ -575,5 +575,7 @@ PR #421 closes this narrow gap:
 - Both the commit and tree must differ from the failed candidate.
 - A receipt claiming \`passed\` is rejected at ingestion if its exit code is non-zero or its candidate changed during execution.
 - Tests cover stale original-candidate evidence, changed candidate during verification, non-zero exit and a successful changed-candidate receipt through the API.
+
+This proves that the verification receipt is not simply a passing rerun of the failed commit/tree and that the tested candidate did not mutate during the run. It does **not** yet prove that the receipt is for the exact candidate produced by the repair worker: the assignment does not persist an expected repair-candidate ID/head/tree. That hand-off must be added before claiming full candidate-to-verification identity.
 
 This is one necessary hardening slice, not closure of #343. Remaining blockers include authoritative verifier-producer identity (the producer label is currently supplied in the admin request rather than proven from the execution identity), workflow correlation for the factory incident/receipt chain, durable redacted output artifact references, normalized infrastructure/timeout outcomes, and broader adversarial tests for replay, persistence failure and cross-source correlation. No automatic repair-agent code mutation is introduced by this PR.
