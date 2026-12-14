@@ -22,9 +22,9 @@
   },
   "summary": {
     "total": 171,
-    "covered": 102,
-    "planned": 26,
-    "internal": 43
+    "covered": 109,
+    "planned": 14,
+    "internal": 48
   },
   "endpoints": [
     {
@@ -954,9 +954,9 @@
     {
       "method": "POST",
       "path": "/api/v1/factory/organizations/{organization_id}/workers",
-      "surface": "administration",
-      "status": "planned",
-      "capability": "Fabrik: registrér arbejderens identitet (i dag first_run register-worker)"
+      "surface": "internal",
+      "status": "internal",
+      "capability": "Fabrik: arbejderen registrerer sin identitet (worker-siden; first_run er eneste indgang)"
     },
     {
       "method": "POST",
@@ -1144,8 +1144,8 @@
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/execution-receipts",
       "surface": "fabrik",
-      "status": "planned",
-      "capability": "Fabrik: execution receipts as evidence of test runs"
+      "status": "covered",
+      "capability": "Fabrik: eksekveringskvitteringer (hændelseskædens beviser, vist i fabrikksvisningen)"
     },
     {
       "method": "POST",
@@ -1158,70 +1158,70 @@
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/incidents",
       "surface": "fabrik",
-      "status": "planned",
-      "capability": "Fabrik: incidents opened from failed execution receipts"
+      "status": "covered",
+      "capability": "Fabrik: hændelser pr. milepæl (vist i fabrikksvisningens hændelseskæde)"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}",
       "surface": "fabrik",
-      "status": "planned",
-      "capability": "Fabrik: one incident with its versioned transition history"
+      "status": "covered",
+      "capability": "Fabrik: én hændelse med dens versionerede transitions-tidslinje"
     },
     {
       "method": "POST",
       "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/transitions",
-      "surface": "fabrik",
-      "status": "planned",
+      "surface": "internal",
+      "status": "internal",
       "capability": "Fabrik: the board acknowledges, resolves or reopens an incident"
     },
     {
       "method": "POST",
       "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/diagnoses",
-      "surface": "fabrik",
-      "status": "planned",
+      "surface": "internal",
+      "status": "internal",
       "capability": "Fabrik: diagnose an incident from documented signals"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}/diagnoses",
       "surface": "fabrik",
-      "status": "planned",
-      "capability": "Fabrik: an incident's sealed diagnoses"
+      "status": "covered",
+      "capability": "Fabrik: en hændelses forseglede diagnoser (vist i fabrikksvisningen)"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}",
       "surface": "fabrik",
-      "status": "planned",
-      "capability": "Fabrik: one sealed diagnosis"
+      "status": "covered",
+      "capability": "Fabrik: én forseglet diagnose"
     },
     {
       "method": "POST",
       "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}/repair-assignments",
-      "surface": "fabrik",
-      "status": "planned",
+      "surface": "internal",
+      "status": "internal",
       "capability": "Fabrik: create the controlled repair delivery for a diagnosis"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/repair-assignments",
       "surface": "fabrik",
-      "status": "planned",
-      "capability": "Fabrik: repair assignments for one milestone"
+      "status": "covered",
+      "capability": "Fabrik: reparationsopdrag pr. milepæl med verifikationsstatus"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}",
       "surface": "fabrik",
-      "status": "planned",
-      "capability": "Fabrik: one repair assignment with its verification state"
+      "status": "covered",
+      "capability": "Fabrik: ét reparationsopdrag med accepttests og verifikationsbevis"
     },
     {
       "method": "POST",
       "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}/verification",
-      "surface": "fabrik",
-      "status": "planned",
+      "surface": "internal",
+      "status": "internal",
       "capability": "Fabrik: record the independent, evidence-backed verification"
     }
   ]

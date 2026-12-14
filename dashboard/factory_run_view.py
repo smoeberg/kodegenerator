@@ -649,13 +649,17 @@ def render_factory_run(client: Any, organization_id: str) -> None:
         except DORAPIError as exc:
             st.error(f"Kørslen kunne ikke hentes: {exc}")
             return
-        _render_body(st, client, organization_id, state, events, commands, timeline)
+        _render_body(
+            st, client, organization_id, state, events, commands, timeline,
+            milestone_id=milestone_id,
+        )
 
     body()
 
 
 def _render_body(
-    st, client, organization_id, state, events, commands=(), timeline=()
+    st, client, organization_id, state, events, commands=(), timeline=(),
+    milestone_id: str = "",
 ) -> None:
     summary = overview(state)
     cols = st.columns(5)
@@ -685,7 +689,9 @@ def _render_body(
 
     _render_decisions(st, client, organization_id, state, list(commands))
 
-    log_tab, packages_tab, attempts_tab, feed_tab, control_tab, findings_tab, milestone_tab, commands_tab = (
+    from dashboard.incident_chain import render_incident_chain
+
+    log_tab, packages_tab, attempts_tab, feed_tab, control_tab, findings_tab, incidents_tab, milestone_tab, commands_tab = (
         st.tabs(
             [
                 "Kørselslog",
@@ -694,6 +700,7 @@ def _render_body(
                 "Kommandofeed",
                 "Kontroller",
                 "Fund",
+                "Hændelser og reparation",
                 "Afslutning",
                 "Beslutninger",
             ]
@@ -745,6 +752,8 @@ def _render_body(
             st.dataframe(rows, hide_index=True, use_container_width=True)
         else:
             st.info("Ingen fund registreret.")
+    with incidents_tab:
+        render_incident_chain(st, client, organization_id, milestone_id)
     with milestone_tab:
         rows = milestone_review_rows(state)
         if rows:
