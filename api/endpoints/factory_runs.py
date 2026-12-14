@@ -1260,7 +1260,7 @@ def _member_user(caller: Caller = Depends(_reader)) -> Caller:
 
 
 def _parse_spec(text: str) -> dict[str, Any]:
-    import yaml
+    import yaml  # type: ignore[import-untyped]
 
     try:
         spec = yaml.safe_load(text)
