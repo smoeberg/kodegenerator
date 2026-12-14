@@ -43,11 +43,14 @@ Never call a phase missing, complete, green, or merged from memory alone.
 ## Completion plan
 
 The binding plan for completing DOR is
+[`docs/plan/FAERDIGGOERELSESPLAN_V3.md`](docs/plan/FAERDIGGOERELSESPLAN_V3.md)
+(Danish, version 3.0). The former
 [`docs/plan/FAERDIGGOERELSESPLAN.md`](docs/plan/FAERDIGGOERELSESPLAN.md)
-(Danish). The approved house rules for generated code are
+is historical and must not be used as the active completion plan. The approved
+house rules for generated code are
 [`docs/plan/HUSREGLER_V1.md`](docs/plan/HUSREGLER_V1.md).
-Where older documentation, roadmaps, or audits disagree with the plan, the
-plan wins; repository evidence still has the precedence given above.
+Where older documentation, roadmaps, or audits disagree with v3.0, v3.0 wins;
+repository evidence still has the precedence given above.
 
 Key consequences for agents working on the completion:
 
