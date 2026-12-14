@@ -83,15 +83,6 @@
       ]
     },
     {
-      "method": "GET",
-      "module": "api.endpoints.bot_governance",
-      "name": "get_allocation",
-      "path": "/api/v1/bot-governance/allocations/{allocation_id}",
-      "tags": [
-        "bot-governance"
-      ]
-    },
-    {
       "method": "POST",
       "module": "api.endpoints.bot_governance",
       "name": "create_allocation",
@@ -101,10 +92,10 @@
       ]
     },
     {
-      "method": "POST",
+      "method": "GET",
       "module": "api.endpoints.bot_governance",
-      "name": "disable_connection",
-      "path": "/api/v1/bot-governance/connections/{connection_id}/disable",
+      "name": "get_allocation",
+      "path": "/api/v1/bot-governance/allocations/{allocation_id}",
       "tags": [
         "bot-governance"
       ]
@@ -130,8 +121,8 @@
     {
       "method": "POST",
       "module": "api.endpoints.bot_governance",
-      "name": "disable_deployment",
-      "path": "/api/v1/bot-governance/deployments/{deployment_id}/disable",
+      "name": "disable_connection",
+      "path": "/api/v1/bot-governance/connections/{connection_id}/disable",
       "tags": [
         "bot-governance"
       ]
@@ -157,17 +148,8 @@
     {
       "method": "POST",
       "module": "api.endpoints.bot_governance",
-      "name": "activate_profile",
-      "path": "/api/v1/bot-governance/profiles/{bot_profile_id}/activate",
-      "tags": [
-        "bot-governance"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.bot_governance",
-      "name": "disable_profile",
-      "path": "/api/v1/bot-governance/profiles/{bot_profile_id}/disable",
+      "name": "disable_deployment",
+      "path": "/api/v1/bot-governance/deployments/{deployment_id}/disable",
       "tags": [
         "bot-governance"
       ]
@@ -186,6 +168,24 @@
       "module": "api.endpoints.bot_governance",
       "name": "create_profile",
       "path": "/api/v1/bot-governance/profiles",
+      "tags": [
+        "bot-governance"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.bot_governance",
+      "name": "activate_profile",
+      "path": "/api/v1/bot-governance/profiles/{bot_profile_id}/activate",
+      "tags": [
+        "bot-governance"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.bot_governance",
+      "name": "disable_profile",
+      "path": "/api/v1/bot-governance/profiles/{bot_profile_id}/disable",
       "tags": [
         "bot-governance"
       ]
@@ -227,15 +227,6 @@
       ]
     },
     {
-      "method": "GET",
-      "module": "api.endpoints.bot_selection",
-      "name": "get_selection",
-      "path": "/api/v1/bot-selections/{run_id}",
-      "tags": [
-        "bot-selections"
-      ]
-    },
-    {
       "method": "POST",
       "module": "api.endpoints.bot_selection",
       "name": "create_selection",
@@ -246,9 +237,18 @@
     },
     {
       "method": "GET",
+      "module": "api.endpoints.bot_selection",
+      "name": "get_selection",
+      "path": "/api/v1/bot-selections/{run_id}",
+      "tags": [
+        "bot-selections"
+      ]
+    },
+    {
+      "method": "POST",
       "module": "api.endpoints.artifact_acceptances",
-      "name": "get_artifact_acceptance",
-      "path": "/api/v1/control-plane/artifact-acceptances/{acceptance_id}",
+      "name": "create_artifact_acceptance",
+      "path": "/api/v1/control-plane/artifact-acceptances",
       "tags": [
         "control-plane-v1"
       ]
@@ -263,19 +263,10 @@
       ]
     },
     {
-      "method": "POST",
-      "module": "api.endpoints.artifact_acceptances",
-      "name": "create_artifact_acceptance",
-      "path": "/api/v1/control-plane/artifact-acceptances",
-      "tags": [
-        "control-plane-v1"
-      ]
-    },
-    {
       "method": "GET",
-      "module": "api.endpoints.delivery_certificates",
-      "name": "get_delivery_certificate",
-      "path": "/api/v1/control-plane/delivery-certificates/{certificate_id}",
+      "module": "api.endpoints.artifact_acceptances",
+      "name": "get_artifact_acceptance",
+      "path": "/api/v1/control-plane/artifact-acceptances/{acceptance_id}",
       "tags": [
         "control-plane-v1"
       ]
@@ -291,11 +282,11 @@
     },
     {
       "method": "GET",
-      "module": "api.endpoints.onboarding",
-      "name": "get_current_onboarding_intents",
-      "path": "/api/v1/control-plane/onboarding-intents/current",
+      "module": "api.endpoints.delivery_certificates",
+      "name": "get_delivery_certificate",
+      "path": "/api/v1/control-plane/delivery-certificates/{certificate_id}",
       "tags": [
-        "control-plane-onboarding-v1"
+        "control-plane-v1"
       ]
     },
     {
@@ -305,6 +296,42 @@
       "path": "/api/v1/control-plane/onboarding-intents",
       "tags": [
         "control-plane-onboarding-v1"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.onboarding",
+      "name": "get_current_onboarding_intents",
+      "path": "/api/v1/control-plane/onboarding-intents/current",
+      "tags": [
+        "control-plane-onboarding-v1"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.control_plane_organizations",
+      "name": "list_organizations",
+      "path": "/api/v1/control-plane/organizations",
+      "tags": [
+        "control-plane-v1"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.control_plane_organizations",
+      "name": "create_organization",
+      "path": "/api/v1/control-plane/organizations",
+      "tags": [
+        "control-plane-v1"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "module": "api.endpoints.control_plane_organizations",
+      "name": "update_organization",
+      "path": "/api/v1/control-plane/organizations/{organization_id}",
+      "tags": [
+        "control-plane-v1"
       ]
     },
     {
@@ -321,15 +348,6 @@
       "module": "api.endpoints.control_plane_organizations",
       "name": "put_bot_provider_credential",
       "path": "/api/v1/control-plane/organizations/{organization_id}/bot-provider-credentials/{connection_id}",
-      "tags": [
-        "control-plane-v1"
-      ]
-    },
-    {
-      "method": "PATCH",
-      "module": "api.endpoints.organization_users",
-      "name": "update_organization_user",
-      "path": "/api/v1/control-plane/organizations/{organization_id}/users/{username}",
       "tags": [
         "control-plane-v1"
       ]
@@ -354,27 +372,36 @@
     },
     {
       "method": "PATCH",
-      "module": "api.endpoints.control_plane_organizations",
-      "name": "update_organization",
-      "path": "/api/v1/control-plane/organizations/{organization_id}",
+      "module": "api.endpoints.organization_users",
+      "name": "update_organization_user",
+      "path": "/api/v1/control-plane/organizations/{organization_id}/users/{username}",
       "tags": [
         "control-plane-v1"
       ]
     },
     {
       "method": "GET",
-      "module": "api.endpoints.control_plane_organizations",
-      "name": "list_organizations",
-      "path": "/api/v1/control-plane/organizations",
+      "module": "api.endpoints.control_plane",
+      "name": "list_projects",
+      "path": "/api/v1/control-plane/projects",
       "tags": [
         "control-plane-v1"
       ]
     },
     {
       "method": "POST",
-      "module": "api.endpoints.control_plane_organizations",
-      "name": "create_organization",
-      "path": "/api/v1/control-plane/organizations",
+      "module": "api.endpoints.control_plane",
+      "name": "create_project",
+      "path": "/api/v1/control-plane/projects",
+      "tags": [
+        "control-plane-v1"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.control_plane",
+      "name": "get_project",
+      "path": "/api/v1/control-plane/projects/{project_id}",
       "tags": [
         "control-plane-v1"
       ]
@@ -470,28 +497,10 @@
       ]
     },
     {
-      "method": "GET",
-      "module": "api.endpoints.control_plane",
-      "name": "get_project",
-      "path": "/api/v1/control-plane/projects/{project_id}",
-      "tags": [
-        "control-plane-v1"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.control_plane",
-      "name": "list_projects",
-      "path": "/api/v1/control-plane/projects",
-      "tags": [
-        "control-plane-v1"
-      ]
-    },
-    {
       "method": "POST",
-      "module": "api.endpoints.control_plane",
-      "name": "create_project",
-      "path": "/api/v1/control-plane/projects",
+      "module": "api.endpoints.requirements_traceability",
+      "name": "create_requirement_traceability",
+      "path": "/api/v1/control-plane/requirement-traceability",
       "tags": [
         "control-plane-v1"
       ]
@@ -507,27 +516,9 @@
     },
     {
       "method": "POST",
-      "module": "api.endpoints.requirements_traceability",
-      "name": "create_requirement_traceability",
-      "path": "/api/v1/control-plane/requirement-traceability",
-      "tags": [
-        "control-plane-v1"
-      ]
-    },
-    {
-      "method": "POST",
       "module": "api.endpoints.decisions",
-      "name": "resolve_decision",
-      "path": "/api/v1/decisions/{decision_id}/resolve",
-      "tags": [
-        "decisions"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.decisions",
-      "name": "get_decision",
-      "path": "/api/v1/decisions/{decision_id}",
+      "name": "create_decision",
+      "path": "/api/v1/decisions",
       "tags": [
         "decisions"
       ]
@@ -542,91 +533,28 @@
       ]
     },
     {
-      "method": "POST",
+      "method": "GET",
       "module": "api.endpoints.decisions",
-      "name": "create_decision",
-      "path": "/api/v1/decisions",
+      "name": "get_decision",
+      "path": "/api/v1/decisions/{decision_id}",
       "tags": [
         "decisions"
       ]
     },
     {
       "method": "POST",
-      "module": "api.endpoints.execution",
-      "name": "advance_execution",
-      "path": "/api/v1/execution/{workflow_id}/advance",
+      "module": "api.endpoints.decisions",
+      "name": "resolve_decision",
+      "path": "/api/v1/decisions/{decision_id}/resolve",
       "tags": [
-        "execution"
+        "decisions"
       ]
     },
     {
       "method": "GET",
       "module": "api.endpoints.execution_overview",
-      "name": "get_execution_correlation",
-      "path": "/api/v1/execution/{workflow_id}/correlation",
-      "tags": [
-        "execution"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.execution",
-      "name": "decide_execution_gate",
-      "path": "/api/v1/execution/{workflow_id}/gates/decide",
-      "tags": [
-        "execution"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.execution",
-      "name": "retry_execution_gate",
-      "path": "/api/v1/execution/{workflow_id}/gates/retry",
-      "tags": [
-        "execution"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.execution",
-      "name": "rework_execution_gate",
-      "path": "/api/v1/execution/{workflow_id}/gates/rework",
-      "tags": [
-        "execution"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.execution",
-      "name": "list_execution_gates",
-      "path": "/api/v1/execution/{workflow_id}/gates",
-      "tags": [
-        "execution"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.execution",
-      "name": "list_implementation_proposals",
-      "path": "/api/v1/execution/{workflow_id}/proposals",
-      "tags": [
-        "execution"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.execution",
-      "name": "create_implementation_proposal",
-      "path": "/api/v1/execution/{workflow_id}/proposals",
-      "tags": [
-        "execution"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.execution",
-      "name": "get_execution",
-      "path": "/api/v1/execution/{workflow_id}",
+      "name": "list_executions",
+      "path": "/api/v1/execution",
       "tags": [
         "execution"
       ]
@@ -712,9 +640,81 @@
     },
     {
       "method": "GET",
+      "module": "api.endpoints.execution",
+      "name": "get_execution",
+      "path": "/api/v1/execution/{workflow_id}",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.execution",
+      "name": "advance_execution",
+      "path": "/api/v1/execution/{workflow_id}/advance",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "GET",
       "module": "api.endpoints.execution_overview",
-      "name": "list_executions",
-      "path": "/api/v1/execution",
+      "name": "get_execution_correlation",
+      "path": "/api/v1/execution/{workflow_id}/correlation",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.execution",
+      "name": "list_execution_gates",
+      "path": "/api/v1/execution/{workflow_id}/gates",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.execution",
+      "name": "decide_execution_gate",
+      "path": "/api/v1/execution/{workflow_id}/gates/decide",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.execution",
+      "name": "retry_execution_gate",
+      "path": "/api/v1/execution/{workflow_id}/gates/retry",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.execution",
+      "name": "rework_execution_gate",
+      "path": "/api/v1/execution/{workflow_id}/gates/rework",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.execution",
+      "name": "list_implementation_proposals",
+      "path": "/api/v1/execution/{workflow_id}/proposals",
+      "tags": [
+        "execution"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.execution",
+      "name": "create_implementation_proposal",
+      "path": "/api/v1/execution/{workflow_id}/proposals",
       "tags": [
         "execution"
       ]
@@ -740,15 +740,6 @@
     {
       "method": "POST",
       "module": "api.endpoints.factory_runs",
-      "name": "finish_command",
-      "path": "/api/v1/factory/organizations/{organization_id}/commands/{command_id}/finish",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.factory_runs",
       "name": "abandon_commands",
       "path": "/api/v1/factory/organizations/{organization_id}/commands/abandon",
       "tags": [
@@ -767,8 +758,8 @@
     {
       "method": "POST",
       "module": "api.endpoints.factory_runs",
-      "name": "create_repair_assignment",
-      "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}/repair-assignments",
+      "name": "finish_command",
+      "path": "/api/v1/factory/organizations/{organization_id}/commands/{command_id}/finish",
       "tags": [
         "factory_runs"
       ]
@@ -778,6 +769,15 @@
       "module": "api.endpoints.factory_runs",
       "name": "get_diagnosis",
       "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "create_repair_assignment",
+      "path": "/api/v1/factory/organizations/{organization_id}/diagnoses/{diagnosis_id}/repair-assignments",
       "tags": [
         "factory_runs"
       ]
@@ -801,6 +801,15 @@
       ]
     },
     {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_factories",
+      "path": "/api/v1/factory/organizations/{organization_id}/factories",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
       "method": "PUT",
       "module": "api.endpoints.factory_runs",
       "name": "save_factory",
@@ -812,8 +821,8 @@
     {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
-      "name": "list_factories",
-      "path": "/api/v1/factory/organizations/{organization_id}/factories",
+      "name": "get_forgejo_pr_status",
+      "path": "/api/v1/factory/organizations/{organization_id}/forgejo/pr-status",
       "tags": [
         "factory_runs"
       ]
@@ -821,8 +830,8 @@
     {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
-      "name": "get_forgejo_pr_status",
-      "path": "/api/v1/factory/organizations/{organization_id}/forgejo/pr-status",
+      "name": "get_incident",
+      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}",
       "tags": [
         "factory_runs"
       ]
@@ -857,8 +866,35 @@
     {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
-      "name": "get_incident",
-      "path": "/api/v1/factory/organizations/{organization_id}/incidents/{incident_id}",
+      "name": "list_milestones",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "create_milestone",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_milestone",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.factory_runs",
+      "name": "put_milestone",
+      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
       "tags": [
         "factory_runs"
       ]
@@ -938,42 +974,6 @@
     {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
-      "name": "get_milestone",
-      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "PUT",
-      "module": "api.endpoints.factory_runs",
-      "name": "put_milestone",
-      "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.factory_runs",
-      "name": "list_milestones",
-      "path": "/api/v1/factory/organizations/{organization_id}/milestones",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.factory_runs",
-      "name": "create_milestone",
-      "path": "/api/v1/factory/organizations/{organization_id}/milestones",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.factory_runs",
       "name": "pipeline_for_worker",
       "path": "/api/v1/factory/organizations/{organization_id}/pipelines/{workflow_id}",
       "tags": [
@@ -981,10 +981,10 @@
       ]
     },
     {
-      "method": "POST",
+      "method": "GET",
       "module": "api.endpoints.factory_runs",
-      "name": "decide_change_request",
-      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests/{request_id}/decide",
+      "name": "list_factory_projects",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects",
       "tags": [
         "factory_runs"
       ]
@@ -1008,10 +1008,55 @@
       ]
     },
     {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "decide_change_request",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests/{request_id}/decide",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
       "method": "PUT",
       "module": "api.endpoints.factory_runs",
       "name": "assign_project_factory",
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/factory",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "list_requirement_versions",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.factory_runs",
+      "name": "create_requirement_draft",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.factory_runs",
+      "name": "get_requirement_version",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}",
+      "tags": [
+        "factory_runs"
+      ]
+    },
+    {
+      "method": "PUT",
+      "module": "api.endpoints.factory_runs",
+      "name": "edit_requirement_draft",
+      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}",
       "tags": [
         "factory_runs"
       ]
@@ -1055,44 +1100,8 @@
     {
       "method": "GET",
       "module": "api.endpoints.factory_runs",
-      "name": "get_requirement_version",
-      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "PUT",
-      "module": "api.endpoints.factory_runs",
-      "name": "edit_requirement_draft",
-      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.factory_runs",
-      "name": "list_requirement_versions",
-      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.factory_runs",
-      "name": "create_requirement_draft",
-      "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.factory_runs",
-      "name": "list_factory_projects",
-      "path": "/api/v1/factory/organizations/{organization_id}/projects",
+      "name": "get_repair_assignment",
+      "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}",
       "tags": [
         "factory_runs"
       ]
@@ -1102,15 +1111,6 @@
       "module": "api.endpoints.factory_runs",
       "name": "verify_repair_assignment",
       "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}/verification",
-      "tags": [
-        "factory_runs"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.factory_runs",
-      "name": "get_repair_assignment",
-      "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}",
       "tags": [
         "factory_runs"
       ]
@@ -1287,19 +1287,19 @@
       ]
     },
     {
-      "method": "GET",
+      "method": "POST",
       "module": "api.endpoints.pipeline_gates",
-      "name": "list_gates",
-      "path": "/api/v1/pipeline-gates/{workflow_id}",
+      "name": "approve_gate",
+      "path": "/api/v1/pipeline-gates/approve",
       "tags": [
         "pipeline_gates"
       ]
     },
     {
-      "method": "POST",
+      "method": "GET",
       "module": "api.endpoints.pipeline_gates",
-      "name": "approve_gate",
-      "path": "/api/v1/pipeline-gates/approve",
+      "name": "list_gates",
+      "path": "/api/v1/pipeline-gates/{workflow_id}",
       "tags": [
         "pipeline_gates"
       ]
@@ -1350,19 +1350,19 @@
       ]
     },
     {
-      "method": "GET",
+      "method": "POST",
       "module": "api.endpoints.swarm",
-      "name": "project_status",
-      "path": "/api/v1/swarm/projects/{project_id}",
+      "name": "start_project",
+      "path": "/api/v1/swarm/projects",
       "tags": [
         "swarm"
       ]
     },
     {
-      "method": "POST",
+      "method": "GET",
       "module": "api.endpoints.swarm",
-      "name": "start_project",
-      "path": "/api/v1/swarm/projects",
+      "name": "project_status",
+      "path": "/api/v1/swarm/projects/{project_id}",
       "tags": [
         "swarm"
       ]
@@ -1422,8 +1422,8 @@
     {
       "method": "GET",
       "module": "api.main",
-      "name": "health_ready",
-      "path": "/health/ready",
+      "name": "health",
+      "path": "/health",
       "tags": [
         "system"
       ]
@@ -1431,8 +1431,8 @@
     {
       "method": "GET",
       "module": "api.main",
-      "name": "health",
-      "path": "/health",
+      "name": "health_ready",
+      "path": "/health/ready",
       "tags": [
         "system"
       ]
@@ -1453,6 +1453,33 @@
       "path": "/implementation-agent/proposals",
       "tags": [
         "implementation-agent"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.pipeline",
+      "name": "list_pipelines",
+      "path": "/pipeline/",
+      "tags": [
+        "pipeline"
+      ]
+    },
+    {
+      "method": "POST",
+      "module": "api.endpoints.pipeline",
+      "name": "start_pipeline",
+      "path": "/pipeline/start",
+      "tags": [
+        "pipeline"
+      ]
+    },
+    {
+      "method": "GET",
+      "module": "api.endpoints.pipeline",
+      "name": "get_pipeline_status",
+      "path": "/pipeline/{workflow_id}",
+      "tags": [
+        "pipeline"
       ]
     },
     {
@@ -1484,33 +1511,6 @@
     },
     {
       "method": "GET",
-      "module": "api.endpoints.pipeline",
-      "name": "get_pipeline_status",
-      "path": "/pipeline/{workflow_id}",
-      "tags": [
-        "pipeline"
-      ]
-    },
-    {
-      "method": "GET",
-      "module": "api.endpoints.pipeline",
-      "name": "list_pipelines",
-      "path": "/pipeline/",
-      "tags": [
-        "pipeline"
-      ]
-    },
-    {
-      "method": "POST",
-      "module": "api.endpoints.pipeline",
-      "name": "start_pipeline",
-      "path": "/pipeline/start",
-      "tags": [
-        "pipeline"
-      ]
-    },
-    {
-      "method": "GET",
       "module": "api.main",
       "name": "protected_route",
       "path": "/protected",
@@ -1521,8 +1521,8 @@
     {
       "method": "POST",
       "module": "api.endpoints.workflows",
-      "name": "transition_workflow",
-      "path": "/workflows/{workflow_id}/transition",
+      "name": "create_workflow",
+      "path": "/workflows/",
       "tags": [
         "workflows"
       ]
@@ -1539,8 +1539,8 @@
     {
       "method": "POST",
       "module": "api.endpoints.workflows",
-      "name": "create_workflow",
-      "path": "/workflows/",
+      "name": "transition_workflow",
+      "path": "/workflows/{workflow_id}/transition",
       "tags": [
         "workflows"
       ]
