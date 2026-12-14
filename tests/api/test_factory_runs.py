@@ -1431,6 +1431,5 @@ def test_passed_receipt_rejects_nonzero_exit_or_mutated_candidate(setup):
         {"milestone_id": "M1", "status": "running", "packages": {}}
     )
     nonzero = _manifest("bad-exit", "bad-exit-receipt", "passed", 1)
-    assert api.call(
-        "POST", "/execution-receipts", json_body=nonzero
-    )["detail"] == "a passed execution receipt requires exit code 0 and an unchanged candidate"
+    with pytest.raises(FactoryApiError, match="422"):
+        api.record_execution_receipt(nonzero)
