@@ -203,7 +203,12 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
     register(client)
     api = worker(client)
     ApiMilestoneStore(api).create(
-        {"milestone_id": "M1", "status": "running", "packages": {}}
+        {
+            "milestone_id": "M1",
+            "status": "running",
+            "packages": {},
+            "workflow_id": "workflow-001",
+        }
     )
     manifest = {
         "schema_version": 1,
@@ -234,6 +239,7 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
     }
     saved = api.record_execution_receipt(manifest)
     assert saved["recorded_by"] == "factory-athos@athos"
+    assert saved["workflow_id"] == "workflow-001"
     assert saved["manifest"] == manifest
     assert len(saved["manifest_sha256"]) == 64
 
@@ -252,6 +258,27 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
     )
     assert listed.status_code == 200
     assert [r["receipt_id"] for r in listed.json()["receipts"]] == ["receipt-001"]
+
+    # A failed receipt inherits the same persisted workflow edge, and the
+    # workflow projection returns only records from this organization.
+    failed = {
+        **manifest,
+        "receipt_id": "receipt-failed",
+        "execution_id": "execution-failed",
+        "status": "failed",
+        "exit_code": 1,
+    }
+    api.record_execution_receipt(failed)
+    workflow_evidence = client.get(
+        f"{base()}/workflows/workflow-001/execution-evidence", headers=member
+    )
+    assert workflow_evidence.status_code == 200
+    assert [r["receipt_id"] for r in workflow_evidence.json()["receipts"]] == [
+        "receipt-001",
+        "receipt-failed",
+    ]
+    assert len(workflow_evidence.json()["incidents"]) == 1
+    assert workflow_evidence.json()["incidents"][0]["workflow_id"] == "workflow-001"
 
     # A real receipt in org-b must remain invisible to org-a.
     register(client, org="org-b", token="token-bob", service="factory-bob")
