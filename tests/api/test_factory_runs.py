@@ -280,16 +280,6 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
     assert len(workflow_evidence.json()["incidents"]) == 1
     assert workflow_evidence.json()["incidents"][0]["workflow_id"] == "workflow-001"
 
-    # The same workflow identifier in another tenant remains isolated.
-    other_workflow = client.get(
-        f"{base('org-b')}/workflows/workflow-001/execution-evidence",
-        headers={"Authorization": "Bearer token-bob"},
-    )
-    assert other_workflow.status_code == 200
-    assert [r["receipt_id"] for r in other_workflow.json()["receipts"]] == [
-        "receipt-org-b"
-    ]
-
     # A real receipt in org-b must remain invisible to org-a.
     register(client, org="org-b", token="token-bob", service="factory-bob")
     other_api = worker(client, org="org-b", service="factory-bob")
@@ -301,13 +291,24 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
             "workflow_id": "workflow-001",
         }
     )
-        other_manifest = {
+    other_manifest = {
         **manifest,
         "receipt_id": "receipt-org-b",
         "execution_id": "execution-org-b",
         "milestone_id": "M1",
     }
     other_api.record_execution_receipt(other_manifest)
+
+    # The same workflow identifier in another tenant remains isolated.
+    other_workflow = client.get(
+        f"{base('org-b')}/workflows/workflow-001/execution-evidence",
+        headers={"Authorization": "Bearer token-bob"},
+    )
+    assert other_workflow.status_code == 200
+    assert [r["receipt_id"] for r in other_workflow.json()["receipts"]] == [
+        "receipt-org-b"
+    ]
+
     stranger = {"Authorization": "Bearer token-bob"}
     assert client.get(
         f"{base('org-b')}/milestones/M1/execution-receipts", headers=stranger
