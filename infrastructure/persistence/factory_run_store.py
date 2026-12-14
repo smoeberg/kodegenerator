@@ -566,9 +566,10 @@ class FactoryRunStore:
             if (
                 existing.receipt_id != document["receipt_id"]
                 or existing.receipt_manifest_sha256 != manifest_sha256
+                or existing.workflow_id != workflow_id
             ):
                 raise FactoryRunConflict(
-                    "execution id already has a different incident"
+                    "execution id already has a different incident or workflow edge"
                 )
             return cls._incident(existing, [])
         now = _now()
