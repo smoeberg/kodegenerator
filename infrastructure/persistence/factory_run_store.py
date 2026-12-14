@@ -1004,6 +1004,19 @@ class FactoryRunStore:
                 raise FactoryRunError(
                     f"repair assignment is already {row.status!r}"
                 )
+            # Lifecycle conflicts take precedence over evidence validation:
+            # a closed incident cannot be reopened by presenting any receipt.
+            incident = session.get(
+                FactoryIncidentModel,
+                (organization_id, row.incident_id),
+                with_for_update=True,
+            )
+            if incident is None:
+                raise FactoryRunNotFound(f"no incident {row.incident_id}")
+            if (incident.status, "resolved") not in INCIDENT_TRANSITIONS:
+                raise FactoryRunConflict(
+                    f"incident is already {incident.status!r}"
+                )
             receipt_row = session.get(
                 FactoryExecutionReceiptModel,
                 (organization_id, evidence_receipt_id),
@@ -1058,17 +1071,6 @@ class FactoryRunStore:
             # incident in the same transaction - the board's verification
             # decision is the only thing that closes it, and the move is
             # audited in the incident's append-only transition log.
-            incident = session.get(
-                FactoryIncidentModel,
-                (organization_id, row.incident_id),
-                with_for_update=True,
-            )
-            if incident is None:
-                raise FactoryRunNotFound(f"no incident {row.incident_id}")
-            if (incident.status, "resolved") not in INCIDENT_TRANSITIONS:
-                raise FactoryRunConflict(
-                    f"incident is already {incident.status!r}"
-                )
             from_status = incident.status
             incident.status = "resolved"
             incident.lifecycle_version += 1
