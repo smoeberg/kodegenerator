@@ -1433,3 +1433,9 @@ def test_passed_receipt_rejects_nonzero_exit_or_mutated_candidate(setup):
     nonzero = _manifest("bad-exit", "bad-exit-receipt", "passed", 1)
     with pytest.raises(FactoryApiError, match="422"):
         api.record_execution_receipt(nonzero)
+
+    mutated = _manifest("mutated-candidate", "mutated-receipt", "passed", 0)
+    mutated["candidate"]["tree_sha_after"] = "d" * 40
+    mutated["candidate"]["unchanged"] = False
+    with pytest.raises(FactoryApiError, match="422"):
+        api.record_execution_receipt(mutated)
