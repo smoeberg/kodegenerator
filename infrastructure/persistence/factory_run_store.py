@@ -396,13 +396,23 @@ class FactoryRunStore:
         now = _now()
         with self._sessions() as session, session.begin():
             apply_tenant_context(session, organization_id)
-            if session.get(
+            milestone_row = session.get(
                 FactoryMilestoneModel,
                 (organization_id, document["milestone_id"]),
-            ) is None:
+            )
+            if milestone_row is None:
                 raise FactoryRunNotFound(
                     f"no milestone {document['milestone_id']} for execution receipt"
                 )
+            workflow_id = milestone_row.state.get("workflow_id")
+            if workflow_id is not None and (
+                not isinstance(workflow_id, str)
+                or not workflow_id
+                or workflow_id != workflow_id.strip()
+                or len(workflow_id) > 128
+                or any(character.isspace() for character in workflow_id)
+            ):
+                raise FactoryRunError("milestone has an invalid workflow_id")
             existing = session.scalar(
                 select(FactoryExecutionReceiptModel).where(
                     FactoryExecutionReceiptModel.organization_id == organization_id,
@@ -412,8 +422,13 @@ class FactoryRunStore:
             if existing is not None:
                 if existing.manifest_sha256 != manifest_sha256:
                     raise FactoryRunConflict("execution id already has a different receipt")
+                if existing.workflow_id != workflow_id:
+                    raise FactoryRunConflict(
+                        "execution receipt workflow edge differs from milestone state"
+                    )
                 self._register_incident(
-                    session, organization_id, recorded_by, document, manifest_sha256
+                    session, organization_id, recorded_by, document,
+                    manifest_sha256, workflow_id
                 )
                 return self._execution_receipt(existing)
             row = FactoryExecutionReceiptModel(
@@ -421,6 +436,7 @@ class FactoryRunStore:
                 receipt_id=document["receipt_id"],
                 execution_id=document["execution_id"],
                 milestone_id=document["milestone_id"],
+                workflow_id=workflow_id,
                 recorded_by=recorded_by[:128],
                 recorded_at=now,
                 manifest_sha256=manifest_sha256,
@@ -432,7 +448,8 @@ class FactoryRunStore:
             except IntegrityError as exc:
                 raise FactoryRunConflict("execution receipt already exists") from exc
             self._register_incident(
-                session, organization_id, recorded_by, document, manifest_sha256
+                session, organization_id, recorded_by, document,
+                manifest_sha256, workflow_id
             )
             return self._execution_receipt(row)
 
@@ -442,6 +459,7 @@ class FactoryRunStore:
             "receipt_id": row.receipt_id,
             "execution_id": row.execution_id,
             "milestone_id": row.milestone_id,
+            "workflow_id": row.workflow_id,
             "recorded_by": row.recorded_by,
             "recorded_at": _iso(row.recorded_at),
             "manifest_sha256": row.manifest_sha256,
@@ -464,6 +482,42 @@ class FactoryRunStore:
                 .limit(limit)
             ).all()
             return [self._execution_receipt(row) for row in rows]
+
+    def list_workflow_execution_evidence(
+        self, organization_id: str, workflow_id: str, *, limit: int = 200
+    ) -> dict[str, Any]:
+        """Read receipts and incidents carrying this persisted workflow edge.
+
+        The workflow identifier is never inferred from a milestone name or
+        caller-supplied receipt field; it is copied from the tenant-scoped
+        milestone state when the immutable receipt is first recorded.
+        """
+        limit = max(1, min(int(limit), 500))
+        with self._sessions() as session:
+            apply_tenant_context(session, organization_id)
+            receipts = session.scalars(
+                select(FactoryExecutionReceiptModel)
+                .where(
+                    FactoryExecutionReceiptModel.organization_id == organization_id,
+                    FactoryExecutionReceiptModel.workflow_id == workflow_id,
+                )
+                .order_by(FactoryExecutionReceiptModel.recorded_at)
+                .limit(limit)
+            ).all()
+            incidents = session.scalars(
+                select(FactoryIncidentModel)
+                .where(
+                    FactoryIncidentModel.organization_id == organization_id,
+                    FactoryIncidentModel.workflow_id == workflow_id,
+                )
+                .order_by(FactoryIncidentModel.registered_at)
+                .limit(limit)
+            ).all()
+            return {
+                "workflow_id": workflow_id,
+                "receipts": [self._execution_receipt(row) for row in receipts],
+                "incidents": [self._incident(row, []) for row in incidents],
+            }
 
     # ---------------------------------------------------------------- #
     # Incidents (GAP-343 slice: #353)
@@ -490,6 +544,7 @@ class FactoryRunStore:
         registered_by: str,
         document: Mapping[str, Any],
         manifest_sha256: str,
+        workflow_id: str | None,
     ) -> dict[str, Any] | None:
         """Register one incident for a failed receipt, idempotently.
 
@@ -524,6 +579,7 @@ class FactoryRunStore:
             execution_id=document["execution_id"],
             receipt_id=document["receipt_id"],
             milestone_id=document["milestone_id"],
+            workflow_id=workflow_id,
             receipt_manifest_sha256=manifest_sha256,
             candidate_commit_sha=candidate["commit_sha"],
             candidate_tree_sha=candidate["tree_sha"],
@@ -566,6 +622,7 @@ class FactoryRunStore:
             "execution_id": row.execution_id,
             "receipt_id": row.receipt_id,
             "milestone_id": row.milestone_id,
+            "workflow_id": row.workflow_id,
             "receipt_manifest_sha256": row.receipt_manifest_sha256,
             "candidate_commit_sha": row.candidate_commit_sha,
             "candidate_tree_sha": row.candidate_tree_sha,
