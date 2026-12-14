@@ -278,7 +278,9 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
         "receipt-failed",
     ]
     assert len(workflow_evidence.json()["incidents"]) == 1
-    assert workflow_evidence.json()["incidents"][0]["workflow_id"] == "workflow-001"
+    assert (
+        workflow_evidence.json()["incidents"][0]["workflow_id"] == "workflow-001"
+    )
 
     # A real receipt in org-b must remain invisible to org-a.
     register(client, org="org-b", token="token-bob", service="factory-bob")
