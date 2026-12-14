@@ -1,6 +1,6 @@
-"""Bind repair verification to the failed candidate tree.
+""""Bind repair verification to the failed candidate tree.
 
-Revision ID: 050_repair_candidate_tree_binding
+Revision ID: 050_repair_candidate_tree
 Revises: 049_agent_log_workflow_edge
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "050_repair_candidate_tree_binding"
+revision = "050_repair_candidate_tree"
 down_revision = "049_agent_log_workflow_edge"
 branch_labels = None
 depends_on = None
