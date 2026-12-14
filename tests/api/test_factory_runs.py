@@ -280,13 +280,28 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
     assert len(workflow_evidence.json()["incidents"]) == 1
     assert workflow_evidence.json()["incidents"][0]["workflow_id"] == "workflow-001"
 
+    # The same workflow identifier in another tenant remains isolated.
+    other_workflow = client.get(
+        f"{base('org-b')}/workflows/workflow-001/execution-evidence",
+        headers={"Authorization": "Bearer token-bob"},
+    )
+    assert other_workflow.status_code == 200
+    assert [r["receipt_id"] for r in other_workflow.json()["receipts"]] == [
+        "receipt-org-b"
+    ]
+
     # A real receipt in org-b must remain invisible to org-a.
     register(client, org="org-b", token="token-bob", service="factory-bob")
     other_api = worker(client, org="org-b", service="factory-bob")
     ApiMilestoneStore(other_api).create(
-        {"milestone_id": "M1", "status": "running", "packages": {}}
+        {
+            "milestone_id": "M1",
+            "status": "running",
+            "packages": {},
+            "workflow_id": "workflow-001",
+        }
     )
-    other_manifest = {
+        other_manifest = {
         **manifest,
         "receipt_id": "receipt-org-b",
         "execution_id": "execution-org-b",
@@ -302,6 +317,14 @@ def test_execution_receipts_are_immutable_authenticated_and_tenant_scoped(setup)
         headers={"Authorization": "Bearer token-alice"},
     )
     assert denied.status_code == 403
+
+    # A caller cannot choose the workflow edge in the receipt payload.
+    spoofed = client.post(
+        f"{base()}/execution-receipts",
+        json={**manifest, "workflow_id": "workflow-forged"},
+        headers={"Authorization": f"Bearer {api._token}"},
+    )
+    assert spoofed.status_code == 422
 
     # An organization member cannot forge a receipt.
     forbidden = client.post(
