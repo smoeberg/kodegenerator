@@ -35,6 +35,16 @@ PASSED_RECEIPT = {
     "milestone_id": "m-1",
     "stage": "tests",
     "status": "passed",
+    "exit_code": 0,
+    "candidate": {
+        "commit_sha": "c" * 40,
+        "tree_sha": "d" * 40,
+        "commit_sha_after": "c" * 40,
+        "tree_sha_after": "d" * 40,
+        "working_tree_sha256_before": "e" * 64,
+        "working_tree_sha256_after": "e" * 64,
+        "unchanged": True,
+    },
 }
 
 
@@ -43,6 +53,7 @@ def _assignment(diagnosis: Diagnosis) -> "object":
         diagnosis,
         organization_id="org-1",
         failed_commit_sha="a" * 40,
+        failed_tree_sha="b" * 40,
         repair_producer="anthropic",
         verifier_producer="openai",
         created_by="worker-1",
@@ -107,6 +118,7 @@ def test_the_assignment_id_is_deterministic_and_idempotent() -> None:
     second = _assignment(diagnosis)
     assert first.assignment_id == second.assignment_id
     assert first.failed_commit_sha == "a" * 40
+    assert first.failed_tree_sha == "b" * 40
 
 
 def test_a_repairer_cannot_appoint_its_own_inspector() -> None:
@@ -116,6 +128,7 @@ def test_a_repairer_cannot_appoint_its_own_inspector() -> None:
             diagnosis,
             organization_id="org-1",
             failed_commit_sha="a" * 40,
+            failed_tree_sha="b" * 40,
             repair_producer="anthropic",
             verifier_producer="anthropic",
             created_by="worker-1",
@@ -189,3 +202,52 @@ def test_an_independent_verification_with_passing_evidence_succeeds() -> None:
     assert verification["verified_by"] == "auditor-1"
     assert verification["evidence_receipt_id"] == "rcp-2"
     assert verification["independence"]["verifier_is_not_repairer"] is True
+
+
+def test_verification_rejects_the_original_failed_candidate() -> None:
+    diagnosis = diagnose_incident(INCIDENT, exit_code=1)
+    assignment = _assignment(diagnosis)
+    stale = {
+        **PASSED_RECEIPT,
+        "candidate": {
+            **PASSED_RECEIPT["candidate"],
+            "commit_sha": "a" * 40,
+            "tree_sha": "b" * 40,
+            "commit_sha_after": "a" * 40,
+            "tree_sha_after": "b" * 40,
+        },
+    }
+    with pytest.raises(SelfRepairError, match="not bound to a repaired candidate"):
+        verify_repair_assignment(
+            assignment,
+            verifier_actor="auditor-1",
+            verifier_producer="openai",
+            evidence_receipt=stale,
+        )
+
+
+def test_verification_rejects_candidate_mutation_and_nonzero_exit() -> None:
+    diagnosis = diagnose_incident(INCIDENT, exit_code=1)
+    assignment = _assignment(diagnosis)
+    changed = {
+        **PASSED_RECEIPT,
+        "candidate": {
+            **PASSED_RECEIPT["candidate"],
+            "unchanged": False,
+            "commit_sha_after": "f" * 40,
+        },
+    }
+    with pytest.raises(SelfRepairError, match="changed during verification"):
+        verify_repair_assignment(
+            assignment,
+            verifier_actor="auditor-1",
+            verifier_producer="openai",
+            evidence_receipt=changed,
+        )
+    with pytest.raises(SelfRepairError, match="exit code 0"):
+        verify_repair_assignment(
+            assignment,
+            verifier_actor="auditor-1",
+            verifier_producer="openai",
+            evidence_receipt={**PASSED_RECEIPT, "exit_code": 1},
+        )
