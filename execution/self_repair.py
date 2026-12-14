@@ -102,6 +102,7 @@ class RepairAssignment:
     milestone_id: str
     stage: str
     failed_commit_sha: str
+    failed_tree_sha: str
     acceptance_tests: tuple[str, ...]
     repair_producer: str
     verifier_producer: str
@@ -116,6 +117,7 @@ class RepairAssignment:
             "milestone_id": self.milestone_id,
             "stage": self.stage,
             "failed_commit_sha": self.failed_commit_sha,
+            "failed_tree_sha": self.failed_tree_sha,
             "acceptance_tests": list(self.acceptance_tests),
             "repair_producer": self.repair_producer,
             "verifier_producer": self.verifier_producer,
@@ -207,6 +209,7 @@ def build_repair_assignment(
     *,
     organization_id: str,
     failed_commit_sha: str,
+    failed_tree_sha: str,
     repair_producer: str,
     verifier_producer: str,
     created_by: str,
@@ -223,6 +226,9 @@ def build_repair_assignment(
             f"{diagnosis.action.value} is not an automatic repair: "
             "the operator or the board owns it"
         )
+    for name, value in (("failed_commit_sha", failed_commit_sha), ("failed_tree_sha", failed_tree_sha)):
+        if not isinstance(value, str) or len(value) != 40 or any(ch not in "0123456789abcdef" for ch in value):
+            raise SelfRepairError(f"{name} must be a Git SHA")
     if not repair_producer or not verifier_producer:
         raise SelfRepairError("both the repairer and the verifier need a producer")
     if repair_producer == verifier_producer:
@@ -235,6 +241,8 @@ def build_repair_assignment(
             "organization_id": organization_id,
             "incident_id": diagnosis.incident_id,
             "diagnosis_sha256": diagnosis.diagnosis_sha256,
+            "failed_commit_sha": failed_commit_sha,
+            "failed_tree_sha": failed_tree_sha,
             "repair_producer": repair_producer,
             "verifier_producer": verifier_producer,
         }
@@ -247,6 +255,7 @@ def build_repair_assignment(
         milestone_id=diagnosis.milestone_id,
         stage=diagnosis.stage,
         failed_commit_sha=failed_commit_sha,
+        failed_tree_sha=failed_tree_sha,
         acceptance_tests=diagnosis.acceptance_tests,
         repair_producer=repair_producer,
         verifier_producer=verifier_producer,
@@ -280,6 +289,25 @@ def verify_repair_assignment(
             "the verification must come from the appointed independent producer"
         )
     receipt_status = evidence_receipt.get("status")
+    if receipt_status == "passed" and evidence_receipt.get("exit_code") != 0:
+        raise SelfRepairError("a passed verification receipt must have exit code 0")
+    candidate = evidence_receipt.get("candidate")
+    if not isinstance(candidate, Mapping):
+        raise SelfRepairError("verification receipt has no candidate binding")
+    commit_sha = candidate.get("commit_sha")
+    tree_sha = candidate.get("tree_sha")
+    commit_sha_after = candidate.get("commit_sha_after")
+    tree_sha_after = candidate.get("tree_sha_after")
+    working_before = candidate.get("working_tree_sha256_before")
+    working_after = candidate.get("working_tree_sha256_after")
+    if any(not isinstance(value, str) or len(value) != 40 or any(ch not in "0123456789abcdef" for ch in value) for value in (commit_sha, tree_sha, commit_sha_after, tree_sha_after)):
+        raise SelfRepairError("verification receipt has invalid candidate SHAs")
+    if any(not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value) for value in (working_before, working_after)):
+        raise SelfRepairError("verification receipt has invalid working-tree digests")
+    if candidate.get("unchanged") is not True or commit_sha != commit_sha_after or tree_sha != tree_sha_after or working_before != working_after:
+        raise SelfRepairError("candidate changed during verification")
+    if commit_sha == assignment.failed_commit_sha or tree_sha == assignment.failed_tree_sha:
+        raise SelfRepairError("verification receipt is not bound to a repaired candidate")
     receipt_stage = evidence_receipt.get("stage")
     if receipt_status != "passed":
         raise SelfRepairError(
