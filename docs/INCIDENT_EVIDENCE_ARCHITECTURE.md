@@ -517,49 +517,63 @@ The explicit `off` mode is available for development/tests and runs the command 
 
 A provenance limitation is visible in the current adapter boundary: `run_isolated` creates an `ExecutionSecurityContext` with the fixed values `organization_id="dor-factory"`, `principal_id="dor-factory"` and `actor_id="fact_check"`. This may be an internal sandbox identity rather than the authenticated tenant/worker identity, but the result does not carry a separate verified caller identity or candidate binding. The incident/evidence layer must preserve the real worker principal and organization from the outer authenticated execution context; it must not infer them from this sandbox context.
 
-### 17.3 Updated evidence assessment
+### 17.3 Updated evidence assessment — superseded by current implementation
 
-The active first-run path is not evidence-free. It already has:
+The original finding above is now partly superseded by the implementation already present on the assessed main:
 
-- an authenticated worker identity at the API boundary;
-- tenant-scoped milestone state and event persistence when using the registered worker backend;
-- a candidate/worktree head SHA in the milestone flow;
-- isolated test execution with command, exit code, output and sandbox identity;
-- a persisted final review containing the suite result.
+- `MilestoneRunner._run_suite_with_receipt()` creates a unique execution and receipt ID.
+- It captures commit SHA, tree SHA and working-tree digests before and after the suite; a mutation forces the result to failed.
+- The manifest records runner/sandbox identity, argv, start/end timestamps, timeout, status, exit code, output digest/byte count and ignored tests.
+- `execution.first_run.build_runner()` passes the registered backend's `receipt_recorder` into `MilestoneRunner`; it refuses to start if durable receipt persistence is unavailable.
+- `FactoryRunStore.append_execution_receipt()` validates and hashes the manifest, persists it in the existing tenant-scoped database, and creates a tenant-scoped incident for a failed receipt in the same transaction. If the receipt/incident transaction fails, the receipt is not accepted.
+- The external worker writes through the authenticated factory-worker API; the database records the authenticated caller in `recorded_by`.
 
-What is missing is a single typed, immutable execution receipt that binds those existing facts together. In particular, the current result is not a first-class record with a unique run ID, actual candidate tree digest, authenticated runner identity, normalized timeout/infrastructure outcome, output digest, evidence artifact reference and a P3-20 verification fingerprint.
+Therefore a durable, candidate-bound suite receipt and failed-receipt-to-incident path already exist. #343 must extend and harden this path, not recreate it.
 
-This refines the gap: #343 should not replace the current sandbox or duplicate milestone persistence. It should add a durable, candidate-bound evidence manifest at the boundary between `MilestoneRunner` and the existing factory persistence path, then connect that receipt to incident lifecycle and independent verification.
+Remaining evidence limitations:
+- The manifest uses a fixed runner identifier and does not carry a structured runner build/environment fingerprint.
+- Outcomes are normalized only to `passed` / `failed`; timeout, rejected execution and infrastructure failure are not distinct typed outcomes.
+- The manifest stores output digest and byte count, but not a separately addressable, retained evidence artifact with explicit redaction/retention metadata.
+- Receipts/incidents are milestone-keyed; they do not yet carry an authoritative persisted `workflow_id` edge into the pipeline correlation projection.
+- The receipt's `recorded_by` worker identity is persisted separately, but the selected verifier producer in the repair request is not yet cryptographically/authoritatively bound to the producer that executed the verification.
+
+The remaining design work is to close those gaps while preserving the existing runner, sandbox, receipt store and tenant boundary.
 
 
 ## 18. Concrete check-sandbox evidence and fail-closed findings (verified follow-up)
 
 Two implementation-level details in the active first-run test path need explicit treatment.
 
-### 18.1 Sandbox identity is dropped from sprint event data
+### 18.1 Sandbox identity projection — fixed before this assessment
 
-- `execution.check_sandbox.run_isolated()` returns the sandbox adapter identity in the result key `sandbox` (or `none` / `unavailable` for the corresponding modes).
-- `execution.milestone.MilestoneRunner.run_sprint()` emits `suite_finished` with `isolation=suite.get("isolation")`.
-- The returned result uses `sandbox`, not `isolation`, so the emitted sprint event records `isolation: null` rather than the actual adapter identity.
+The current `execution/milestone.py` emits `suite_finished` with `sandbox=suite.get("sandbox")`, matching the key returned by `execution.check_sandbox.run_isolated()`. The earlier `isolation` / `sandbox` key-mismatch finding is stale and is not an outstanding defect on the assessed main.
 
-The suite result dictionary itself may still contain the `sandbox` key, and the final `finish()` review stores the suite dictionary. This finding is specifically about the sprint event's evidence projection; it should not be generalized into a claim that every copy of the sandbox identity is lost.
+The regression surface should remain covered when this event contract changes, but this specific mismatch must not be carried forward as an open #343 task.
 
-Required regression test: run a sprint with a known sandbox adapter identity and assert that the durable `suite_finished` event contains that exact identity. Also test `none` and `unavailable` outcomes explicitly.
+### 18.2 Explicit sandbox bypass — function-level guard is now present
 
-### 18.2 Explicit sandbox bypass is not restricted in the inspected function
+The current `execution.check_sandbox.sandbox_mode()` rejects `DOR_CHECK_SANDBOX=off` unless `DOR_ENV` is explicitly one of `development`, `dev`, `test` or `testing`. Production, staging, unset and unrecognized environments are rejected at the function boundary.
 
-`execution.check_sandbox.sandbox_mode()` defaults to `required` and accepts only `required` or `off`. The module documentation describes `off` as development/test-only, but the inspected implementation does not itself verify that the current DOR environment or runtime role is development/test before allowing `off`.
+`tests/execution/test_check_sandbox.py` covers the explicit test-mode allowance and rejects production, staging and unset environments. The old finding that the bypass was unrestricted is therefore stale on the assessed main.
 
-This does not prove that deployment configuration never prevents the setting from being used in production. It does mean that the restriction is not enforced at this function boundary and must be demonstrated elsewhere before the design can call the sandbox unconditionally fail-closed.
-
-Required security action before implementation approval:
-- enforce `off` only when an explicit non-production environment is established by trusted runtime configuration;
-- reject `off` in production even if the environment variable is set;
-- test production-role and production-environment combinations, including malformed and empty values;
-- include the effective sandbox mode in the durable execution receipt and in the evidence gate.
-
-Until that guard is proven, the accurate statement is: **the default mode fails closed when Bubblewrap is unavailable, but an explicit configuration mode bypasses Bubblewrap and is not restricted by the inspected module itself.**
+Still required for #343/F4 is deployment-level evidence that production configuration cannot set a development `DOR_ENV` accidentally, and that the effective mode is visible in the persisted execution receipt. The current receipt records the sandbox adapter identifier (or `none` / `unavailable`), which is useful evidence; host certification remains separate.
 
 ### 18.3 Priority
 
 These findings do not authorize a runtime patch under this documentation-only PR. They should become separate, scoped implementation tasks after the architecture is approved. The sandbox-mode restriction is a security blocker; the event-key mismatch is an evidence-integrity/observability defect.
+
+
+## 19. Candidate-bound repair verification hardening (PR #421)
+
+The code review found a concrete acceptance gap in the existing self-repair chain: a recorded passing receipt was checked for tenant (by lookup), milestone and stage, but not against the candidate that originally failed. Consequently, a passing receipt for the original failed commit/tree could be presented as evidence that a repair had succeeded. A passing status also was not required to agree with exit code zero and an unchanged worktree.
+
+PR #421 closes this narrow gap:
+
+- Repair assignments persist both the failed commit SHA and failed tree SHA; migration 050 backfills the tree SHA from the linked incident for existing assignments.
+- A verification receipt must have status \`passed\`, exit code 0, and a valid candidate binding.
+- The candidate commit, tree and working-tree digests must be unchanged throughout verification.
+- Both the commit and tree must differ from the failed candidate.
+- A receipt claiming \`passed\` is rejected at ingestion if its exit code is non-zero or its candidate changed during execution.
+- Tests cover stale original-candidate evidence, changed candidate during verification, non-zero exit and a successful changed-candidate receipt through the API.
+
+This is one necessary hardening slice, not closure of #343. Remaining blockers include authoritative verifier-producer identity (the producer label is currently supplied in the admin request rather than proven from the execution identity), workflow correlation for the factory incident/receipt chain, durable redacted output artifact references, normalized infrastructure/timeout outcomes, and broader adversarial tests for replay, persistence failure and cross-source correlation. No automatic repair-agent code mutation is introduced by this PR.
