@@ -182,6 +182,15 @@ class RepairVerificationRequest(BaseModel):
     expected_version: int | None = Field(default=None, ge=1)
 
 
+class RepairCandidateRequest(BaseModel):
+    """The delivered repair's own candidate, recorded by the worker chain."""
+
+    model_config = ConfigDict(extra="forbid")
+    commit_sha: str = Field(pattern="^[0-9a-f]{40}$")
+    tree_sha: str = Field(pattern="^[0-9a-f]{40}$")
+    expected_version: int | None = Field(default=None, ge=1)
+
+
 # --------------------------------------------------------------------- #
 # Authentication
 # --------------------------------------------------------------------- #
@@ -743,6 +752,32 @@ def get_repair_assignment(
     """One controlled repair assignment with its verification state."""
     try:
         return store.get_repair_assignment(organization_id, assignment_id)
+    except FactoryRunError as exc:
+        raise _errors(exc) from exc
+
+
+@router.post("/repair-assignments/{assignment_id}/candidate")
+def record_repair_candidate(
+    organization_id: str,
+    assignment_id: str,
+    request: RepairCandidateRequest,
+    worker: Caller = Depends(_writer),
+    store: FactoryRunStore = Depends(get_factory_run_store),
+) -> dict[str, Any]:
+    """The worker chain records the delivered repair's own candidate.
+
+    One-shot and immutable; verification is refused until this is set
+    and refuses a receipt bound to any other candidate.
+    """
+    try:
+        return store.record_repair_candidate(
+            organization_id,
+            assignment_id,
+            worker.name,
+            repair_candidate_commit_sha=request.commit_sha,
+            repair_candidate_tree_sha=request.tree_sha,
+            expected_version=request.expected_version,
+        )
     except FactoryRunError as exc:
         raise _errors(exc) from exc
 

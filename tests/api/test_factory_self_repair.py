@@ -94,6 +94,37 @@ def register(client, org="org-a", token="token-alice", service="factory-athos"):
     )
 
 
+def worker_token(client, org="org-a", service="factory-athos") -> str:
+    """Sign in through the real worker-token endpoint for worker-only calls."""
+    response = client.post(
+        f"{base(org)}/worker-token",
+        json={
+            "service_id": service,
+            "instance_id": "athos",
+            "credential": CREDENTIAL,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["access_token"]
+
+
+def record_candidate(
+    client,
+    assignment_id: str,
+    *,
+    commit_sha: str = "d" * 40,
+    tree_sha: str = "e" * 40,
+) -> dict:
+    """The worker chain records the delivered repair's own candidate."""
+    response = client.post(
+        f"{base()}/repair-assignments/{assignment_id}/candidate",
+        json={"commit_sha": commit_sha, "tree_sha": tree_sha},
+        headers={"Authorization": f"Bearer {worker_token(client)}"},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def worker(client, org="org-a", service="factory-athos") -> FactoryApi:
     return FactoryApi(
         "http://testserver",
@@ -231,6 +262,12 @@ def test_the_chain_diagnoses_assigns_and_verifies_with_evidence(setup) -> None:
     )
     assert retried.json()["assignment_id"] == assignment["assignment_id"]
 
+    # The worker chain records the delivered repair's own candidate, once,
+    # before any verification is accepted.
+    recorded = record_candidate(client, assignment["assignment_id"])
+    assert recorded["repair_candidate_commit_sha"] == "d" * 40
+    assert recorded["lifecycle_version"] == 2
+
     # The verifier needs recorded, passing evidence from DOR itself.
     api.record_execution_receipt(_manifest("execution-002", "receipt-002", "passed", 0))
     wrong_producer = client.post(
@@ -251,7 +288,7 @@ def test_the_chain_diagnoses_assigns_and_verifies_with_evidence(setup) -> None:
     assert verified.status_code == 200
     verified_json = verified.json()
     assert verified_json["status"] == "verified"
-    assert verified_json["lifecycle_version"] == 2
+    assert verified_json["lifecycle_version"] == 3
     assert verified_json["verified_by"] == "alice"
     assert verified_json["evidence_receipt_id"] == "receipt-002"
 
@@ -414,7 +451,9 @@ def test_verification_evidence_is_stage_and_milestone_bound(setup) -> None:
     )
     assignment = assigned.json()
 
-    # A passing receipt for another stage is not evidence for this repair.
+    # The worker chain records the delivered candidate; a passing receipt
+    # for another stage is still not evidence for this repair.
+    record_candidate(client, assignment["assignment_id"])
     api.record_execution_receipt(
         _manifest("execution-002", "receipt-002", "passed", 0, stage="coder")
     )

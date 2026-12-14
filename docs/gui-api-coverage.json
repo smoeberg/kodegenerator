@@ -21,10 +21,10 @@
     }
   },
   "summary": {
-    "total": 171,
+    "total": 172,
     "covered": 109,
     "planned": 14,
-    "internal": 48
+    "internal": 49
   },
   "endpoints": [
     {
@@ -95,126 +95,126 @@
       "path": "/api/v1/bot-governance/allocations",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot allocation (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot allocation (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/allocations/{allocation_id}",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot allocation (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot allocation (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/connections",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot connections"
+      "capability": "Fabriksops\u00e6tning: Bot connections"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/connections",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot connections"
+      "capability": "Fabriksops\u00e6tning: Bot connections"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/connections/{connection_id}/disable",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot connections (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot connections (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/deployments",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot deployments"
+      "capability": "Fabriksops\u00e6tning: Bot deployments"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/deployments",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot deployments"
+      "capability": "Fabriksops\u00e6tning: Bot deployments"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/deployments/{deployment_id}/disable",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot deployments (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot deployments (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/profiles",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot profiles"
+      "capability": "Fabriksops\u00e6tning: Bot profiles"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/profiles",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot profiles"
+      "capability": "Fabriksops\u00e6tning: Bot profiles"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/profiles/{bot_profile_id}/activate",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot profile activation"
+      "capability": "Fabriksops\u00e6tning: Bot profile activation"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/profiles/{bot_profile_id}/disable",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot profiles (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot profiles (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/roles",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot roles (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot roles (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/roles",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot roles (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot roles (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-governance/templates",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot council templates (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot council templates (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-governance/templates",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot council templates (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot council templates (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "POST",
       "path": "/api/v1/bot-selections",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot selection (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot selection (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "GET",
       "path": "/api/v1/bot-selections/{run_id}",
       "surface": "internal",
       "status": "internal",
-      "capability": "Bot selection (ingen GUI; Fabriksopsætning er eneste indgang)"
+      "capability": "Bot selection (ingen GUI; Fabriksops\u00e6tning er eneste indgang)"
     },
     {
       "method": "POST",
@@ -291,14 +291,14 @@
       "path": "/api/v1/control-plane/organizations/{organization_id}/bot-provider-credentials/{connection_id}",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot provider credential status"
+      "capability": "Fabriksops\u00e6tning: Bot provider credential status"
     },
     {
       "method": "PUT",
       "path": "/api/v1/control-plane/organizations/{organization_id}/bot-provider-credentials/{connection_id}",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: Bot provider credential write"
+      "capability": "Fabriksops\u00e6tning: Bot provider credential write"
     },
     {
       "method": "GET",
@@ -676,7 +676,7 @@
       "path": "/api/v1/integrations/github/test",
       "surface": "administration",
       "status": "covered",
-      "capability": "GitHub integration: afgrænsget forbindelsestest"
+      "capability": "GitHub integration: afgr\u00e6nsget forbindelsestest"
     },
     {
       "method": "POST",
@@ -879,14 +879,14 @@
       "path": "/pipeline/{workflow_id}/requirements",
       "surface": "fabrik",
       "status": "planned",
-      "capability": "Fabrik: ændring af kravspec (ændringsløb, trin 9)"
+      "capability": "Fabrik: \u00e6ndring af kravspec (\u00e6ndringsl\u00f8b, trin 9)"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/agent-logs/{digest}",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: agentlog (prompt, forløb, diff)"
+      "capability": "Fabrik: agentlog (prompt, forl\u00f8b, diff)"
     },
     {
       "method": "PUT",
@@ -900,7 +900,7 @@
       "path": "/api/v1/factory/organizations/{organization_id}/events",
       "surface": "internal",
       "status": "internal",
-      "capability": "Fabrik: arbejderen skriver kørselsloggen"
+      "capability": "Fabrik: arbejderen skriver k\u00f8rselsloggen"
     },
     {
       "method": "GET",
@@ -935,7 +935,7 @@
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/events",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: kørselsloggen"
+      "capability": "Fabrik: k\u00f8rselsloggen"
     },
     {
       "method": "POST",
@@ -970,7 +970,7 @@
       "path": "/api/v1/factory/organizations/{organization_id}/commands/claim",
       "surface": "internal",
       "status": "internal",
-      "capability": "Fabrik: arbejderen tager den næste kommando"
+      "capability": "Fabrik: arbejderen tager den n\u00e6ste kommando"
     },
     {
       "method": "POST",
@@ -991,28 +991,28 @@
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/commands",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: styregruppens beslutning eller kørselskommando"
+      "capability": "Fabrik: styregruppens beslutning eller k\u00f8rselskommando"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/pipelines/{workflow_id}",
       "surface": "internal",
       "status": "internal",
-      "capability": "Fabrik: arbejderen læser den godkendte pipeline"
+      "capability": "Fabrik: arbejderen l\u00e6ser den godkendte pipeline"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/setup",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: nøglestatus, rollefordeling, kryptering"
+      "capability": "Fabriksops\u00e6tning: n\u00f8glestatus, rollefordeling, kryptering"
     },
     {
       "method": "PUT",
       "path": "/api/v1/factory/organizations/{organization_id}/setup",
       "surface": "administration",
       "status": "covered",
-      "capability": "Fabriksopsætning: anvend opsætningen"
+      "capability": "Fabriksops\u00e6tning: anvend ops\u00e6tningen"
     },
     {
       "method": "GET",
@@ -1026,21 +1026,21 @@
       "path": "/api/v1/factory/organizations/{organization_id}/forgejo/pr-status",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: Forgejo PR-status læst tilbage til bestillingen"
+      "capability": "Fabrik: Forgejo PR-status l\u00e6st tilbage til bestillingen"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/run-timeline",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: botkørsel pr. forsøg — kommando, varighed, tests og afgørelse"
+      "capability": "Fabrik: botk\u00f8rsel pr. fors\u00f8g \u2014 kommando, varighed, tests og afg\u00f8relse"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/milestones/{milestone_id}/command-feed",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: kommandofeed pr. kørsel — agent-, test- og suitekommandoer med status og varighed"
+      "capability": "Fabrik: kommandofeed pr. k\u00f8rsel \u2014 agent-, test- og suitekommandoer med status og varighed"
     },
     {
       "method": "GET",
@@ -1061,7 +1061,7 @@
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/factory",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: vælg projektets fabrik"
+      "capability": "Fabrik: v\u00e6lg projektets fabrik"
     },
     {
       "method": "GET",
@@ -1117,28 +1117,28 @@
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: kravændringer"
+      "capability": "Fabrik: krav\u00e6ndringer"
     },
     {
       "method": "POST",
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: kravændringer"
+      "capability": "Fabrik: krav\u00e6ndringer"
     },
     {
       "method": "POST",
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/change-requests/{request_id}/decide",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: kravændringer"
+      "capability": "Fabrik: krav\u00e6ndringer"
     },
     {
       "method": "GET",
       "path": "/api/v1/factory/organizations/{organization_id}/projects/{project_id}/requirements/{version}/impact",
       "surface": "fabrik",
       "status": "covered",
-      "capability": "Fabrik: konsekvenser af en kravændring"
+      "capability": "Fabrik: konsekvenser af en krav\u00e6ndring"
     },
     {
       "method": "GET",
@@ -1216,6 +1216,13 @@
       "surface": "fabrik",
       "status": "covered",
       "capability": "Fabrik: ét reparationsopdrag med accepttests og verifikationsbevis"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/factory/organizations/{organization_id}/repair-assignments/{assignment_id}/candidate",
+      "status": "internal",
+      "surface": "internal",
+      "capability": "Fabrik: record the delivered repair's own candidate (one-shot, immutable; verification is fail-closed against it)"
     },
     {
       "method": "POST",
