@@ -363,7 +363,9 @@ class FactoryRunStore:
         if document.get("status") not in {"passed", "failed"}:
             raise FactoryRunError("execution receipt status must be passed or failed")
         if document["status"] == "passed" and (
-            document.get("exit_code") != 0 or not expected_unchanged
+            type(document.get("exit_code")) is not int
+            or document.get("exit_code") != 0
+            or not expected_unchanged
         ):
             raise FactoryRunError(
                 "a passed execution receipt requires exit code 0 and an unchanged candidate"
